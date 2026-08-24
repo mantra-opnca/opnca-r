@@ -47,8 +47,15 @@ terminal_rules <- function(min_points = 3L,
 #' (spec §11.8, §13.6) — never an R-side `lapply()` over subjects.
 #'
 #' @param data A data frame with one row per observation.
-#' @param id,time,concentration,dose,route Column names in `data` (strings).
+#' @param id,time,nominal_time,concentration,dose,route Column names in `data`
+#'   (strings). `nominal_time` is optional and is retained only for scheduled-occasion
+#'   sparse analyses; ordinary NCA continues to use actual `time`.
 #' @param lloq Optional column name holding the lower limit of quantification.
+#' @param blq,missing,excluded Optional logical state-mask column names. These states
+#'   remain orthogonal; structural padding is created only after batching.
+#' @param blq_predose,blq_postdose,blq_terminal Deterministic BLQ rules: one of
+#'   `"exclude"`, `"zero"`, `"half-lloq"`, or `"lloq-over-sqrt2"`.
+#' @param missingness `"exclude-and-bridge"` (default) or `"exclude-no-bridge"`.
 #' @param engine `"tensor"` (default, production path) or `"reference"` (the
 #'   independently implemented comparison engine, spec §13.1).
 #' @param reference_terminal `"rolling"` (default) or `"refit"` — only used when
@@ -64,10 +71,18 @@ terminal_rules <- function(min_points = 3L,
 opnca <- function(data,
                    id = "USUBJID",
                    time = "ACTUAL_TIME",
+                   nominal_time = NULL,
                    concentration = "CONC",
                    dose = "DOSE",
                    route = "ROUTE",
                    lloq = NULL,
+                   blq = NULL,
+                   missing = NULL,
+                   excluded = NULL,
+                   blq_predose = "zero",
+                   blq_postdose = "exclude",
+                   blq_terminal = "exclude",
+                   missingness = c("exclude-and-bridge", "exclude-no-bridge"),
                    engine = c("tensor", "reference"),
                    reference_terminal = c("rolling", "refit"),
                    integration = c("linear-up-log-down", "linear", "log-down"),
@@ -77,8 +92,13 @@ opnca <- function(data,
   engine <- match.arg(engine)
   reference_terminal <- match.arg(reference_terminal)
   integration <- match.arg(integration)
+  missingness <- match.arg(missingness)
 
   lloq_vec <- if (is.null(lloq)) NULL else as.double(data[[lloq]])
+  nominal_time_vec <- if (is.null(nominal_time)) NULL else as.double(data[[nominal_time]])
+  blq_vec <- if (is.null(blq)) NULL else as.logical(data[[blq]])
+  missing_vec <- if (is.null(missing)) NULL else as.logical(data[[missing]])
+  excluded_vec <- if (is.null(excluded)) NULL else as.logical(data[[excluded]])
 
   results <- rust_calculate(
     ids = as.character(data[[id]]),
@@ -87,6 +107,14 @@ opnca <- function(data,
     dose = as.double(data[[dose]]),
     route = as.character(data[[route]]),
     lloq = lloq_vec,
+    nominal_time = nominal_time_vec,
+    blq = blq_vec,
+    missing = missing_vec,
+    excluded = excluded_vec,
+    blq_predose = blq_predose,
+    blq_postdose = blq_postdose,
+    blq_terminal = blq_terminal,
+    missingness = missingness,
     metrics = metrics,
     engine = engine,
     reference_terminal = reference_terminal,
@@ -106,8 +134,11 @@ opnca <- function(data,
     list(
       results = results,
       call_args = list(
-        data = data, id = id, time = time, concentration = concentration,
-        dose = dose, route = route, lloq = lloq,
+        data = data, id = id, time = time, nominal_time = nominal_time,
+        concentration = concentration, dose = dose, route = route, lloq = lloq,
+        blq = blq, missing = missing, excluded = excluded,
+        blq_predose = blq_predose, blq_postdose = blq_postdose,
+        blq_terminal = blq_terminal, missingness = missingness,
         engine = engine, reference_terminal = reference_terminal,
         integration = integration, metrics = metrics, terminal = terminal,
         route_require_identifiable_systemic_volume =

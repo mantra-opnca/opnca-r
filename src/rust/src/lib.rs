@@ -13,8 +13,8 @@ use opnca_backend_ndarray::NdarrayBackend;
 use opnca_io::input::{self, RawColumns};
 use opnca_io::{gather, metric_id};
 use opnca_policy::{
-    CompatibilityMode, IntegrationMethod, IntegrationPolicy, RoutePolicy, TerminalEstimator,
-    TerminalSelectionPolicy,
+    BlqPolicy, BlqSubstitution, CompatibilityMode, IntegrationMethod, IntegrationPolicy,
+    MissingnessPolicy, RoutePolicy, TerminalEstimator, TerminalSelectionPolicy,
 };
 use opnca_reference_engine::{ReferenceEngine, ReferenceTerminalMode};
 use opnca_tensor_engine::TensorEngine;
@@ -27,6 +27,22 @@ fn to_f64_vec(x: &Doubles) -> Vec<f64> {
 fn to_string_vec(x: &Strings) -> Vec<String> {
     x.iter()
         .map(|v| AsRef::<str>::as_ref(v).to_string())
+        .collect()
+}
+
+fn to_bool_vec(x: &Logicals, column: &str) -> extendr_api::Result<Vec<bool>> {
+    x.iter()
+        .enumerate()
+        .map(|(row, value)| {
+            if value.is_na() {
+                Err(Error::from(format!(
+                    "{column} contains NA at row {}; state masks require TRUE or FALSE",
+                    row + 1
+                )))
+            } else {
+                Ok(value.is_true())
+            }
+        })
         .collect()
 }
 
@@ -68,6 +84,14 @@ fn parse_metrics(tokens: &[String]) -> extendr_api::Result<Vec<MetricId>> {
         .collect()
 }
 
+fn conventional_blq_policy() -> BlqPolicy {
+    BlqPolicy {
+        predose: BlqSubstitution::Zero,
+        postdose: BlqSubstitution::Exclude,
+        terminal: BlqSubstitution::Exclude,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_terminal_policy(
     min_points: i32,
@@ -104,15 +128,35 @@ fn build_batch(
     dose: &Doubles,
     route: &Strings,
     lloq: Nullable<Doubles>,
+    nominal_time: Nullable<Doubles>,
+    blq: Nullable<Logicals>,
+    missing: Nullable<Logicals>,
+    excluded: Nullable<Logicals>,
 ) -> extendr_api::Result<opnca_types::BatchInput> {
     let cols = RawColumns {
         ids: to_string_vec(ids),
         actual_time: to_f64_vec(actual_time),
+        nominal_time: match nominal_time {
+            Nullable::NotNull(v) => Some(to_f64_vec(&v)),
+            Nullable::Null => None,
+        },
         concentration: to_f64_vec(concentration),
         dose: to_f64_vec(dose),
         route: to_string_vec(route),
         lloq: match lloq {
             Nullable::NotNull(v) => Some(to_f64_vec(&v)),
+            Nullable::Null => None,
+        },
+        blq: match blq {
+            Nullable::NotNull(v) => Some(to_bool_vec(&v, "blq")?),
+            Nullable::Null => None,
+        },
+        missing: match missing {
+            Nullable::NotNull(v) => Some(to_bool_vec(&v, "missing")?),
+            Nullable::Null => None,
+        },
+        excluded: match excluded {
+            Nullable::NotNull(v) => Some(to_bool_vec(&v, "excluded")?),
             Nullable::Null => None,
         },
     };
@@ -131,6 +175,14 @@ fn results_to_list(
     let mut flags_col = Vec::new();
     let mut engine_col = Vec::new();
     let mut backend_col = Vec::new();
+    let mut structural_cells_col = Vec::new();
+    let mut missing_cells_col = Vec::new();
+    let mut excluded_cells_col = Vec::new();
+    let mut blq_cells_col = Vec::new();
+    let mut blq_substituted_cells_col = Vec::new();
+    let mut blq_excluded_cells_col = Vec::new();
+    let mut bridged_gaps_col = Vec::new();
+    let mut unbridged_gaps_col = Vec::new();
 
     for (pid, row) in profile_ids.iter().zip(results.iter()) {
         for r in row {
@@ -148,6 +200,15 @@ fn results_to_list(
             );
             engine_col.push(r.provenance.engine.clone());
             backend_col.push(r.provenance.backend.clone());
+            let p = r.provenance.observations.clone().unwrap_or_default();
+            structural_cells_col.push(p.structural_cells as i32);
+            missing_cells_col.push(p.missing_cells as i32);
+            excluded_cells_col.push(p.excluded_cells as i32);
+            blq_cells_col.push(p.blq_cells as i32);
+            blq_substituted_cells_col.push(p.blq_substituted_cells as i32);
+            blq_excluded_cells_col.push(p.blq_excluded_cells as i32);
+            bridged_gaps_col.push(p.bridged_gaps as i32);
+            unbridged_gaps_col.push(p.unbridged_gaps as i32);
         }
     }
 
@@ -161,6 +222,14 @@ fn results_to_list(
             "flags",
             "engine",
             "backend",
+            "structural_cells",
+            "missing_cells",
+            "excluded_cells",
+            "blq_cells",
+            "blq_substituted_cells",
+            "blq_excluded_cells",
+            "bridged_gaps",
+            "unbridged_gaps",
         ],
         [
             Robj::from(profile_col),
@@ -171,6 +240,14 @@ fn results_to_list(
             Robj::from(flags_col),
             Robj::from(engine_col),
             Robj::from(backend_col),
+            Robj::from(structural_cells_col),
+            Robj::from(missing_cells_col),
+            Robj::from(excluded_cells_col),
+            Robj::from(blq_cells_col),
+            Robj::from(blq_substituted_cells_col),
+            Robj::from(blq_excluded_cells_col),
+            Robj::from(bridged_gaps_col),
+            Robj::from(unbridged_gaps_col),
         ],
     )
 }
@@ -220,6 +297,14 @@ fn rust_calculate(
     dose: Doubles,
     route: Strings,
     lloq: Nullable<Doubles>,
+    nominal_time: Nullable<Doubles>,
+    blq: Nullable<Logicals>,
+    missing: Nullable<Logicals>,
+    excluded: Nullable<Logicals>,
+    blq_predose: &str,
+    blq_postdose: &str,
+    blq_terminal: &str,
+    missingness: &str,
     metrics: Strings,
     engine: &str,
     reference_terminal: &str,
@@ -234,7 +319,18 @@ fn rust_calculate(
     terminal_compatibility: &str,
     route_require_identifiable_systemic_volume: bool,
 ) -> extendr_api::Result<List> {
-    let batch = build_batch(&ids, &actual_time, &concentration, &dose, &route, lloq)?;
+    let batch = build_batch(
+        &ids,
+        &actual_time,
+        &concentration,
+        &dose,
+        &route,
+        lloq,
+        nominal_time,
+        blq,
+        missing,
+        excluded,
+    )?;
     let metric_tokens = to_string_vec(&metrics);
     let metric_ids = parse_metrics(&metric_tokens)?;
 
@@ -256,6 +352,23 @@ fn rust_calculate(
     let route_policy = RoutePolicy {
         require_identifiable_systemic_volume: route_require_identifiable_systemic_volume,
     };
+    let blq_policy = BlqPolicy {
+        predose: input::parse_blq_substitution(blq_predose)
+            .map_err(|e| Error::from(e.to_string()))?,
+        postdose: input::parse_blq_substitution(blq_postdose)
+            .map_err(|e| Error::from(e.to_string()))?,
+        terminal: input::parse_blq_substitution(blq_terminal)
+            .map_err(|e| Error::from(e.to_string()))?,
+    };
+    let missingness = match missingness {
+        "exclude-and-bridge" | "bridge" => MissingnessPolicy::ExcludeAndBridge,
+        "exclude-no-bridge" | "no-bridge" => MissingnessPolicy::ExcludeNoBridge,
+        other => {
+            return Err(Error::from(format!(
+                "unknown missingness policy {other:?}, expected exclude-and-bridge or exclude-no-bridge"
+            )))
+        }
+    };
 
     let results = match engine {
         "tensor" => {
@@ -267,6 +380,8 @@ fn rust_calculate(
                 &integration,
                 &terminal,
                 &route_policy,
+                &blq_policy,
+                missingness,
             )
             .map_err(|e| Error::from(e.to_string()))?
         }
@@ -284,6 +399,8 @@ fn rust_calculate(
                 &integration,
                 &terminal,
                 &route_policy,
+                &blq_policy,
+                missingness,
                 label,
             )
             .map_err(|e| Error::from(e.to_string()))?
@@ -317,7 +434,18 @@ fn rust_validate_engines(
     lloq: Nullable<Doubles>,
     compatibility: &str,
 ) -> extendr_api::Result<List> {
-    let batch = build_batch(&ids, &actual_time, &concentration, &dose, &route, lloq)?;
+    let batch = build_batch(
+        &ids,
+        &actual_time,
+        &concentration,
+        &dose,
+        &route,
+        lloq,
+        Nullable::Null,
+        Nullable::Null,
+        Nullable::Null,
+        Nullable::Null,
+    )?;
 
     let all_metrics: Vec<MetricId> = [
         MetricId::Cmax,
@@ -351,6 +479,7 @@ fn rust_validate_engines(
     let route_policy = RoutePolicy {
         require_identifiable_systemic_volume: true,
     };
+    let blq_policy = conventional_blq_policy();
 
     let tensor_engine = TensorEngine::new(NdarrayBackend);
     let tensor_out = gather::gather_tensor(
@@ -360,6 +489,8 @@ fn rust_validate_engines(
         &integration,
         &terminal,
         &route_policy,
+        &blq_policy,
+        MissingnessPolicy::ExcludeAndBridge,
     )
     .map_err(|e| Error::from(e.to_string()))?;
 
@@ -371,6 +502,8 @@ fn rust_validate_engines(
         &integration,
         &terminal,
         &route_policy,
+        &blq_policy,
+        MissingnessPolicy::ExcludeAndBridge,
         "reference:rolling",
     )
     .map_err(|e| Error::from(e.to_string()))?;
@@ -434,7 +567,18 @@ fn rust_terminal_candidates(
     reference_terminal: &str,
     terminal_exclude_tmax: bool,
 ) -> extendr_api::Result<List> {
-    let batch = build_batch(&ids, &actual_time, &concentration, &dose, &route, lloq)?;
+    let batch = build_batch(
+        &ids,
+        &actual_time,
+        &concentration,
+        &dose,
+        &route,
+        lloq,
+        Nullable::Null,
+        Nullable::Null,
+        Nullable::Null,
+        Nullable::Null,
+    )?;
     let mode = parse_reference_terminal(reference_terminal)?;
     let engine = ReferenceEngine::new(mode);
 

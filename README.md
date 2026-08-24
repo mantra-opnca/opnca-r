@@ -1,7 +1,7 @@
 # bindings/r/
 
-The R package `opnca`, built as an `extendr` bridge to the Rust core (Phase 6, issue
-#7, `docs/opnca_tensor_native_specification.md` §15).
+The R package `opnca`, built as an `extendr` bridge to the Rust core (Phase 6-7,
+issues #7/#8, `docs/opnca_tensor_native_specification.md` §15).
 
 Non-negotiables this build satisfies (spec §11.8, §13.6):
 
@@ -30,6 +30,9 @@ Non-negotiables this build satisfies (spec §11.8, §13.6):
   names mirror `opnca-cli`'s own flag vocabulary (`terminal_min_points`,
   `terminal_exclude_tmax`, `reference_terminal`, etc.) so the CLI and R interfaces
   read as the same product, per spec §13.1.
+  Phase 7 added optional nominal-time, LLOQ, BLQ, missing, and excluded columns plus
+  deterministic predose/postdose/terminal BLQ and bridge/no-bridge arguments. Result
+  data frames include the per-profile state and gap provenance counts.
 - `R/extendr-wrappers.R` — `rextendr`-generated, do not hand-edit.
 - `src/rust/` — its own Cargo workspace root (**not** an `opnca` workspace member;
   path-dependencies on `../../../../crates/opnca-io`, `opnca-tensor-engine`,
@@ -50,6 +53,10 @@ bit-identical for both `engine = "tensor"` and `engine = "reference"`.
 `validate_engines()`, `terminal_candidates()` (cross-checked against `opnca explain`),
 and `benchmark_opnca()` were exercised the same way.
 
+Phase 7 was additionally verified end-to-end against the pinned PKNCA 0.12.1
+conventional BLQ/missingness fixture: R returned the same 26.64042561333445 AUC and
+the expected `blq_substituted`/`missing_segment_bridged` flags.
+
 ## Known limitation
 
 This only installs correctly **in place**, from inside the monorepo checkout
@@ -57,7 +64,7 @@ This only installs correctly **in place**, from inside the monorepo checkout
 `R CMD build` tarball would fail to reinstall elsewhere because `src/rust`'s path
 dependencies (`../../../../crates/opnca-*`) don't resolve outside this repo tree.
 Vendoring the Rust sources into `src/rust/vendor/` would fix this for real
-CRAN-style redistribution, but that's out of scope for Phase 6 — local monorepo
+CRAN-style redistribution, but that's out of scope for Phase 6-7 — local monorepo
 development is the only use case so far. `DESCRIPTION`'s `License:` field is also
 still `usethis`'s placeholder text, since the repo has no `LICENSE` file or license
 decision to draw from; pick a real value before any CRAN-style packaging is attempted.
