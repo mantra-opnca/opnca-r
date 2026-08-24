@@ -1,0 +1,33 @@
+[workspace]
+# Deliberately its own workspace root, not a member of the outer opnca workspace —
+# extendr requires a `staticlib` crate-type and a pinned `extendr-api` dependency that
+# don't belong in the main workspace's `[workspace.dependencies]` (spec §11.1's layout
+# keeps `bindings/r/` separate from `crates/`).
+
+[package]
+name = 'opnca'
+publish = false
+version = '0.1.0'
+edition = '2021'
+rust-version = '1.65'
+
+[lib]
+crate-type = [ 'rlib', 'staticlib' ]
+name = 'opnca'
+
+[[bin]]
+name = 'document'
+path = 'document.rs'
+
+[dependencies]
+extendr-api = '0.9.0'
+opnca-types = { path = "../../../../crates/opnca-types" }
+opnca-policy = { path = "../../../../crates/opnca-policy" }
+opnca-backend-ndarray = { path = "../../../../crates/opnca-backend-ndarray" }
+opnca-tensor-engine = { path = "../../../../crates/opnca-tensor-engine" }
+opnca-reference-engine = { path = "../../../../crates/opnca-reference-engine" }
+opnca-io = { path = "../../../../crates/opnca-io" }
+
+[profile.release]
+lto = true
+codegen-units = 1

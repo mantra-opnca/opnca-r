@@ -1,0 +1,613 @@
+//! Rust glue for the `opnca` R package (spec §11.8, §13.6; Phase 6 plan section 4).
+//!
+//! Every `#[extendr]` function here makes exactly one batch-level call into
+//! `opnca-io`'s shared `batch_from_columns`/`gather_tensor`/`gather_reference`/
+//! `terminal_candidate_frontier` machinery per invocation — the same functions
+//! `opnca-cli` calls — rather than looping per-subject across the R/Rust boundary
+//! (the non-negotiable in `bindings/r/README.md`). Any per-profile loop below runs
+//! entirely inside one Rust call, never driven from R.
+
+use extendr_api::prelude::*;
+
+use opnca_backend_ndarray::NdarrayBackend;
+use opnca_io::input::{self, RawColumns};
+use opnca_io::{gather, metric_id};
+use opnca_policy::{
+    CompatibilityMode, IntegrationMethod, IntegrationPolicy, RoutePolicy, TerminalEstimator,
+    TerminalSelectionPolicy,
+};
+use opnca_reference_engine::{ReferenceEngine, ReferenceTerminalMode};
+use opnca_tensor_engine::TensorEngine;
+use opnca_types::{MetricId, MetricResult, QualityFlag, ResultStatus};
+
+fn to_f64_vec(x: &Doubles) -> Vec<f64> {
+    x.iter().map(|v| v.0).collect()
+}
+
+fn to_string_vec(x: &Strings) -> Vec<String> {
+    x.iter()
+        .map(|v| AsRef::<str>::as_ref(v).to_string())
+        .collect()
+}
+
+fn nullable_f64(x: Nullable<f64>) -> Option<f64> {
+    x.into()
+}
+
+fn parse_integration(raw: &str) -> extendr_api::Result<IntegrationMethod> {
+    input::parse_integration_method(raw).map_err(|e| Error::from(e.to_string()))
+}
+
+fn parse_compat(raw: &str) -> extendr_api::Result<CompatibilityMode> {
+    input::parse_compatibility(raw).map_err(|e| Error::from(e.to_string()))
+}
+
+fn parse_reference_terminal(raw: &str) -> extendr_api::Result<ReferenceTerminalMode> {
+    match raw {
+        "refit" => Ok(ReferenceTerminalMode::RefitEachSuffix),
+        "rolling" => Ok(ReferenceTerminalMode::RollingSufficientStatistics),
+        other => Err(Error::from(format!(
+            "unknown reference_terminal {other:?}, expected \"refit\" or \"rolling\""
+        ))),
+    }
+}
+
+fn parse_metrics(tokens: &[String]) -> extendr_api::Result<Vec<MetricId>> {
+    tokens
+        .iter()
+        .map(|t| {
+            metric_id::parse(t)
+                .filter(|&m| metric_id::is_supported(m))
+                .ok_or_else(|| {
+                    Error::from(format!(
+                        "unrecognized or not-yet-computed metric {t:?} \
+                         (not yet computed by either engine this phase)"
+                    ))
+                })
+        })
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_terminal_policy(
+    min_points: i32,
+    adjusted_r2_tolerance: f64,
+    exclude_tmax: bool,
+    require_positive_lambda: bool,
+    min_adjusted_r2: Option<f64>,
+    min_half_life_span: Option<f64>,
+    max_auc_extrapolated_pct: Option<f64>,
+    compatibility: &str,
+) -> extendr_api::Result<TerminalSelectionPolicy> {
+    Ok(TerminalSelectionPolicy {
+        min_points: min_points.max(0) as usize,
+        adjusted_r2_tolerance,
+        exclude_tmax,
+        require_positive_lambda,
+        min_adjusted_r2,
+        min_half_life_span,
+        max_auc_extrapolated_pct,
+        estimator: TerminalEstimator::Ols,
+        compatibility: parse_compat(compatibility)?,
+    })
+}
+
+/// Build a `RawColumns` -> `BatchInput` from the R-side vectors handed across the FFI
+/// boundary. This is the exact reuse point the Phase 6 plan calls for: the same
+/// `opnca_io::input::batch_from_columns` the CLI's CSV path calls, just fed columns
+/// straight from R instead of from a parsed CSV file.
+#[allow(clippy::too_many_arguments)]
+fn build_batch(
+    ids: &Strings,
+    actual_time: &Doubles,
+    concentration: &Doubles,
+    dose: &Doubles,
+    route: &Strings,
+    lloq: Nullable<Doubles>,
+) -> extendr_api::Result<opnca_types::BatchInput> {
+    let cols = RawColumns {
+        ids: to_string_vec(ids),
+        actual_time: to_f64_vec(actual_time),
+        concentration: to_f64_vec(concentration),
+        dose: to_f64_vec(dose),
+        route: to_string_vec(route),
+        lloq: match lloq {
+            Nullable::NotNull(v) => Some(to_f64_vec(&v)),
+            Nullable::Null => None,
+        },
+    };
+    input::batch_from_columns(&cols).map_err(|e| Error::from(e.to_string()))
+}
+
+fn results_to_list(
+    profile_ids: &[String],
+    results: &[Vec<MetricResult>],
+) -> extendr_api::Result<List> {
+    let mut profile_col = Vec::new();
+    let mut metric_col = Vec::new();
+    let mut value_col = Vec::new();
+    let mut unit_col = Vec::new();
+    let mut status_col = Vec::new();
+    let mut flags_col = Vec::new();
+    let mut engine_col = Vec::new();
+    let mut backend_col = Vec::new();
+
+    for (pid, row) in profile_ids.iter().zip(results.iter()) {
+        for r in row {
+            profile_col.push(pid.clone());
+            metric_col.push(metric_id::token(r.metric).to_string());
+            value_col.push(r.value.unwrap_or(f64::NAN));
+            unit_col.push(r.unit.clone());
+            status_col.push(status_token(r.status).to_string());
+            flags_col.push(
+                r.flags
+                    .iter()
+                    .map(|f| flag_token(*f))
+                    .collect::<Vec<_>>()
+                    .join(";"),
+            );
+            engine_col.push(r.provenance.engine.clone());
+            backend_col.push(r.provenance.backend.clone());
+        }
+    }
+
+    List::from_names_and_values(
+        [
+            "profile_id",
+            "metric",
+            "value",
+            "unit",
+            "status",
+            "flags",
+            "engine",
+            "backend",
+        ],
+        [
+            Robj::from(profile_col),
+            Robj::from(metric_col),
+            Robj::from(value_col),
+            Robj::from(unit_col),
+            Robj::from(status_col),
+            Robj::from(flags_col),
+            Robj::from(engine_col),
+            Robj::from(backend_col),
+        ],
+    )
+}
+
+fn status_token(s: ResultStatus) -> &'static str {
+    match s {
+        ResultStatus::Ok => "ok",
+        ResultStatus::NotIdentifiable => "not_identifiable",
+        ResultStatus::InsufficientData => "insufficient_data",
+        ResultStatus::Failed => "failed",
+    }
+}
+
+fn flag_token(f: QualityFlag) -> &'static str {
+    match f {
+        QualityFlag::NonIncreasingActualTime => "non_increasing_actual_time",
+        QualityFlag::DuplicateTimeResolved => "duplicate_time_resolved",
+        QualityFlag::NoQuantifiableObservation => "no_quantifiable_observation",
+        QualityFlag::MissingSegmentBridged => "missing_segment_bridged",
+        QualityFlag::MissingSegmentNotBridged => "missing_segment_not_bridged",
+        QualityFlag::BlqSubstituted => "blq_substituted",
+        QualityFlag::BlqCensoredLikelihood => "blq_censored_likelihood",
+        QualityFlag::TerminalInsufficientPoints => "terminal_insufficient_points",
+        QualityFlag::TerminalNonDescending => "terminal_non_descending",
+        QualityFlag::TerminalLowAdjustedR2 => "terminal_low_adjusted_r2",
+        QualityFlag::TerminalHighExtrapolation => "terminal_high_extrapolation",
+        QualityFlag::TerminalNonConverged => "terminal_non_converged",
+        QualityFlag::ModelAssistedEstimate => "model_assisted_estimate",
+        QualityFlag::MultipleImputationEstimate => "multiple_imputation_estimate",
+        QualityFlag::RouteMetricNotIdentifiable => "route_metric_not_identifiable",
+        QualityFlag::UrineCollectionIncomplete => "urine_collection_incomplete",
+    }
+}
+
+/// `opnca()`'s Rust half: one batch-level call, per spec §13.6/§11.8's non-negotiable.
+/// Builds the batch, builds policy from individual arguments (mirroring `opnca-cli`'s
+/// own flag vocabulary — `terminal_min_points`, `terminal_adjusted_r2_tolerance`, etc.
+/// — so the R and CLI interfaces read as the same product), dispatches to the tensor
+/// or reference engine, and returns a flat named list of equal-length vectors the R
+/// wrapper turns into a data frame.
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn rust_calculate(
+    ids: Strings,
+    actual_time: Doubles,
+    concentration: Doubles,
+    dose: Doubles,
+    route: Strings,
+    lloq: Nullable<Doubles>,
+    metrics: Strings,
+    engine: &str,
+    reference_terminal: &str,
+    integration_method: &str,
+    terminal_min_points: i32,
+    terminal_adjusted_r2_tolerance: f64,
+    terminal_exclude_tmax: bool,
+    terminal_require_positive_lambda: bool,
+    terminal_min_adjusted_r2: Nullable<f64>,
+    terminal_min_half_life_span: Nullable<f64>,
+    terminal_max_auc_extrapolated_pct: Nullable<f64>,
+    terminal_compatibility: &str,
+    route_require_identifiable_systemic_volume: bool,
+) -> extendr_api::Result<List> {
+    let batch = build_batch(&ids, &actual_time, &concentration, &dose, &route, lloq)?;
+    let metric_tokens = to_string_vec(&metrics);
+    let metric_ids = parse_metrics(&metric_tokens)?;
+
+    let integration = IntegrationPolicy {
+        method: parse_integration(integration_method)?,
+        bridge_missing: true,
+        actual_time_required: true,
+    };
+    let terminal = build_terminal_policy(
+        terminal_min_points,
+        terminal_adjusted_r2_tolerance,
+        terminal_exclude_tmax,
+        terminal_require_positive_lambda,
+        nullable_f64(terminal_min_adjusted_r2),
+        nullable_f64(terminal_min_half_life_span),
+        nullable_f64(terminal_max_auc_extrapolated_pct),
+        terminal_compatibility,
+    )?;
+    let route_policy = RoutePolicy {
+        require_identifiable_systemic_volume: route_require_identifiable_systemic_volume,
+    };
+
+    let results = match engine {
+        "tensor" => {
+            let eng = TensorEngine::new(NdarrayBackend);
+            gather::gather_tensor(
+                &eng,
+                &batch,
+                &metric_ids,
+                &integration,
+                &terminal,
+                &route_policy,
+            )
+            .map_err(|e| Error::from(e.to_string()))?
+        }
+        "reference" => {
+            let mode = parse_reference_terminal(reference_terminal)?;
+            let label = match mode {
+                ReferenceTerminalMode::RefitEachSuffix => "reference:refit",
+                ReferenceTerminalMode::RollingSufficientStatistics => "reference:rolling",
+            };
+            let eng = ReferenceEngine::new(mode);
+            gather::gather_reference(
+                &eng,
+                &batch,
+                &metric_ids,
+                &integration,
+                &terminal,
+                &route_policy,
+                label,
+            )
+            .map_err(|e| Error::from(e.to_string()))?
+        }
+        other => {
+            return Err(Error::from(format!(
+                "unknown engine {other:?}, expected \"tensor\" or \"reference\""
+            )))
+        }
+    };
+
+    let profile_ids: Vec<String> = batch
+        .metadata
+        .profile_ids
+        .iter()
+        .map(|p| p.0.clone())
+        .collect();
+    results_to_list(&profile_ids, &results)
+}
+
+/// `validate_engines()`'s Rust half: run both engines on the *user's own* batch (not a
+/// synthetic battery) across every currently-supported metric, one batch-level call
+/// per engine, and report per-profile-per-metric agreement.
+#[extendr]
+fn rust_validate_engines(
+    ids: Strings,
+    actual_time: Doubles,
+    concentration: Doubles,
+    dose: Doubles,
+    route: Strings,
+    lloq: Nullable<Doubles>,
+    compatibility: &str,
+) -> extendr_api::Result<List> {
+    let batch = build_batch(&ids, &actual_time, &concentration, &dose, &route, lloq)?;
+
+    let all_metrics: Vec<MetricId> = [
+        MetricId::Cmax,
+        MetricId::Tmax,
+        MetricId::Cmin,
+        MetricId::Tmin,
+        MetricId::Clast,
+        MetricId::Tlast,
+        MetricId::AucLast,
+        MetricId::AumcLast,
+        MetricId::LambdaZ,
+        MetricId::HalfLife,
+        MetricId::AucInfObs,
+        MetricId::AucInfPred,
+        MetricId::PctAucExtrapolated,
+        MetricId::Cl,
+        MetricId::Vz,
+        MetricId::MrtInf,
+        MetricId::Vss,
+        MetricId::CmaxDoseNormalized,
+        MetricId::AucLastDoseNormalized,
+    ]
+    .to_vec();
+
+    let integration = IntegrationPolicy {
+        method: IntegrationMethod::LinearUpLogDown,
+        bridge_missing: true,
+        actual_time_required: true,
+    };
+    let terminal = build_terminal_policy(3, 1e-4, false, true, None, None, None, compatibility)?;
+    let route_policy = RoutePolicy {
+        require_identifiable_systemic_volume: true,
+    };
+
+    let tensor_engine = TensorEngine::new(NdarrayBackend);
+    let tensor_out = gather::gather_tensor(
+        &tensor_engine,
+        &batch,
+        &all_metrics,
+        &integration,
+        &terminal,
+        &route_policy,
+    )
+    .map_err(|e| Error::from(e.to_string()))?;
+
+    let reference_engine = ReferenceEngine::new(ReferenceTerminalMode::RollingSufficientStatistics);
+    let reference_out = gather::gather_reference(
+        &reference_engine,
+        &batch,
+        &all_metrics,
+        &integration,
+        &terminal,
+        &route_policy,
+        "reference:rolling",
+    )
+    .map_err(|e| Error::from(e.to_string()))?;
+
+    let profile_ids: Vec<String> = batch
+        .metadata
+        .profile_ids
+        .iter()
+        .map(|p| p.0.clone())
+        .collect();
+
+    let mut profile_col = Vec::new();
+    let mut metric_col = Vec::new();
+    let mut tensor_col = Vec::new();
+    let mut reference_col = Vec::new();
+    let mut agree_col = Vec::new();
+
+    for (i, pid) in profile_ids.iter().enumerate() {
+        for (t, r) in tensor_out[i].iter().zip(reference_out[i].iter()) {
+            profile_col.push(pid.clone());
+            metric_col.push(metric_id::token(t.metric).to_string());
+            let tv = t.value.unwrap_or(f64::NAN);
+            let rv = r.value.unwrap_or(f64::NAN);
+            tensor_col.push(tv);
+            reference_col.push(rv);
+            let agree = if tv.is_nan() && rv.is_nan() {
+                true
+            } else {
+                (tv - rv).abs() <= 1e-6 * tv.abs().max(rv.abs()).max(1.0)
+            };
+            agree_col.push(agree);
+        }
+    }
+
+    List::from_names_and_values(
+        ["profile_id", "metric", "tensor", "reference", "agree"],
+        [
+            Robj::from(profile_col),
+            Robj::from(metric_col),
+            Robj::from(tensor_col),
+            Robj::from(reference_col),
+            Robj::from(agree_col),
+        ],
+    )
+}
+
+/// `terminal_candidates()`'s Rust half: the full terminal-suffix candidate frontier
+/// for every profile, one batch-level call (looping over profiles happens inside this
+/// single Rust call, not driven from R). Sourced from the reference engine (rolling
+/// mode) for the same reason `opnca-cli explain` is — the tensor engine has no public
+/// per-candidate-frontier type yet, only the final selected `TerminalMetricsBatch`.
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn rust_terminal_candidates(
+    ids: Strings,
+    actual_time: Doubles,
+    concentration: Doubles,
+    dose: Doubles,
+    route: Strings,
+    lloq: Nullable<Doubles>,
+    reference_terminal: &str,
+    terminal_exclude_tmax: bool,
+) -> extendr_api::Result<List> {
+    let batch = build_batch(&ids, &actual_time, &concentration, &dose, &route, lloq)?;
+    let mode = parse_reference_terminal(reference_terminal)?;
+    let engine = ReferenceEngine::new(mode);
+
+    let profile_ids: Vec<String> = batch
+        .metadata
+        .profile_ids
+        .iter()
+        .map(|p| p.0.clone())
+        .collect();
+
+    let mut profile_col = Vec::new();
+    let mut start_time_col = Vec::new();
+    let mut n_col = Vec::new();
+    let mut lambda_z_col = Vec::new();
+    let mut r2_col = Vec::new();
+    let mut adjusted_r2_col = Vec::new();
+
+    for (i, pid) in profile_ids.iter().enumerate() {
+        let (points, candidates) =
+            engine.terminal_candidate_frontier(&batch, i, terminal_exclude_tmax);
+        for c in &candidates {
+            profile_col.push(pid.clone());
+            start_time_col.push(points[c.start].time);
+            n_col.push(c.n as f64);
+            lambda_z_col.push(-c.slope);
+            r2_col.push(c.r2);
+            adjusted_r2_col.push(c.adjusted_r2);
+        }
+    }
+
+    List::from_names_and_values(
+        [
+            "profile_id",
+            "start_time",
+            "n",
+            "lambda_z",
+            "r2",
+            "adjusted_r2",
+        ],
+        [
+            Robj::from(profile_col),
+            Robj::from(start_time_col),
+            Robj::from(n_col),
+            Robj::from(lambda_z_col),
+            Robj::from(r2_col),
+            Robj::from(adjusted_r2_col),
+        ],
+    )
+}
+
+/// `benchmark_opnca()`'s Rust half: the same three-condition wall-clock approach as
+/// `opnca-cli`'s `benchmark` command (`crates/opnca-cli/src/commands/benchmark.rs`) —
+/// deliberately not a Criterion replacement, see that file's module doc — reimplemented
+/// here rather than shared, since it's a thin CLI/R-specific harness, not core
+/// algorithm code.
+#[extendr]
+fn rust_benchmark_opnca(
+    engines: Strings,
+    reference_terminal: Strings,
+    profiles: Doubles,
+    samples: Doubles,
+    iterations: i32,
+) -> extendr_api::Result<List> {
+    use std::time::Instant;
+
+    fn time_it<F: FnMut()>(iterations: usize, mut f: F) -> f64 {
+        for _ in 0..3 {
+            f();
+        }
+        let start = Instant::now();
+        for _ in 0..iterations {
+            f();
+        }
+        start.elapsed().as_secs_f64() * 1000.0 / iterations as f64
+    }
+
+    let integration = IntegrationPolicy {
+        method: IntegrationMethod::LogDown,
+        bridge_missing: true,
+        actual_time_required: true,
+    };
+    let terminal = TerminalSelectionPolicy {
+        min_points: 3,
+        adjusted_r2_tolerance: 1e-4,
+        exclude_tmax: false,
+        require_positive_lambda: true,
+        min_adjusted_r2: None,
+        min_half_life_span: None,
+        max_auc_extrapolated_pct: None,
+        estimator: TerminalEstimator::Ols,
+        compatibility: CompatibilityMode::Pknca,
+    };
+
+    let engine_tokens = to_string_vec(&engines);
+    let mode_tokens = to_string_vec(&reference_terminal);
+    let iterations = iterations.max(1) as usize;
+
+    let mut conditions: Vec<String> = Vec::new();
+    if engine_tokens.iter().any(|e| e == "tensor") {
+        conditions.push("tensor".to_string());
+    }
+    if engine_tokens.iter().any(|e| e == "reference") {
+        for m in &mode_tokens {
+            match m.as_str() {
+                "refit" => conditions.push("reference:refit".to_string()),
+                "rolling" => conditions.push("reference:rolling".to_string()),
+                other => return Err(Error::from(format!("unknown reference_terminal {other:?}"))),
+            }
+        }
+    }
+
+    let mut condition_col = Vec::new();
+    let mut profiles_col = Vec::new();
+    let mut samples_col = Vec::new();
+    let mut mean_ms_col = Vec::new();
+
+    for &n_profiles_f in to_f64_vec(&profiles).iter() {
+        let n_profiles = n_profiles_f as usize;
+        for &n_time_f in to_f64_vec(&samples).iter() {
+            let n_time = n_time_f as usize;
+            let batch = input::synthetic_batch(n_profiles, n_time);
+            for condition in &conditions {
+                let mean_ms = match condition.as_str() {
+                    "tensor" => {
+                        let engine = TensorEngine::new(NdarrayBackend);
+                        time_it(iterations, || {
+                            engine
+                                .compute_terminal_metrics(&batch, &integration, &terminal)
+                                .unwrap();
+                        })
+                    }
+                    "reference:refit" => {
+                        let engine = ReferenceEngine::new(ReferenceTerminalMode::RefitEachSuffix);
+                        time_it(iterations, || {
+                            engine.compute_terminal(&batch, &integration, &terminal);
+                        })
+                    }
+                    "reference:rolling" => {
+                        let engine = ReferenceEngine::new(
+                            ReferenceTerminalMode::RollingSufficientStatistics,
+                        );
+                        time_it(iterations, || {
+                            engine.compute_terminal(&batch, &integration, &terminal);
+                        })
+                    }
+                    other => return Err(Error::from(format!("unknown condition {other:?}"))),
+                };
+                condition_col.push(condition.clone());
+                profiles_col.push(n_profiles_f);
+                samples_col.push(n_time_f);
+                mean_ms_col.push(mean_ms);
+            }
+        }
+    }
+
+    List::from_names_and_values(
+        ["condition", "profiles", "samples", "mean_ms"],
+        [
+            Robj::from(condition_col),
+            Robj::from(profiles_col),
+            Robj::from(samples_col),
+            Robj::from(mean_ms_col),
+        ],
+    )
+}
+
+// Macro to generate exports.
+// This ensures exported functions are registered with R.
+// See corresponding C code in `entrypoint.c`.
+extendr_module! {
+    mod opnca;
+    fn rust_calculate;
+    fn rust_validate_engines;
+    fn rust_terminal_candidates;
+    fn rust_benchmark_opnca;
+}

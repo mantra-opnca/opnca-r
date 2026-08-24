@@ -1,14 +1,63 @@
 # bindings/r/
 
-Not yet created. This is Phase 6's deliverable (`docs/opnca_tensor_native_specification.md`
-§15) — the R package `opnca`, built as an `extendr` bridge to the Rust core.
+The R package `opnca`, built as an `extendr` bridge to the Rust core (Phase 6, issue
+#7, `docs/opnca_tensor_native_specification.md` §15).
 
-Non-negotiable when this is built (spec §11.8, §13.6):
+Non-negotiables this build satisfies (spec §11.8, §13.6):
 
-- The exported R function must make **one batch-level Rust call** per dataset (or a
-  controlled number of calls for explicitly defined schedule buckets). An R-side
-  `lapply()` over subjects defeats the entire tensor-native design and must not happen.
-- Zero-copy `ndarray` interop with R's column-major matrices is *conditional* on
-  dimensions/strides/ownership/layout, not universal — don't assume it, measure it.
-- Layout conversion cost must be measured and reported separately in end-to-end
-  benchmarks, not folded silently into "Rust core" timings.
+- Every exported R entry point (`opnca()`, `validate_engines()`, `terminal_candidates()`,
+  `benchmark_opnca()`) makes **one batch-level Rust call** per dataset. No R-side
+  `lapply()` over subjects — the four `#[extendr]` functions in
+  `src/rust/src/lib.rs` (`rust_calculate`, `rust_validate_engines`,
+  `rust_terminal_candidates`, `rust_benchmark_opnca`) each take R vectors directly and
+  call `opnca_io::input::batch_from_columns` once, then `opnca_io::gather::
+  gather_tensor`/`gather_reference` once, reusing the exact same functions
+  `opnca-cli` calls — not a separate, potentially-diverging implementation.
+- No claim of zero-copy `ndarray`/R-matrix interop — this binding passes R vectors
+  across the FFI boundary and builds a fresh `BatchInput` on the Rust side (the same
+  `batch_from_columns` path the CLI's CSV reader uses), not a zero-copy matrix cast.
+- Layout/conversion cost is not folded into any claimed "Rust core" timing —
+  `benchmark_opnca()` reuses `opnca-cli`'s own `Instant`-based three-condition
+  harness logic, which times the same Rust-side work the CLI benchmark command times.
+
+## Structure
+
+- `DESCRIPTION`/`NAMESPACE`/`man/` — standard R package metadata, `roxygen2`-generated.
+- `R/opnca.R` — `opnca()` (returns an S3 `opnca_fit`), `as.data.frame.opnca_fit()`,
+  `print.opnca_fit()`, `diagnostics()`, `terminal_candidates()`, `terminal_rules()`
+  (mirrors spec §13.6's `terminal_rules(min_points=3L, adjusted_r2_tolerance=1e-4,
+  exclude_tmax=TRUE)` shape), `validate_engines()`, `benchmark_opnca()`. Argument
+  names mirror `opnca-cli`'s own flag vocabulary (`terminal_min_points`,
+  `terminal_exclude_tmax`, `reference_terminal`, etc.) so the CLI and R interfaces
+  read as the same product, per spec §13.1.
+- `R/extendr-wrappers.R` — `rextendr`-generated, do not hand-edit.
+- `src/rust/` — its own Cargo workspace root (**not** an `opnca` workspace member;
+  path-dependencies on `../../../../crates/opnca-io`, `opnca-tensor-engine`,
+  `opnca-reference-engine`, `opnca-backend-ndarray`, `opnca-policy`, `opnca-types`).
+  `src/rust/src/lib.rs` holds the four `#[extendr]` entry points.
+- `src/entrypoint.c`, `src/Makevars.in`, `src/Makevars.win.in`, `configure`,
+  `configure.win`, `cleanup`, `cleanup.win` — `rextendr`-generated build glue.
+
+## Building and testing locally
+
+```r
+devtools::load_all("bindings/r")
+# or: R CMD INSTALL bindings/r
+```
+
+Verified this way against `opnca-cli calculate` on identical input: results are
+bit-identical for both `engine = "tensor"` and `engine = "reference"`.
+`validate_engines()`, `terminal_candidates()` (cross-checked against `opnca explain`),
+and `benchmark_opnca()` were exercised the same way.
+
+## Known limitation
+
+This only installs correctly **in place**, from inside the monorepo checkout
+(`R CMD INSTALL bindings/r` or `devtools::load_all("bindings/r")`) — a portable
+`R CMD build` tarball would fail to reinstall elsewhere because `src/rust`'s path
+dependencies (`../../../../crates/opnca-*`) don't resolve outside this repo tree.
+Vendoring the Rust sources into `src/rust/vendor/` would fix this for real
+CRAN-style redistribution, but that's out of scope for Phase 6 — local monorepo
+development is the only use case so far. `DESCRIPTION`'s `License:` field is also
+still `usethis`'s placeholder text, since the repo has no `LICENSE` file or license
+decision to draw from; pick a real value before any CRAN-style packaging is attempted.
