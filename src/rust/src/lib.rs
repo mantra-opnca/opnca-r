@@ -12,13 +12,14 @@ use extendr_api::prelude::*;
 use opnca_backend_ndarray::NdarrayBackend;
 use opnca_io::input::{self, RawColumns};
 use opnca_io::{gather, metric_id};
+use opnca_likelihood::{CensoredTerminalConfig, LikelihoodCriterion};
 use opnca_policy::{
     BlqPolicy, BlqSubstitution, CompatibilityMode, IntegrationMethod, IntegrationPolicy,
     MissingnessPolicy, RoutePolicy, TerminalEstimator, TerminalSelectionPolicy,
 };
 use opnca_reference_engine::{ReferenceEngine, ReferenceTerminalMode};
 use opnca_tensor_engine::TensorEngine;
-use opnca_types::{MetricId, MetricResult, QualityFlag, ResultStatus};
+use opnca_types::{Estimand, MetricId, MetricResult, QualityFlag, ResultStatus};
 
 fn to_f64_vec(x: &Doubles) -> Vec<f64> {
     x.iter().map(|v| v.0).collect()
@@ -169,6 +170,7 @@ fn results_to_list(
 ) -> extendr_api::Result<List> {
     let mut profile_col = Vec::new();
     let mut metric_col = Vec::new();
+    let mut estimand_col = Vec::new();
     let mut value_col = Vec::new();
     let mut unit_col = Vec::new();
     let mut status_col = Vec::new();
@@ -183,11 +185,27 @@ fn results_to_list(
     let mut blq_excluded_cells_col = Vec::new();
     let mut bridged_gaps_col = Vec::new();
     let mut unbridged_gaps_col = Vec::new();
+    let mut model_col = Vec::new();
+    let mut censoring_assumption_col = Vec::new();
+    let mut selection_criterion_col = Vec::new();
+    let mut selected_start_index_col = Vec::new();
+    let mut model_observed_cells_col = Vec::new();
+    let mut model_censored_cells_col = Vec::new();
+    let mut optimizer_converged_col = Vec::new();
+    let mut optimizer_iterations_col = Vec::new();
+    let mut projected_gradient_norm_col = Vec::new();
+    let mut boundary_limited_col = Vec::new();
+    let mut separation_col = Vec::new();
+    let mut insufficient_information_col = Vec::new();
+    let mut fitted_sigma_col = Vec::new();
+    let mut log_likelihood_col = Vec::new();
+    let mut criterion_value_col = Vec::new();
 
     for (pid, row) in profile_ids.iter().zip(results.iter()) {
         for r in row {
             profile_col.push(pid.clone());
             metric_col.push(metric_id::token(r.metric).to_string());
+            estimand_col.push(estimand_token(r.estimand).to_string());
             value_col.push(r.value.unwrap_or(f64::NAN));
             unit_col.push(r.unit.clone());
             status_col.push(status_token(r.status).to_string());
@@ -209,6 +227,40 @@ fn results_to_list(
             blq_excluded_cells_col.push(p.blq_excluded_cells as i32);
             bridged_gaps_col.push(p.bridged_gaps as i32);
             unbridged_gaps_col.push(p.unbridged_gaps as i32);
+            if let Some(model) = &r.provenance.model {
+                model_col.push(model.model.clone());
+                censoring_assumption_col.push(model.censoring_assumption.clone());
+                selection_criterion_col.push(model.selection_criterion.clone());
+                selected_start_index_col
+                    .push(model.selected_start_index.map(|x| x as i32).unwrap_or(-1));
+                model_observed_cells_col.push(model.observed_cells as i32);
+                model_censored_cells_col.push(model.censored_cells as i32);
+                optimizer_converged_col.push(model.converged);
+                optimizer_iterations_col.push(model.iterations as i32);
+                projected_gradient_norm_col.push(model.projected_gradient_norm.unwrap_or(f64::NAN));
+                boundary_limited_col.push(model.boundary_limited);
+                separation_col.push(model.separation);
+                insufficient_information_col.push(model.insufficient_quantifiable_information);
+                fitted_sigma_col.push(model.sigma.unwrap_or(f64::NAN));
+                log_likelihood_col.push(model.log_likelihood.unwrap_or(f64::NAN));
+                criterion_value_col.push(model.criterion_value.unwrap_or(f64::NAN));
+            } else {
+                model_col.push(String::new());
+                censoring_assumption_col.push(String::new());
+                selection_criterion_col.push(String::new());
+                selected_start_index_col.push(-1);
+                model_observed_cells_col.push(0);
+                model_censored_cells_col.push(0);
+                optimizer_converged_col.push(false);
+                optimizer_iterations_col.push(0);
+                projected_gradient_norm_col.push(f64::NAN);
+                boundary_limited_col.push(false);
+                separation_col.push(false);
+                insufficient_information_col.push(false);
+                fitted_sigma_col.push(f64::NAN);
+                log_likelihood_col.push(f64::NAN);
+                criterion_value_col.push(f64::NAN);
+            }
         }
     }
 
@@ -216,6 +268,7 @@ fn results_to_list(
         [
             "profile_id",
             "metric",
+            "estimand",
             "value",
             "unit",
             "status",
@@ -230,10 +283,26 @@ fn results_to_list(
             "blq_excluded_cells",
             "bridged_gaps",
             "unbridged_gaps",
+            "model",
+            "censoring_assumption",
+            "selection_criterion",
+            "selected_start_index",
+            "model_observed_cells",
+            "model_censored_cells",
+            "optimizer_converged",
+            "optimizer_iterations",
+            "projected_gradient_norm",
+            "boundary_limited",
+            "separation",
+            "insufficient_quantifiable_information",
+            "fitted_sigma",
+            "log_likelihood",
+            "criterion_value",
         ],
         [
             Robj::from(profile_col),
             Robj::from(metric_col),
+            Robj::from(estimand_col),
             Robj::from(value_col),
             Robj::from(unit_col),
             Robj::from(status_col),
@@ -248,8 +317,31 @@ fn results_to_list(
             Robj::from(blq_excluded_cells_col),
             Robj::from(bridged_gaps_col),
             Robj::from(unbridged_gaps_col),
+            Robj::from(model_col),
+            Robj::from(censoring_assumption_col),
+            Robj::from(selection_criterion_col),
+            Robj::from(selected_start_index_col),
+            Robj::from(model_observed_cells_col),
+            Robj::from(model_censored_cells_col),
+            Robj::from(optimizer_converged_col),
+            Robj::from(optimizer_iterations_col),
+            Robj::from(projected_gradient_norm_col),
+            Robj::from(boundary_limited_col),
+            Robj::from(separation_col),
+            Robj::from(insufficient_information_col),
+            Robj::from(fitted_sigma_col),
+            Robj::from(log_likelihood_col),
+            Robj::from(criterion_value_col),
         ],
     )
+}
+
+fn estimand_token(estimand: Estimand) -> &'static str {
+    match estimand {
+        Estimand::ObservedOnly => "observed_only",
+        Estimand::ModelAssisted => "model_assisted",
+        Estimand::MultipleImputation => "multiple_imputation",
+    }
 }
 
 fn status_token(s: ResultStatus) -> &'static str {
@@ -275,6 +367,9 @@ fn flag_token(f: QualityFlag) -> &'static str {
         QualityFlag::TerminalLowAdjustedR2 => "terminal_low_adjusted_r2",
         QualityFlag::TerminalHighExtrapolation => "terminal_high_extrapolation",
         QualityFlag::TerminalNonConverged => "terminal_non_converged",
+        QualityFlag::LikelihoodSeparation => "likelihood_separation",
+        QualityFlag::LikelihoodBoundaryLimited => "likelihood_boundary_limited",
+        QualityFlag::InsufficientQuantifiableInformation => "insufficient_quantifiable_information",
         QualityFlag::ModelAssistedEstimate => "model_assisted_estimate",
         QualityFlag::MultipleImputationEstimate => "multiple_imputation_estimate",
         QualityFlag::RouteMetricNotIdentifiable => "route_metric_not_identifiable",
@@ -318,6 +413,13 @@ fn rust_calculate(
     terminal_max_auc_extrapolated_pct: Nullable<f64>,
     terminal_compatibility: &str,
     route_require_identifiable_systemic_volume: bool,
+    censored_likelihood: bool,
+    include_observed_only: bool,
+    censored_shortlist_size: i32,
+    censored_tile_size: i32,
+    censored_min_observed: i32,
+    censored_criterion: &str,
+    censored_max_iterations: i32,
 ) -> extendr_api::Result<List> {
     let batch = build_batch(
         &ids,
@@ -369,23 +471,72 @@ fn rust_calculate(
             )))
         }
     };
+    let censored = if censored_likelihood {
+        let criterion = match censored_criterion {
+            "aic" => LikelihoodCriterion::Aic,
+            "aicc" => LikelihoodCriterion::Aicc,
+            "bic" => LikelihoodCriterion::Bic,
+            other => {
+                return Err(Error::from(format!(
+                    "unknown censored criterion {other:?}, expected aic, aicc, or bic"
+                )))
+            }
+        };
+        let defaults = CensoredTerminalConfig::default();
+        let config = CensoredTerminalConfig {
+            optimizer: opnca_likelihood::BoundedOptimizerConfig {
+                max_iterations: censored_max_iterations.max(0) as usize,
+                ..defaults.optimizer
+            },
+            shortlist_size: censored_shortlist_size.max(0) as usize,
+            tile_size: censored_tile_size.max(0) as usize,
+            min_observed: censored_min_observed.max(0) as usize,
+            exclude_tmax: terminal_exclude_tmax,
+            criterion,
+            ..defaults
+        };
+        Some(gather::CensoredOutputPolicy {
+            config,
+            include_observed_only,
+        })
+    } else {
+        None
+    };
 
     let results = match engine {
         "tensor" => {
             let eng = TensorEngine::new(NdarrayBackend);
-            gather::gather_tensor(
-                &eng,
-                &batch,
-                &metric_ids,
-                &integration,
-                &terminal,
-                &route_policy,
-                &blq_policy,
-                missingness,
-            )
+            match &censored {
+                Some(policy) => gather::gather_tensor_censored(
+                    &eng,
+                    &batch,
+                    &metric_ids,
+                    &integration,
+                    &terminal,
+                    &route_policy,
+                    &blq_policy,
+                    missingness,
+                    policy,
+                ),
+                None => gather::gather_tensor(
+                    &eng,
+                    &batch,
+                    &metric_ids,
+                    &integration,
+                    &terminal,
+                    &route_policy,
+                    &blq_policy,
+                    missingness,
+                ),
+            }
             .map_err(|e| Error::from(e.to_string()))?
         }
         "reference" => {
+            if censored.is_some() {
+                return Err(Error::from(
+                    "censored-lognormal output is a tensor production mode; the reference likelihood optimizer is a validation control",
+                ));
+            }
             let mode = parse_reference_terminal(reference_terminal)?;
             let label = match mode {
                 ReferenceTerminalMode::RefitEachSuffix => "reference:refit",

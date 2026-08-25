@@ -41,6 +41,43 @@ terminal_rules <- function(min_points = 3L,
   )
 }
 
+#' Censored-lognormal BLQ model controls
+#'
+#' Explicitly opts into Phase 8's model-assisted terminal estimand. Conventional is
+#' the default; censored output retains observed-only rows unless requested otherwise.
+#'
+#' @param method `"conventional"` or `"censored_lognormal"`.
+#' @param include_observed_only Retain conventional observed-only terminal rows next
+#'   to the model-assisted variants (default `TRUE`).
+#' @param shortlist_size Number of OLS-prescreened suffixes retained per profile.
+#' @param tile_size Candidate tile width used by bounded fitting.
+#' @param min_observed Minimum quantifiable observations required by OLS prescreening.
+#' @param criterion Likelihood selection criterion: `"aic"`, `"aicc"`, or `"bic"`.
+#' @param max_iterations Maximum projected-BFGS iterations.
+#' @export
+blq_model <- function(method = c("conventional", "censored_lognormal"),
+                      include_observed_only = TRUE,
+                      shortlist_size = 4L,
+                      tile_size = 2L,
+                      min_observed = 3L,
+                      criterion = c("bic", "aic", "aicc"),
+                      max_iterations = 100L) {
+  method <- match.arg(method)
+  criterion <- match.arg(criterion)
+  structure(
+    list(
+      method = method,
+      include_observed_only = isTRUE(include_observed_only),
+      shortlist_size = as.integer(shortlist_size),
+      tile_size = as.integer(tile_size),
+      min_observed = as.integer(min_observed),
+      criterion = criterion,
+      max_iterations = as.integer(max_iterations)
+    ),
+    class = "opnca_blq_model"
+  )
+}
+
 #' Run a tensor-native (or reference-engine) NCA calculation
 #'
 #' The exported R function makes **one batch-level Rust call** for the whole dataset
@@ -56,6 +93,8 @@ terminal_rules <- function(min_points = 3L,
 #' @param blq_predose,blq_postdose,blq_terminal Deterministic BLQ rules: one of
 #'   `"exclude"`, `"zero"`, `"half-lloq"`, or `"lloq-over-sqrt2"`.
 #' @param missingness `"exclude-and-bridge"` (default) or `"exclude-no-bridge"`.
+#' @param model A [blq_model()] object. `blq_model("censored_lognormal")` appends
+#'   explicitly labeled model-assisted terminal estimates and optimizer diagnostics.
 #' @param engine `"tensor"` (default, production path) or `"reference"` (the
 #'   independently implemented comparison engine, spec §13.1).
 #' @param reference_terminal `"rolling"` (default) or `"refit"` — only used when
@@ -83,6 +122,7 @@ opnca <- function(data,
                    blq_postdose = "exclude",
                    blq_terminal = "exclude",
                    missingness = c("exclude-and-bridge", "exclude-no-bridge"),
+                   model = blq_model(),
                    engine = c("tensor", "reference"),
                    reference_terminal = c("rolling", "refit"),
                    integration = c("linear-up-log-down", "linear", "log-down"),
@@ -93,6 +133,9 @@ opnca <- function(data,
   reference_terminal <- match.arg(reference_terminal)
   integration <- match.arg(integration)
   missingness <- match.arg(missingness)
+  if (!inherits(model, "opnca_blq_model")) {
+    stop("model must be constructed with blq_model()", call. = FALSE)
+  }
 
   lloq_vec <- if (is.null(lloq)) NULL else as.double(data[[lloq]])
   nominal_time_vec <- if (is.null(nominal_time)) NULL else as.double(data[[nominal_time]])
@@ -127,7 +170,14 @@ opnca <- function(data,
     terminal_min_half_life_span = terminal$min_half_life_span,
     terminal_max_auc_extrapolated_pct = terminal$max_auc_extrapolated_pct,
     terminal_compatibility = terminal$compatibility,
-    route_require_identifiable_systemic_volume = route_require_identifiable_systemic_volume
+    route_require_identifiable_systemic_volume = route_require_identifiable_systemic_volume,
+    censored_likelihood = identical(model$method, "censored_lognormal"),
+    include_observed_only = model$include_observed_only,
+    censored_shortlist_size = model$shortlist_size,
+    censored_tile_size = model$tile_size,
+    censored_min_observed = model$min_observed,
+    censored_criterion = model$criterion,
+    censored_max_iterations = model$max_iterations
   )
 
   structure(
@@ -139,6 +189,7 @@ opnca <- function(data,
         blq = blq, missing = missing, excluded = excluded,
         blq_predose = blq_predose, blq_postdose = blq_postdose,
         blq_terminal = blq_terminal, missingness = missingness,
+        model = model,
         engine = engine, reference_terminal = reference_terminal,
         integration = integration, metrics = metrics, terminal = terminal,
         route_require_identifiable_systemic_volume =
@@ -181,7 +232,16 @@ diagnostics <- function(x) UseMethod("diagnostics")
 
 #' @export
 diagnostics.opnca_fit <- function(x) {
-  as.data.frame(x)[, c("profile_id", "metric", "value", "status", "flags"), drop = FALSE]
+  df <- as.data.frame(x)
+  wanted <- c(
+    "profile_id", "metric", "estimand", "value", "status", "flags", "model",
+    "selection_criterion", "selected_start_index", "model_observed_cells",
+    "model_censored_cells", "optimizer_converged", "optimizer_iterations",
+    "projected_gradient_norm", "boundary_limited", "separation",
+    "insufficient_quantifiable_information", "fitted_sigma", "log_likelihood",
+    "criterion_value"
+  )
+  df[, intersect(wanted, names(df)), drop = FALSE]
 }
 
 #' Terminal-suffix candidate frontier for an `opnca_fit` (spec §13.4, §13.7)

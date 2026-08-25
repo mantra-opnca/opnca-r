@@ -1,7 +1,7 @@
 # bindings/r/
 
-The R package `opnca`, built as an `extendr` bridge to the Rust core (Phase 6-7,
-issues #7/#8, `docs/opnca_tensor_native_specification.md` §15).
+The R package `opnca`, built as an `extendr` bridge to the Rust core (Phase 6-8,
+issues #7/#8/#9, `docs/opnca_tensor_native_specification.md` §15).
 
 Non-negotiables this build satisfies (spec §11.8, §13.6):
 
@@ -32,7 +32,11 @@ Non-negotiables this build satisfies (spec §11.8, §13.6):
   read as the same product, per spec §13.1.
   Phase 7 added optional nominal-time, LLOQ, BLQ, missing, and excluded columns plus
   deterministic predose/postdose/terminal BLQ and bridge/no-bridge arguments. Result
-  data frames include the per-profile state and gap provenance counts.
+  data frames include the per-profile state and gap provenance counts. Phase 8 adds
+  `blq_model("censored_lognormal")`, which appends model-assisted terminal rows while
+  retaining observed-only rows by default; `diagnostics()` exposes the selected
+  suffix, criterion, likelihood, sigma, convergence, boundary, separation, and
+  quantifiable-information fields.
 - `R/extendr-wrappers.R` — `rextendr`-generated, do not hand-edit.
 - `src/rust/` — its own Cargo workspace root (**not** an `opnca` workspace member;
   path-dependencies on `../../../../crates/opnca-io`, `opnca-tensor-engine`,
@@ -56,6 +60,12 @@ and `benchmark_opnca()` were exercised the same way.
 Phase 7 was additionally verified end-to-end against the pinned PKNCA 0.12.1
 conventional BLQ/missingness fixture: R returned the same 26.64042561333445 AUC and
 the expected `blq_substituted`/`missing_segment_bridged` flags.
+
+Phase 8 was verified end-to-end on `validation/censoring/terminal_blq.csv`: one R
+batch call returned distinct `observed_only` and `model_assisted` rows for lambda-z,
+half-life, and AUC-infinity. Every assisted row carried
+`model_assisted_estimate;blq_censored_likelihood`, a converged optimizer state, and
+the same fitted values as `opnca calculate --blq-policy censored-lognormal`.
 
 ## Known limitation
 

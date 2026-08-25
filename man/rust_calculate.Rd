@@ -16,6 +16,14 @@ rust_calculate(
   dose,
   route,
   lloq,
+  nominal_time,
+  blq,
+  missing,
+  excluded,
+  blq_predose,
+  blq_postdose,
+  blq_terminal,
+  missingness,
   metrics,
   engine,
   reference_terminal,
@@ -28,7 +36,14 @@ rust_calculate(
   terminal_min_half_life_span,
   terminal_max_auc_extrapolated_pct,
   terminal_compatibility,
-  route_require_identifiable_systemic_volume
+  route_require_identifiable_systemic_volume,
+  censored_likelihood,
+  include_observed_only,
+  censored_shortlist_size,
+  censored_tile_size,
+  censored_min_observed,
+  censored_criterion,
+  censored_max_iterations
 )
 }
 \description{

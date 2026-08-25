@@ -8,10 +8,19 @@ opnca(
   data,
   id = "USUBJID",
   time = "ACTUAL_TIME",
+  nominal_time = NULL,
   concentration = "CONC",
   dose = "DOSE",
   route = "ROUTE",
   lloq = NULL,
+  blq = NULL,
+  missing = NULL,
+  excluded = NULL,
+  blq_predose = "zero",
+  blq_postdose = "exclude",
+  blq_terminal = "exclude",
+  missingness = c("exclude-and-bridge", "exclude-no-bridge"),
+  model = blq_model(),
   engine = c("tensor", "reference"),
   reference_terminal = c("rolling", "refit"),
   integration = c("linear-up-log-down", "linear", "log-down"),
@@ -23,9 +32,22 @@ opnca(
 \arguments{
 \item{data}{A data frame with one row per observation.}
 
-\item{id, time, concentration, dose, route}{Column names in \code{data} (strings).}
+\item{id, time, nominal_time, concentration, dose, route}{Column names in \code{data}
+(strings). \code{nominal_time} is optional and is retained only for scheduled-occasion
+sparse analyses; ordinary NCA continues to use actual \code{time}.}
 
 \item{lloq}{Optional column name holding the lower limit of quantification.}
+
+\item{blq, missing, excluded}{Optional logical state-mask column names. These states
+remain orthogonal; structural padding is created only after batching.}
+
+\item{blq_predose, blq_postdose, blq_terminal}{Deterministic BLQ rules: one of
+\code{"exclude"}, \code{"zero"}, \code{"half-lloq"}, or \code{"lloq-over-sqrt2"}.}
+
+\item{missingness}{\code{"exclude-and-bridge"} (default) or \code{"exclude-no-bridge"}.}
+
+\item{model}{A \code{\link[=blq_model]{blq_model()}} object. \code{blq_model("censored_lognormal")} appends
+explicitly labeled model-assisted terminal estimates and optimizer diagnostics.}
 
 \item{engine}{\code{"tensor"} (default, production path) or \code{"reference"} (the
 independently implemented comparison engine, spec §13.1).}
