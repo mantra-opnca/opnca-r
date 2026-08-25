@@ -78,6 +78,48 @@ blq_model <- function(method = c("conventional", "censored_lognormal"),
   )
 }
 
+#' Multiple-imputation controls
+#'
+#' Constructs the explicit Phase 9 occasion-lognormal model. Draws are indexed by
+#' seed/profile/occasion/replicate, and `sensitivity_shifts` are retained log-scale
+#' MNAR scenario values. The output reports between-imputation dispersion only when
+#' no complete-data variance is available.
+#'
+#' @param method `"none"` (default) or `"occasion_lognormal"`.
+#' @param include_observed_only Retain conventional observed-only rows.
+#' @param impute_blq Also draw BLQ values below their per-cell LLOQ; otherwise BLQ
+#'   cells follow the conventional policy.
+#' @param replicates Number of completed-data replicates (at least two).
+#' @param seed Nonnegative counter-RNG seed.
+#' @param tile_size Replicate tile width controlling peak working memory.
+#' @param sensitivity_shifts Numeric vector of log-concentration MNAR shifts applied
+#'   only to genuinely missing cells.
+#' @param max_iterations Maximum projected-BFGS iterations for occasion fits.
+#' @export
+imputation_model <- function(method = c("none", "occasion_lognormal"),
+                             include_observed_only = TRUE,
+                             impute_blq = FALSE,
+                             replicates = 50L,
+                             seed = 20260824,
+                             tile_size = 8L,
+                             sensitivity_shifts = 0,
+                             max_iterations = 100L) {
+  method <- match.arg(method)
+  structure(
+    list(
+      method = method,
+      include_observed_only = isTRUE(include_observed_only),
+      impute_blq = isTRUE(impute_blq),
+      replicates = as.integer(replicates),
+      seed = as.double(seed),
+      tile_size = as.integer(tile_size),
+      sensitivity_shifts = as.double(sensitivity_shifts),
+      max_iterations = as.integer(max_iterations)
+    ),
+    class = "opnca_imputation_model"
+  )
+}
+
 #' Run a tensor-native (or reference-engine) NCA calculation
 #'
 #' The exported R function makes **one batch-level Rust call** for the whole dataset
@@ -92,9 +134,12 @@ blq_model <- function(method = c("conventional", "censored_lognormal"),
 #'   remain orthogonal; structural padding is created only after batching.
 #' @param blq_predose,blq_postdose,blq_terminal Deterministic BLQ rules: one of
 #'   `"exclude"`, `"zero"`, `"half-lloq"`, or `"lloq-over-sqrt2"`.
-#' @param missingness `"exclude-and-bridge"` (default) or `"exclude-no-bridge"`.
+#' @param missingness `"exclude-and-bridge"` (default), `"exclude-no-bridge"`, or
+#'   `"multiple-imputation"`.
 #' @param model A [blq_model()] object. `blq_model("censored_lognormal")` appends
 #'   explicitly labeled model-assisted terminal estimates and optimizer diagnostics.
+#' @param imputation An [imputation_model()] object. Multiple imputation additionally
+#'   requires `missingness = "multiple-imputation"` and a common `nominal_time` column.
 #' @param engine `"tensor"` (default, production path) or `"reference"` (the
 #'   independently implemented comparison engine, spec §13.1).
 #' @param reference_terminal `"rolling"` (default) or `"refit"` — only used when
@@ -121,8 +166,9 @@ opnca <- function(data,
                    blq_predose = "zero",
                    blq_postdose = "exclude",
                    blq_terminal = "exclude",
-                   missingness = c("exclude-and-bridge", "exclude-no-bridge"),
+                   missingness = c("exclude-and-bridge", "exclude-no-bridge", "multiple-imputation"),
                    model = blq_model(),
+                   imputation = imputation_model(),
                    engine = c("tensor", "reference"),
                    reference_terminal = c("rolling", "refit"),
                    integration = c("linear-up-log-down", "linear", "log-down"),
@@ -135,6 +181,16 @@ opnca <- function(data,
   missingness <- match.arg(missingness)
   if (!inherits(model, "opnca_blq_model")) {
     stop("model must be constructed with blq_model()", call. = FALSE)
+  }
+  if (!inherits(imputation, "opnca_imputation_model")) {
+    stop("imputation must be constructed with imputation_model()", call. = FALSE)
+  }
+  multiple_imputation <- identical(missingness, "multiple-imputation")
+  if (multiple_imputation != identical(imputation$method, "occasion_lognormal")) {
+    stop(
+      "missingness = 'multiple-imputation' and imputation_model('occasion_lognormal') must be selected together",
+      call. = FALSE
+    )
   }
 
   lloq_vec <- if (is.null(lloq)) NULL else as.double(data[[lloq]])
@@ -177,7 +233,14 @@ opnca <- function(data,
     censored_tile_size = model$tile_size,
     censored_min_observed = model$min_observed,
     censored_criterion = model$criterion,
-    censored_max_iterations = model$max_iterations
+    censored_max_iterations = model$max_iterations,
+    multiple_imputation = multiple_imputation,
+    impute_blq = imputation$impute_blq,
+    imputation_replicates = imputation$replicates,
+    imputation_seed = imputation$seed,
+    imputation_tile_size = imputation$tile_size,
+    imputation_sensitivity_shifts = imputation$sensitivity_shifts,
+    imputation_max_iterations = imputation$max_iterations
   )
 
   structure(
@@ -189,7 +252,7 @@ opnca <- function(data,
         blq = blq, missing = missing, excluded = excluded,
         blq_predose = blq_predose, blq_postdose = blq_postdose,
         blq_terminal = blq_terminal, missingness = missingness,
-        model = model,
+        model = model, imputation = imputation,
         engine = engine, reference_terminal = reference_terminal,
         integration = integration, metrics = metrics, terminal = terminal,
         route_require_identifiable_systemic_volume =
@@ -239,7 +302,14 @@ diagnostics.opnca_fit <- function(x) {
     "model_censored_cells", "optimizer_converged", "optimizer_iterations",
     "projected_gradient_norm", "boundary_limited", "separation",
     "insufficient_quantifiable_information", "fitted_sigma", "log_likelihood",
-    "criterion_value"
+    "criterion_value", "imputation_model", "missingness_assumption",
+    "imputation_censoring_assumption", "imputation_seed", "replicates_requested",
+    "replicates_used", "replicate_tile_size", "sensitivity_shift_log",
+    "sensitivity_index", "imputed_missing_cells", "imputed_blq_cells",
+    "fitted_occasions", "imputation_optimizer_converged",
+    "imputation_optimizer_boundary_limited", "imputation_optimizer_separation",
+    "between_imputation_variance", "between_imputation_sd",
+    "within_imputation_variance", "total_variance", "uncertainty_kind"
   )
   df[, intersect(wanted, names(df)), drop = FALSE]
 }

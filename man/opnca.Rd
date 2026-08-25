@@ -19,8 +19,9 @@ opnca(
   blq_predose = "zero",
   blq_postdose = "exclude",
   blq_terminal = "exclude",
-  missingness = c("exclude-and-bridge", "exclude-no-bridge"),
+  missingness = c("exclude-and-bridge", "exclude-no-bridge", "multiple-imputation"),
   model = blq_model(),
+  imputation = imputation_model(),
   engine = c("tensor", "reference"),
   reference_terminal = c("rolling", "refit"),
   integration = c("linear-up-log-down", "linear", "log-down"),
@@ -44,10 +45,14 @@ remain orthogonal; structural padding is created only after batching.}
 \item{blq_predose, blq_postdose, blq_terminal}{Deterministic BLQ rules: one of
 \code{"exclude"}, \code{"zero"}, \code{"half-lloq"}, or \code{"lloq-over-sqrt2"}.}
 
-\item{missingness}{\code{"exclude-and-bridge"} (default) or \code{"exclude-no-bridge"}.}
+\item{missingness}{\code{"exclude-and-bridge"} (default), \code{"exclude-no-bridge"}, or
+\code{"multiple-imputation"}.}
 
 \item{model}{A \code{\link[=blq_model]{blq_model()}} object. \code{blq_model("censored_lognormal")} appends
 explicitly labeled model-assisted terminal estimates and optimizer diagnostics.}
+
+\item{imputation}{An \code{\link[=imputation_model]{imputation_model()}} object. Multiple imputation additionally
+requires \code{missingness = "multiple-imputation"} and a common \code{nominal_time} column.}
 
 \item{engine}{\code{"tensor"} (default, production path) or \code{"reference"} (the
 independently implemented comparison engine, spec §13.1).}

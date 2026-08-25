@@ -1,7 +1,7 @@
 # bindings/r/
 
-The R package `opnca`, built as an `extendr` bridge to the Rust core (Phase 6-8,
-issues #7/#8/#9, `docs/opnca_tensor_native_specification.md` §15).
+The R package `opnca`, built as an `extendr` bridge to the Rust core (Phase 6-9,
+issues #7/#8/#9/#10, `docs/opnca_tensor_native_specification.md` §15).
 
 Non-negotiables this build satisfies (spec §11.8, §13.6):
 
@@ -10,8 +10,9 @@ Non-negotiables this build satisfies (spec §11.8, §13.6):
   `lapply()` over subjects — the four `#[extendr]` functions in
   `src/rust/src/lib.rs` (`rust_calculate`, `rust_validate_engines`,
   `rust_terminal_candidates`, `rust_benchmark_opnca`) each take R vectors directly and
-  call `opnca_io::input::batch_from_columns` once, then `opnca_io::gather::
-  gather_tensor`/`gather_reference` once, reusing the exact same functions
+  call `opnca_io::input::batch_from_columns` once, then one top-level
+  `opnca_io::gather::gather_tensor`/`gather_tensor_imputed`/`gather_reference` call,
+  reusing the exact same functions
   `opnca-cli` calls — not a separate, potentially-diverging implementation.
 - No claim of zero-copy `ndarray`/R-matrix interop — this binding passes R vectors
   across the FFI boundary and builds a fresh `BatchInput` on the Rust side (the same
@@ -36,7 +37,9 @@ Non-negotiables this build satisfies (spec §11.8, §13.6):
   `blq_model("censored_lognormal")`, which appends model-assisted terminal rows while
   retaining observed-only rows by default; `diagnostics()` exposes the selected
   suffix, criterion, likelihood, sigma, convergence, boundary, separation, and
-  quantifiable-information fields.
+  quantifiable-information fields. Phase 9 adds `imputation_model()`, one row per
+  retained sensitivity scenario, and seed/replicate/tile/modified-cell/dispersion
+  provenance.
 - `R/extendr-wrappers.R` — `rextendr`-generated, do not hand-edit.
 - `src/rust/` — its own Cargo workspace root (**not** an `opnca` workspace member;
   path-dependencies on `../../../../crates/opnca-io`, `opnca-tensor-engine`,
@@ -67,6 +70,14 @@ half-life, and AUC-infinity. Every assisted row carried
 `model_assisted_estimate;blq_censored_likelihood`, a converged optimizer state, and
 the same fitted values as `opnca calculate --blq-policy censored-lognormal`.
 
+Phase 9 is executable on `validation/imputation/occasion_missing.csv`. Use
+`missingness = "multiple-imputation"`, supply `nominal_time`, and pass
+`imputation_model("occasion_lognormal", sensitivity_shifts = c(-0.5, 0, 0.5))`.
+One dataset still crosses the FFI boundary once; Rust expands each replicate tile as a
+whole batch, runs the same tensor graph as CLI, and returns pooled rows whose
+within-imputation and total variances remain `NA` when only between-imputation
+dispersion is defensible.
+
 ## Known limitation
 
 This only installs correctly **in place**, from inside the monorepo checkout
@@ -74,7 +85,7 @@ This only installs correctly **in place**, from inside the monorepo checkout
 `R CMD build` tarball would fail to reinstall elsewhere because `src/rust`'s path
 dependencies (`../../../../crates/opnca-*`) don't resolve outside this repo tree.
 Vendoring the Rust sources into `src/rust/vendor/` would fix this for real
-CRAN-style redistribution, but that's out of scope for Phase 6-7 — local monorepo
+CRAN-style redistribution, but that's out of scope for Phase 6-9 — local monorepo
 development is the only use case so far. `DESCRIPTION`'s `License:` field is also
 still `usethis`'s placeholder text, since the repo has no `LICENSE` file or license
 decision to draw from; pick a real value before any CRAN-style packaging is attempted.

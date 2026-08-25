@@ -43,7 +43,14 @@ rust_calculate(
   censored_tile_size,
   censored_min_observed,
   censored_criterion,
-  censored_max_iterations
+  censored_max_iterations,
+  multiple_imputation,
+  impute_blq,
+  imputation_replicates,
+  imputation_seed,
+  imputation_tile_size,
+  imputation_sensitivity_shifts,
+  imputation_max_iterations
 )
 }
 \description{

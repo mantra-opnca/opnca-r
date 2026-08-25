@@ -12,7 +12,7 @@ use extendr_api::prelude::*;
 use opnca_backend_ndarray::NdarrayBackend;
 use opnca_io::input::{self, RawColumns};
 use opnca_io::{gather, metric_id};
-use opnca_likelihood::{CensoredTerminalConfig, LikelihoodCriterion};
+use opnca_likelihood::{CensoredTerminalConfig, LikelihoodCriterion, MultipleImputationConfig};
 use opnca_policy::{
     BlqPolicy, BlqSubstitution, CompatibilityMode, IntegrationMethod, IntegrationPolicy,
     MissingnessPolicy, RoutePolicy, TerminalEstimator, TerminalSelectionPolicy,
@@ -200,6 +200,26 @@ fn results_to_list(
     let mut fitted_sigma_col = Vec::new();
     let mut log_likelihood_col = Vec::new();
     let mut criterion_value_col = Vec::new();
+    let mut imputation_model_col = Vec::new();
+    let mut missingness_assumption_col = Vec::new();
+    let mut imputation_censoring_assumption_col = Vec::new();
+    let mut imputation_seed_col = Vec::new();
+    let mut replicates_requested_col = Vec::new();
+    let mut replicates_used_col = Vec::new();
+    let mut replicate_tile_size_col = Vec::new();
+    let mut sensitivity_shift_log_col = Vec::new();
+    let mut sensitivity_index_col = Vec::new();
+    let mut imputed_missing_cells_col = Vec::new();
+    let mut imputed_blq_cells_col = Vec::new();
+    let mut fitted_occasions_col = Vec::new();
+    let mut imputation_optimizer_converged_col = Vec::new();
+    let mut imputation_optimizer_boundary_limited_col = Vec::new();
+    let mut imputation_optimizer_separation_col = Vec::new();
+    let mut between_imputation_variance_col = Vec::new();
+    let mut between_imputation_sd_col = Vec::new();
+    let mut within_imputation_variance_col = Vec::new();
+    let mut total_variance_col = Vec::new();
+    let mut uncertainty_kind_col = Vec::new();
 
     for (pid, row) in profile_ids.iter().zip(results.iter()) {
         for r in row {
@@ -261,6 +281,53 @@ fn results_to_list(
                 log_likelihood_col.push(f64::NAN);
                 criterion_value_col.push(f64::NAN);
             }
+            if let Some(imputation) = &r.provenance.imputation {
+                imputation_model_col.push(imputation.model.clone());
+                missingness_assumption_col.push(imputation.missingness_assumption.clone());
+                imputation_censoring_assumption_col.push(imputation.censoring_assumption.clone());
+                imputation_seed_col.push(imputation.seed as f64);
+                replicates_requested_col.push(imputation.replicates_requested as i32);
+                replicates_used_col.push(imputation.replicates_used as i32);
+                replicate_tile_size_col.push(imputation.replicate_tile_size as i32);
+                sensitivity_shift_log_col.push(imputation.sensitivity_shift_log);
+                sensitivity_index_col.push(imputation.sensitivity_index as i32);
+                imputed_missing_cells_col.push(imputation.imputed_missing_cells as i32);
+                imputed_blq_cells_col.push(imputation.imputed_blq_cells as i32);
+                fitted_occasions_col.push(imputation.fitted_occasions as i32);
+                imputation_optimizer_converged_col.push(imputation.optimizer_converged);
+                imputation_optimizer_boundary_limited_col
+                    .push(imputation.optimizer_boundary_limited);
+                imputation_optimizer_separation_col.push(imputation.optimizer_separation);
+                between_imputation_variance_col
+                    .push(imputation.between_imputation_variance.unwrap_or(f64::NAN));
+                between_imputation_sd_col
+                    .push(imputation.between_imputation_sd.unwrap_or(f64::NAN));
+                within_imputation_variance_col
+                    .push(imputation.within_imputation_variance.unwrap_or(f64::NAN));
+                total_variance_col.push(imputation.total_variance.unwrap_or(f64::NAN));
+                uncertainty_kind_col.push(imputation.uncertainty_kind.clone());
+            } else {
+                imputation_model_col.push(String::new());
+                missingness_assumption_col.push(String::new());
+                imputation_censoring_assumption_col.push(String::new());
+                imputation_seed_col.push(f64::NAN);
+                replicates_requested_col.push(0);
+                replicates_used_col.push(0);
+                replicate_tile_size_col.push(0);
+                sensitivity_shift_log_col.push(f64::NAN);
+                sensitivity_index_col.push(-1);
+                imputed_missing_cells_col.push(0);
+                imputed_blq_cells_col.push(0);
+                fitted_occasions_col.push(0);
+                imputation_optimizer_converged_col.push(false);
+                imputation_optimizer_boundary_limited_col.push(false);
+                imputation_optimizer_separation_col.push(false);
+                between_imputation_variance_col.push(f64::NAN);
+                between_imputation_sd_col.push(f64::NAN);
+                within_imputation_variance_col.push(f64::NAN);
+                total_variance_col.push(f64::NAN);
+                uncertainty_kind_col.push(String::new());
+            }
         }
     }
 
@@ -298,6 +365,26 @@ fn results_to_list(
             "fitted_sigma",
             "log_likelihood",
             "criterion_value",
+            "imputation_model",
+            "missingness_assumption",
+            "imputation_censoring_assumption",
+            "imputation_seed",
+            "replicates_requested",
+            "replicates_used",
+            "replicate_tile_size",
+            "sensitivity_shift_log",
+            "sensitivity_index",
+            "imputed_missing_cells",
+            "imputed_blq_cells",
+            "fitted_occasions",
+            "imputation_optimizer_converged",
+            "imputation_optimizer_boundary_limited",
+            "imputation_optimizer_separation",
+            "between_imputation_variance",
+            "between_imputation_sd",
+            "within_imputation_variance",
+            "total_variance",
+            "uncertainty_kind",
         ],
         [
             Robj::from(profile_col),
@@ -332,6 +419,26 @@ fn results_to_list(
             Robj::from(fitted_sigma_col),
             Robj::from(log_likelihood_col),
             Robj::from(criterion_value_col),
+            Robj::from(imputation_model_col),
+            Robj::from(missingness_assumption_col),
+            Robj::from(imputation_censoring_assumption_col),
+            Robj::from(imputation_seed_col),
+            Robj::from(replicates_requested_col),
+            Robj::from(replicates_used_col),
+            Robj::from(replicate_tile_size_col),
+            Robj::from(sensitivity_shift_log_col),
+            Robj::from(sensitivity_index_col),
+            Robj::from(imputed_missing_cells_col),
+            Robj::from(imputed_blq_cells_col),
+            Robj::from(fitted_occasions_col),
+            Robj::from(imputation_optimizer_converged_col),
+            Robj::from(imputation_optimizer_boundary_limited_col),
+            Robj::from(imputation_optimizer_separation_col),
+            Robj::from(between_imputation_variance_col),
+            Robj::from(between_imputation_sd_col),
+            Robj::from(within_imputation_variance_col),
+            Robj::from(total_variance_col),
+            Robj::from(uncertainty_kind_col),
         ],
     )
 }
@@ -372,6 +479,7 @@ fn flag_token(f: QualityFlag) -> &'static str {
         QualityFlag::InsufficientQuantifiableInformation => "insufficient_quantifiable_information",
         QualityFlag::ModelAssistedEstimate => "model_assisted_estimate",
         QualityFlag::MultipleImputationEstimate => "multiple_imputation_estimate",
+        QualityFlag::PartialImputationReplicates => "partial_imputation_replicates",
         QualityFlag::RouteMetricNotIdentifiable => "route_metric_not_identifiable",
         QualityFlag::UrineCollectionIncomplete => "urine_collection_incomplete",
     }
@@ -420,6 +528,13 @@ fn rust_calculate(
     censored_min_observed: i32,
     censored_criterion: &str,
     censored_max_iterations: i32,
+    multiple_imputation: bool,
+    impute_blq: bool,
+    imputation_replicates: i32,
+    imputation_seed: f64,
+    imputation_tile_size: i32,
+    imputation_sensitivity_shifts: Doubles,
+    imputation_max_iterations: i32,
 ) -> extendr_api::Result<List> {
     let batch = build_batch(
         &ids,
@@ -465,13 +580,14 @@ fn rust_calculate(
     let missingness = match missingness {
         "exclude-and-bridge" | "bridge" => MissingnessPolicy::ExcludeAndBridge,
         "exclude-no-bridge" | "no-bridge" => MissingnessPolicy::ExcludeNoBridge,
+        "multiple-imputation" => MissingnessPolicy::ExcludeAndBridge,
         other => {
             return Err(Error::from(format!(
-                "unknown missingness policy {other:?}, expected exclude-and-bridge or exclude-no-bridge"
+                "unknown missingness policy {other:?}, expected exclude-and-bridge, exclude-no-bridge, or multiple-imputation"
             )))
         }
     };
-    let censored = if censored_likelihood {
+    let censored = if censored_likelihood && !multiple_imputation {
         let criterion = match censored_criterion {
             "aic" => LikelihoodCriterion::Aic,
             "aicc" => LikelihoodCriterion::Aicc,
@@ -502,12 +618,43 @@ fn rust_calculate(
     } else {
         None
     };
+    let imputation = if multiple_imputation {
+        if !imputation_seed.is_finite()
+            || imputation_seed < 0.0
+            || imputation_seed > u64::MAX as f64
+        {
+            return Err(Error::from(
+                "imputation_seed must be a finite nonnegative integer representable as u64",
+            ));
+        }
+        let defaults = MultipleImputationConfig::default();
+        let config = MultipleImputationConfig {
+            replicates: imputation_replicates.max(0) as usize,
+            seed: imputation_seed as u64,
+            replicate_tile_size: imputation_tile_size.max(0) as usize,
+            sensitivity_shifts: to_f64_vec(&imputation_sensitivity_shifts),
+            optimizer: opnca_likelihood::BoundedOptimizerConfig {
+                max_iterations: imputation_max_iterations.max(0) as usize,
+                ..defaults.optimizer
+            },
+        };
+        config
+            .validate()
+            .map_err(|error| Error::from(error.to_string()))?;
+        Some(gather::ImputationOutputPolicy {
+            config,
+            include_observed_only,
+            impute_blq,
+        })
+    } else {
+        None
+    };
 
     let results = match engine {
         "tensor" => {
             let eng = TensorEngine::new(NdarrayBackend);
-            match &censored {
-                Some(policy) => gather::gather_tensor_censored(
+            match (&imputation, &censored) {
+                (Some(policy), _) => gather::gather_tensor_imputed(
                     &eng,
                     &batch,
                     &metric_ids,
@@ -518,7 +665,18 @@ fn rust_calculate(
                     missingness,
                     policy,
                 ),
-                None => gather::gather_tensor(
+                (None, Some(policy)) => gather::gather_tensor_censored(
+                    &eng,
+                    &batch,
+                    &metric_ids,
+                    &integration,
+                    &terminal,
+                    &route_policy,
+                    &blq_policy,
+                    missingness,
+                    policy,
+                ),
+                (None, None) => gather::gather_tensor(
                     &eng,
                     &batch,
                     &metric_ids,
@@ -532,9 +690,9 @@ fn rust_calculate(
             .map_err(|e| Error::from(e.to_string()))?
         }
         "reference" => {
-            if censored.is_some() {
+            if censored.is_some() || imputation.is_some() {
                 return Err(Error::from(
-                    "censored-lognormal output is a tensor production mode; the reference likelihood optimizer is a validation control",
+                    "censored-lognormal and multiple-imputation outputs are tensor production modes; reference model fits are validation controls",
                 ));
             }
             let mode = parse_reference_terminal(reference_terminal)?;
