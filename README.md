@@ -83,6 +83,15 @@ whole batch, runs the same tensor graph as CLI, and returns pooled rows whose
 within-imputation and total variances remain `NA` when only between-imputation
 dispersion is defensible.
 
+## Clinical Trial Simulations & Metadata Retention
+
+In large clinical trial simulations where profiles have multi-column keys (`SIM_ID`, `TREATMENT_ARM`, `USUBJID`) and demographic covariates:
+1. Create a composite key column: `sim_data$profile_id <- paste(sim_data$SIM_ID, sim_data$USUBJID, sep = "_")`
+2. Extract distinct profile-level metadata: `profile_meta <- distinct(sim_data, profile_id, SIM_ID, USUBJID, ARM, AGE, WEIGHT, DOSE)`
+3. Run `fit <- opnca(sim_data, id = "profile_id", ...)` in one whole-batch call.
+4. Pivot wide: `nca_wide <- as.data.frame(fit) %>% select(profile_id, metric, value) %>% tidyr::pivot_wider(names_from = metric, values_from = value)`
+5. Join back: `sim_profiles_with_nca <- left_join(profile_meta, nca_wide, by = "profile_id")`
+
 ## Known limitation
 
 This only installs correctly **in place**, from inside the monorepo checkout

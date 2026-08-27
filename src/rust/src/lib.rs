@@ -15,7 +15,7 @@ use opnca_io::{gather, metric_id};
 use opnca_likelihood::{CensoredTerminalConfig, LikelihoodCriterion, MultipleImputationConfig};
 use opnca_policy::{
     BlqPolicy, BlqSubstitution, CompatibilityMode, IntegrationMethod, IntegrationPolicy,
-    MissingnessPolicy, RoutePolicy, TerminalEstimator, TerminalSelectionPolicy,
+    MemoryPolicy, MissingnessPolicy, RoutePolicy, TerminalEstimator, TerminalSelectionPolicy,
 };
 use opnca_ml::clean_curve::{reconstruct_clean_curves, CleanCurveConfig};
 use opnca_ml::morphometry::{
@@ -127,9 +127,9 @@ fn build_terminal_policy(
 /// Build a `RawColumns` -> `BatchInput` from the R-side vectors handed across the FFI
 /// boundary. This is the exact reuse point the Phase 6 plan calls for: the same
 /// `opnca_io::input::batch_from_columns` the CLI's CSV path calls, just fed columns
-/// straight from R instead of from a parsed CSV file.
+/// Build a `RawColumns` struct directly from extendr wrapper arguments.
 #[allow(clippy::too_many_arguments)]
-fn build_batch(
+fn build_raw_columns(
     ids: &Strings,
     actual_time: &Doubles,
     concentration: &Doubles,
@@ -141,8 +141,8 @@ fn build_batch(
     blq: Nullable<Logicals>,
     missing: Nullable<Logicals>,
     excluded: Nullable<Logicals>,
-) -> extendr_api::Result<opnca_types::BatchInput> {
-    let cols = RawColumns {
+) -> extendr_api::Result<RawColumns> {
+    Ok(RawColumns {
         ids: to_string_vec(ids),
         actual_time: to_f64_vec(actual_time),
         nominal_time: match nominal_time {
@@ -172,7 +172,37 @@ fn build_batch(
             Nullable::NotNull(v) => Some(to_bool_vec(&v, "excluded")?),
             Nullable::Null => None,
         },
-    };
+    })
+}
+
+/// Convenience builder converting R column vectors into a [`BatchInput`] tensor.
+#[allow(clippy::too_many_arguments)]
+fn build_batch(
+    ids: &Strings,
+    actual_time: &Doubles,
+    concentration: &Doubles,
+    dose: &Doubles,
+    route: &Strings,
+    infusion_duration: Nullable<Doubles>,
+    lloq: Nullable<Doubles>,
+    nominal_time: Nullable<Doubles>,
+    blq: Nullable<Logicals>,
+    missing: Nullable<Logicals>,
+    excluded: Nullable<Logicals>,
+) -> extendr_api::Result<opnca_types::BatchInput> {
+    let cols = build_raw_columns(
+        ids,
+        actual_time,
+        concentration,
+        dose,
+        route,
+        infusion_duration,
+        lloq,
+        nominal_time,
+        blq,
+        missing,
+        excluded,
+    )?;
     input::batch_from_columns(&cols).map_err(|e| Error::from(e.to_string()))
 }
 
@@ -564,8 +594,10 @@ fn rust_calculate(
     imputation_tile_size: i32,
     imputation_sensitivity_shifts: Doubles,
     imputation_max_iterations: i32,
+    max_memory_mb: Nullable<f64>,
+    chunk_size: Nullable<i32>,
 ) -> extendr_api::Result<List> {
-    let batch = build_batch(
+    let cols = build_raw_columns(
         &ids,
         &actual_time,
         &concentration,
@@ -580,6 +612,23 @@ fn rust_calculate(
     )?;
     let metric_tokens = to_string_vec(&metrics);
     let metric_ids = parse_metrics(&metric_tokens)?;
+
+    let memory_policy = {
+        let max_bytes = match max_memory_mb {
+            Nullable::NotNull(mb) if mb > 0.0 && mb.is_finite() => {
+                Some((mb * 1024.0 * 1024.0) as usize)
+            }
+            _ => None,
+        };
+        let explicit_chunk = match chunk_size {
+            Nullable::NotNull(k) if k > 0 => Some(k as usize),
+            _ => None,
+        };
+        MemoryPolicy {
+            max_memory_bytes: max_bytes,
+            profile_chunk_size: explicit_chunk,
+        }
+    };
 
     let integration = IntegrationPolicy {
         method: parse_integration(integration_method)?,
@@ -684,9 +733,9 @@ fn rust_calculate(
         "tensor" => {
             let eng = TensorEngine::new(NdarrayBackend);
             match (&imputation, &censored) {
-                (Some(policy), _) => gather::gather_tensor_imputed(
+                (Some(policy), _) => gather::gather_tensor_imputed_chunked(
                     &eng,
-                    &batch,
+                    &cols,
                     &metric_ids,
                     &integration,
                     &terminal,
@@ -694,10 +743,11 @@ fn rust_calculate(
                     &blq_policy,
                     missingness,
                     policy,
+                    &memory_policy,
                 ),
-                (None, Some(policy)) => gather::gather_tensor_censored(
+                (None, Some(policy)) => gather::gather_tensor_censored_chunked(
                     &eng,
-                    &batch,
+                    &cols,
                     &metric_ids,
                     &integration,
                     &terminal,
@@ -705,16 +755,18 @@ fn rust_calculate(
                     &blq_policy,
                     missingness,
                     policy,
+                    &memory_policy,
                 ),
-                (None, None) => gather::gather_tensor(
+                (None, None) => gather::gather_tensor_chunked(
                     &eng,
-                    &batch,
+                    &cols,
                     &metric_ids,
                     &integration,
                     &terminal,
                     &route_policy,
                     &blq_policy,
                     missingness,
+                    &memory_policy,
                 ),
             }
             .map_err(|e| Error::from(e.to_string()))?
@@ -731,9 +783,9 @@ fn rust_calculate(
                 ReferenceTerminalMode::RollingSufficientStatistics => "reference:rolling",
             };
             let eng = ReferenceEngine::new(mode);
-            gather::gather_reference(
+            gather::gather_reference_chunked(
                 &eng,
-                &batch,
+                &cols,
                 &metric_ids,
                 &integration,
                 &terminal,
@@ -741,6 +793,7 @@ fn rust_calculate(
                 &blq_policy,
                 missingness,
                 label,
+                &memory_policy,
             )
             .map_err(|e| Error::from(e.to_string()))?
         }
@@ -751,12 +804,12 @@ fn rust_calculate(
         }
     };
 
-    let profile_ids: Vec<String> = batch
-        .metadata
-        .profile_ids
-        .iter()
-        .map(|p| p.0.clone())
-        .collect();
+    let mut profile_ids: Vec<String> = Vec::new();
+    for id in &cols.ids {
+        if !profile_ids.contains(id) {
+            profile_ids.push(id.clone());
+        }
+    }
     results_to_list(&profile_ids, &results)
 }
 

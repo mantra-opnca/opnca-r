@@ -150,6 +150,21 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #' @param terminal A [terminal_rules()] object.
 #' @param route_require_identifiable_systemic_volume Route identifiability switch
 #'   (spec §6.4); default `TRUE`.
+#' @param max_memory_mb Target maximum working memory in MB (default 512). Set to
+#'   `Inf`, `NULL`, or `<= 0` for unlimited memory (single monolithic batch).
+#' @param chunk_size Optional explicit profile chunk size override (default `NULL`).
+#' @details
+#' `opnca()` ingests whole batches of concentration-time profiles and executes all
+#' NCA operators simultaneously in compiled Rust tensors with zero per-profile R looping.
+#'
+#' **Clinical Trial Simulations & Metadata Retention**:
+#' When analyzing large-scale simulation panels with multi-column design keys
+#' (e.g. `SIM_ID`, `ARM`, `USUBJID`):
+#' 1. Create a composite unique profile ID: `sim_data$profile_id <- paste(sim_data$SIM_ID, sim_data$USUBJID, sep = "_")`.
+#' 2. Extract profile-level metadata: `meta <- distinct(sim_data, profile_id, SIM_ID, USUBJID, ARM, AGE, WEIGHT, DOSE)`.
+#' 3. Execute `fit <- opnca(sim_data, id = "profile_id", ...)`.
+#' 4. Pivot wide: `nca_wide <- as.data.frame(fit) |> dplyr::select(profile_id, metric, value) |> tidyr::pivot_wider(names_from = metric, values_from = value)`.
+#' 5. Join back: `dplyr::left_join(meta, nca_wide, by = "profile_id")`.
 #' @return An `opnca_fit` object. Use [as.data.frame.opnca_fit()], [diagnostics()],
 #'   or [terminal_candidates()] to inspect it.
 #' @export
@@ -176,7 +191,9 @@ opnca <- function(data,
                    integration = c("linear-up-log-down", "linear", "log-down"),
                    metrics = c("cmax", "tmax", "auclast", "lambda_z", "half_life"),
                    terminal = terminal_rules(),
-                   route_require_identifiable_systemic_volume = TRUE) {
+                   route_require_identifiable_systemic_volume = TRUE,
+                   max_memory_mb = 512,
+                   chunk_size = NULL) {
   engine <- match.arg(engine)
   reference_terminal <- match.arg(reference_terminal)
   integration <- match.arg(integration)
@@ -201,6 +218,8 @@ opnca <- function(data,
   blq_vec <- if (is.null(blq)) NULL else as.logical(data[[blq]])
   missing_vec <- if (is.null(missing)) NULL else as.logical(data[[missing]])
   excluded_vec <- if (is.null(excluded)) NULL else as.logical(data[[excluded]])
+  max_memory_mb_val <- if (is.null(max_memory_mb) || !is.finite(max_memory_mb) || max_memory_mb <= 0) NULL else as.double(max_memory_mb)
+  chunk_size_val <- if (is.null(chunk_size) || chunk_size <= 0) NULL else as.integer(chunk_size)
 
   results <- rust_calculate(
     ids = as.character(data[[id]]),
@@ -244,7 +263,9 @@ opnca <- function(data,
     imputation_seed = imputation$seed,
     imputation_tile_size = imputation$tile_size,
     imputation_sensitivity_shifts = imputation$sensitivity_shifts,
-    imputation_max_iterations = imputation$max_iterations
+    imputation_max_iterations = imputation$max_iterations,
+    max_memory_mb = max_memory_mb_val,
+    chunk_size = chunk_size_val
   )
 
   structure(
@@ -261,7 +282,9 @@ opnca <- function(data,
         engine = engine, reference_terminal = reference_terminal,
         integration = integration, metrics = metrics, terminal = terminal,
         route_require_identifiable_systemic_volume =
-          route_require_identifiable_systemic_volume
+          route_require_identifiable_systemic_volume,
+        max_memory_mb = max_memory_mb,
+        chunk_size = chunk_size
       )
     ),
     class = "opnca_fit"
