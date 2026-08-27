@@ -129,6 +129,7 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #' @param id,time,nominal_time,concentration,dose,route Column names in `data`
 #'   (strings). `nominal_time` is optional and is retained only for scheduled-occasion
 #'   sparse analyses; ordinary NCA continues to use actual `time`.
+#' @param infusion_duration Optional column name holding IV infusion durations.
 #' @param lloq Optional column name holding the lower limit of quantification.
 #' @param blq,missing,excluded Optional logical state-mask column names. These states
 #'   remain orthogonal; structural padding is created only after batching.
@@ -159,6 +160,7 @@ opnca <- function(data,
                    concentration = "CONC",
                    dose = "DOSE",
                    route = "ROUTE",
+                   infusion_duration = NULL,
                    lloq = NULL,
                    blq = NULL,
                    missing = NULL,
@@ -195,6 +197,7 @@ opnca <- function(data,
 
   lloq_vec <- if (is.null(lloq)) NULL else as.double(data[[lloq]])
   nominal_time_vec <- if (is.null(nominal_time)) NULL else as.double(data[[nominal_time]])
+  infusion_duration_vec <- if (is.null(infusion_duration)) NULL else as.double(data[[infusion_duration]])
   blq_vec <- if (is.null(blq)) NULL else as.logical(data[[blq]])
   missing_vec <- if (is.null(missing)) NULL else as.logical(data[[missing]])
   excluded_vec <- if (is.null(excluded)) NULL else as.logical(data[[excluded]])
@@ -205,6 +208,7 @@ opnca <- function(data,
     concentration = as.double(data[[concentration]]),
     dose = as.double(data[[dose]]),
     route = as.character(data[[route]]),
+    infusion_duration = infusion_duration_vec,
     lloq = lloq_vec,
     nominal_time = nominal_time_vec,
     blq = blq_vec,
@@ -248,7 +252,8 @@ opnca <- function(data,
       results = results,
       call_args = list(
         data = data, id = id, time = time, nominal_time = nominal_time,
-        concentration = concentration, dose = dose, route = route, lloq = lloq,
+        concentration = concentration, dose = dose, route = route,
+        infusion_duration = infusion_duration, lloq = lloq,
         blq = blq, missing = missing, excluded = excluded,
         blq_predose = blq_predose, blq_postdose = blq_postdose,
         blq_terminal = blq_terminal, missingness = missingness,

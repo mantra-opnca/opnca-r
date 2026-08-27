@@ -53,6 +53,8 @@ Non-negotiables this build satisfies (spec §11.8, §13.6):
 ```r
 devtools::load_all("bindings/r")
 # or: R CMD INSTALL bindings/r
+# Run test suite:
+devtools::test("bindings/r")
 ```
 
 Verified this way against `opnca-cli calculate` on identical input: results are
