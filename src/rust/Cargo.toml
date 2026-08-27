@@ -28,6 +28,9 @@ opnca-tensor-engine = { path = "../../../../crates/opnca-tensor-engine" }
 opnca-reference-engine = { path = "../../../../crates/opnca-reference-engine" }
 opnca-likelihood = { path = "../../../../crates/opnca-likelihood" }
 opnca-io = { path = "../../../../crates/opnca-io" }
+opnca-ml = { path = "../../../../crates/opnca-ml" }
+ndarray = "0.15"
+serde_json = "1"
 
 [profile.release]
 lto = true

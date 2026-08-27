@@ -38,4 +38,7 @@ rust_bioequivalence <- function(ids, actual_time, concentration, dose, route, pe
 #' `screen_outliers()`'s Rust half: multi-tiered observation, trajectory, metric, and LOTO screening.
 rust_screen_outliers <- function(ids, actual_time, concentration, dose, route, zscore_threshold, mad_threshold, iqr_multiplier, dixon_alpha, grubbs_alpha, max_curvature, trajectory_quantile, metrics, loto_sensitivity, engine) .Call(wrap__rust_screen_outliers, ids, actual_time, concentration, dose, route, zscore_threshold, mad_threshold, iqr_multiplier, dixon_alpha, grubbs_alpha, max_curvature, trajectory_quantile, metrics, loto_sensitivity, engine)
 
+#' `opnca_morphometry()`'s Rust half: Bayesian cohort morphometry and continuous geodesic MCMC.
+rust_morphometry <- function(ids, actual_time, nominal_time, concentration, dose, route, infusion_duration, lloq, blq, missing, excluded, base_smoothing_penalty, cohort_feature_relaxation, correlation_length_scale, prior_smoothing_scale, mcmc_step_size, mcmc_draws, assay_cv, spike_z_threshold, cohort_evidence_threshold, blq_penalty_weight, dense_points) .Call(wrap__rust_morphometry, ids, actual_time, nominal_time, concentration, dose, route, infusion_duration, lloq, blq, missing, excluded, base_smoothing_penalty, cohort_feature_relaxation, correlation_length_scale, prior_smoothing_scale, mcmc_step_size, mcmc_draws, assay_cv, spike_z_threshold, cohort_evidence_threshold, blq_penalty_weight, dense_points)
+
 # nolint end

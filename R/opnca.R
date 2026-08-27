@@ -684,3 +684,122 @@ print.opnca_outliers <- function(x, ...) {
   invisible(x)
 }
 
+#' Bayesian Cohort Morphometry & Geodesic Manifold Reconstruction (TNO-Morph)
+#'
+#' Fits a cohort-conditioned Riemannian exposure manifold over whole-study profiles,
+#' evaluates functional MCMC posterior shape sampling, computes exact model-assisted
+#' noncompartmental exposure parameters, and generates dense continuous trajectories.
+#'
+#' @param data A data frame of concentration-time observations.
+#' @param id Profile ID column name (default `"USUBJID"`).
+#' @param time Actual sampling time column name (default `"ACTUAL_TIME"`).
+#' @param nominal_time Optional nominal sampling time column name.
+#' @param concentration Concentration column name (default `"CONC"`).
+#' @param dose Administered dose column name (default `"DOSE"`).
+#' @param route Administration route column name (default `"ROUTE"`).
+#' @param infusion_duration Optional infusion duration column name.
+#' @param lloq Optional Lower Limit of Quantification column name.
+#' @param blq Optional Below Limit of Quantification boolean column name.
+#' @param missing Optional missing observation boolean column name.
+#' @param excluded Optional excluded observation boolean column name.
+#' @param base_smoothing_penalty Base Riemannian curvature smoothness penalty lambda_0 (default 16.0).
+#' @param cohort_feature_relaxation Relaxation factor alpha_relax near cohort features (default 0.85).
+#' @param correlation_length_scale Spatial correlation length rho for Matérn-5/2 covariance (default 0.20).
+#' @param prior_smoothing_scale Prior variance scale for continuous geodesic smoothing (default 0.10).
+#' @param mcmc_step_size Step size scale for functional MCMC proposals (default 0.12).
+#' @param mcmc_draws Number of MCMC posterior shape draws (default 20).
+#' @param assay_cv Expected analytical assay CV (default 0.10).
+#' @param spike_z_threshold Outlier z-score threshold for isolated spike rejection (default 3.5).
+#' @param cohort_evidence_threshold Evidence threshold for confirming secondary features (default 0.20).
+#' @param blq_penalty_weight Weight applied to one-sided Tobit barrier penalty (default 1.0).
+#' @param dense_points Number of evaluation points per profile for continuous curves (default 100).
+#' @return An `opnca_morphometry` object containing:
+#'   \item{exposures}{A data frame of observed vs reconstructed NCA parameters with 90% credible intervals.}
+#'   \item{curves}{A data frame of dense continuous trajectories with 90% uncertainty ribbons.}
+#'   \item{attributions}{A data frame of geometric feature detections, transit lags, and spike rejections.}
+#' @export
+opnca_morphometry <- function(data,
+                              id = "USUBJID",
+                              time = "ACTUAL_TIME",
+                              nominal_time = NULL,
+                              concentration = "CONC",
+                              dose = "DOSE",
+                              route = "ROUTE",
+                              infusion_duration = NULL,
+                              lloq = NULL,
+                              blq = NULL,
+                              missing = NULL,
+                              excluded = NULL,
+                              base_smoothing_penalty = 16.0,
+                              cohort_feature_relaxation = 0.85,
+                              correlation_length_scale = 0.20,
+                              prior_smoothing_scale = 0.10,
+                              mcmc_step_size = 0.12,
+                              mcmc_draws = 20L,
+                              assay_cv = 0.10,
+                              spike_z_threshold = 3.5,
+                              cohort_evidence_threshold = 0.20,
+                              blq_penalty_weight = 1.0,
+                              dense_points = 100L) {
+  raw_res <- rust_morphometry(
+    ids = as.character(data[[id]]),
+    actual_time = as.double(data[[time]]),
+    nominal_time = if (!is.null(nominal_time) && nominal_time %in% names(data)) as.double(data[[nominal_time]]) else NULL,
+    concentration = as.double(data[[concentration]]),
+    dose = as.double(data[[dose]]),
+    route = as.character(data[[route]]),
+    infusion_duration = if (!is.null(infusion_duration) && infusion_duration %in% names(data)) as.double(data[[infusion_duration]]) else NULL,
+    lloq = if (!is.null(lloq) && lloq %in% names(data)) as.double(data[[lloq]]) else NULL,
+    blq = if (!is.null(blq) && blq %in% names(data)) as.logical(data[[blq]]) else NULL,
+    missing = if (!is.null(missing) && missing %in% names(data)) as.logical(data[[missing]]) else NULL,
+    excluded = if (!is.null(excluded) && excluded %in% names(data)) as.logical(data[[excluded]]) else NULL,
+    base_smoothing_penalty = as.double(base_smoothing_penalty),
+    cohort_feature_relaxation = as.double(cohort_feature_relaxation),
+    correlation_length_scale = as.double(correlation_length_scale),
+    prior_smoothing_scale = as.double(prior_smoothing_scale),
+    mcmc_step_size = as.double(mcmc_step_size),
+    mcmc_draws = as.integer(mcmc_draws),
+    assay_cv = as.double(assay_cv),
+    spike_z_threshold = as.double(spike_z_threshold),
+    cohort_evidence_threshold = as.double(cohort_evidence_threshold),
+    blq_penalty_weight = as.double(blq_penalty_weight),
+    dense_points = as.integer(dense_points)
+  )
+
+  structure(
+    list(
+      exposures = as.data.frame(raw_res$exposures, stringsAsFactors = FALSE),
+      curves = as.data.frame(raw_res$curves, stringsAsFactors = FALSE),
+      attributions = as.data.frame(raw_res$attributions, stringsAsFactors = FALSE),
+      call_args = list(
+        base_smoothing_penalty = base_smoothing_penalty,
+        correlation_length_scale = correlation_length_scale,
+        mcmc_draws = mcmc_draws,
+        assay_cv = assay_cv
+      )
+    ),
+    class = "opnca_morphometry"
+  )
+}
+
+#' @export
+#' @method as.data.frame opnca_morphometry
+as.data.frame.opnca_morphometry <- function(x, ...) {
+  x$exposures
+}
+
+#' @export
+print.opnca_morphometry <- function(x, ...) {
+  n_subj <- length(unique(x$exposures$subject))
+  cat(sprintf(
+    "<opnca_morphometry> Profiles=%d | Base Smoothing=%.2f | Correlation Length=%.2f | Draws=%d\n\n",
+    n_subj, x$call_args$base_smoothing_penalty, x$call_args$correlation_length_scale, x$call_args$mcmc_draws
+  ))
+  cat("Exposures Preview:\n")
+  print(head(x$exposures, 10))
+  cat("\nAttributions Preview:\n")
+  print(head(x$attributions, 6))
+  invisible(x)
+}
+
+

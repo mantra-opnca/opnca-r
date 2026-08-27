@@ -17,6 +17,13 @@ use opnca_policy::{
     BlqPolicy, BlqSubstitution, CompatibilityMode, IntegrationMethod, IntegrationPolicy,
     MissingnessPolicy, RoutePolicy, TerminalEstimator, TerminalSelectionPolicy,
 };
+use opnca_ml::clean_curve::{reconstruct_clean_curves, CleanCurveConfig};
+use opnca_ml::morphometry::{
+    evaluate_feature_attribution, CohortMorphometryConfig, CohortMorphometryReconstructor,
+    CohortShapeDictionary,
+};
+use opnca_ml::readout::{model_assisted_nca, ModelAssistedNcaConfig};
+use opnca_ml::reconstruction::{QueryGridPolicy, ReconstructionRequest};
 use opnca_reference_engine::{ReferenceEngine, ReferenceTerminalMode};
 use opnca_tensor_engine::TensorEngine;
 use opnca_types::{Estimand, MetricId, MetricResult, QualityFlag, ResultStatus};
@@ -489,6 +496,20 @@ fn flag_token(f: QualityFlag) -> &'static str {
         QualityFlag::UrineCollectionIncomplete => "urine_collection_incomplete",
         QualityFlag::PostHocOutlierExclusion => "post_hoc_outlier_exclusion",
         QualityFlag::Type1ErrorUncalibrated => "type1_error_uncalibrated",
+        QualityFlag::MorphologicalPeakInterpolated => "morphological_peak_interpolated",
+        QualityFlag::MorphologicalSecondaryExtremumConfirmed => {
+            "morphological_secondary_extremum_confirmed"
+        }
+        QualityFlag::MorphologicalSpikeRejectedAsNoise => {
+            "morphological_spike_rejected_as_noise"
+        }
+        QualityFlag::MorphologicalInflectionConfirmed => {
+            "morphological_inflection_confirmed"
+        }
+        QualityFlag::MorphologicalVariableLagDetected => {
+            "morphological_variable_lag_detected"
+        }
+        QualityFlag::MorphologicalPlateauDetected => "morphological_plateau_detected",
     }
 }
 
@@ -1702,6 +1723,355 @@ fn rust_screen_outliers(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
+#[extendr]
+fn rust_morphometry(
+    ids: Strings,
+    actual_time: Doubles,
+    nominal_time: Nullable<Doubles>,
+    concentration: Doubles,
+    dose: Doubles,
+    route: Strings,
+    infusion_duration: Nullable<Doubles>,
+    lloq: Nullable<Doubles>,
+    blq: Nullable<Logicals>,
+    missing: Nullable<Logicals>,
+    excluded: Nullable<Logicals>,
+    base_smoothing_penalty: f64,
+    cohort_feature_relaxation: f64,
+    correlation_length_scale: f64,
+    prior_smoothing_scale: f64,
+    mcmc_step_size: f64,
+    mcmc_draws: i32,
+    assay_cv: f64,
+    spike_z_threshold: f64,
+    cohort_evidence_threshold: f64,
+    blq_penalty_weight: f64,
+    dense_points: i32,
+) -> extendr_api::Result<List> {
+    let blq_vec = match blq {
+        Nullable::NotNull(x) => Some(to_bool_vec(&x, "blq")?),
+        Nullable::Null => None,
+    };
+    let missing_vec = match missing {
+        Nullable::NotNull(x) => Some(to_bool_vec(&x, "missing")?),
+        Nullable::Null => None,
+    };
+    let excluded_vec = match excluded {
+        Nullable::NotNull(x) => Some(to_bool_vec(&x, "excluded")?),
+        Nullable::Null => None,
+    };
+
+    let raw = RawColumns {
+        ids: to_string_vec(&ids),
+        actual_time: to_f64_vec(&actual_time),
+        nominal_time: match nominal_time {
+            Nullable::NotNull(x) => Some(to_f64_vec(&x)),
+            Nullable::Null => None,
+        },
+        concentration: to_f64_vec(&concentration),
+        dose: to_f64_vec(&dose),
+        route: to_string_vec(&route),
+        infusion_duration: match infusion_duration {
+            Nullable::NotNull(x) => Some(to_f64_vec(&x)),
+            Nullable::Null => None,
+        },
+        lloq: match lloq {
+            Nullable::NotNull(x) => Some(to_f64_vec(&x)),
+            Nullable::Null => None,
+        },
+        blq: blq_vec,
+        missing: missing_vec,
+        excluded: excluded_vec,
+    };
+
+    let batch = input::batch_from_columns(&raw).map_err(|e| Error::from(e.to_string()))?;
+    let n_profiles = batch.metadata.profile_ids.len();
+    let draws = (mcmc_draws as usize).max(5);
+
+    let config = CohortMorphometryConfig {
+        grid_size: 48,
+        max_eigenmodes: 4,
+        base_smoothing_penalty,
+        cohort_feature_relaxation,
+        correlation_length_scale,
+        prior_smoothing_scale,
+        mcmc_step_size,
+        mcmc_draws: draws,
+        assay_cv,
+        spike_z_threshold,
+        cohort_evidence_threshold,
+        blq_penalty_weight,
+    };
+
+    let reconstructor = CohortMorphometryReconstructor::new(config);
+
+    // 1. Run NCA readout on input grid
+    let input_q_policy = QueryGridPolicy::InputGrid;
+    let input_req = ReconstructionRequest::from_batch(&batch, &input_q_policy, draws, 10, 20260827);
+
+    let nca_config = ModelAssistedNcaConfig {
+        metrics: vec![
+            MetricId::Cmax,
+            MetricId::Tmax,
+            MetricId::AucLast,
+            MetricId::LambdaZ,
+            MetricId::HalfLife,
+            MetricId::AucInfObs,
+            MetricId::ClOverF,
+            MetricId::VzOverF,
+            MetricId::Cl,
+            MetricId::Vz,
+        ],
+        integration: IntegrationPolicy {
+            method: IntegrationMethod::LinearUpLogDown,
+            bridge_missing: true,
+            actual_time_required: true,
+        },
+        terminal: TerminalSelectionPolicy {
+            min_points: 3,
+            adjusted_r2_tolerance: 1e-4,
+            exclude_tmax: true,
+            require_positive_lambda: true,
+            min_adjusted_r2: None,
+            min_half_life_span: None,
+            max_auc_extrapolated_pct: None,
+            estimator: TerminalEstimator::Ols,
+            compatibility: CompatibilityMode::Pknca,
+        },
+        route: RoutePolicy {
+            require_identifiable_systemic_volume: false,
+        },
+        blq: BlqPolicy {
+            predose: BlqSubstitution::Zero,
+            postdose: BlqSubstitution::Exclude,
+            terminal: BlqSubstitution::Exclude,
+        },
+        observed_missingness: MissingnessPolicy::ExcludeAndBridge,
+        include_observed_only: true,
+        interval_probability: 0.95,
+        retain_draw_values: false,
+    };
+
+    let nca_output = model_assisted_nca(&reconstructor, &input_req, &nca_config)
+        .map_err(|e| Error::from(e.to_string()))?;
+
+    // 2. Extract feature attributions
+    let raw_profiles = CohortMorphometryReconstructor::extract_batch_profiles(&batch);
+    let dict = CohortShapeDictionary::fit_from_cohort(&raw_profiles, 48, 4)
+        .map_err(|e| Error::from(e.to_string()))?;
+
+    let mut attr_subjects = Vec::with_capacity(n_profiles);
+    let mut attr_tmax = Vec::with_capacity(n_profiles);
+    let mut attr_cmax = Vec::with_capacity(n_profiles);
+    let mut attr_interp_tmax = Vec::with_capacity(n_profiles);
+    let mut attr_interp_cmax = Vec::with_capacity(n_profiles);
+    let mut attr_curvature = Vec::with_capacity(n_profiles);
+    let mut attr_transit_lag = Vec::with_capacity(n_profiles);
+    let mut attr_plateau = Vec::with_capacity(n_profiles);
+    let mut attr_inflections = Vec::with_capacity(n_profiles);
+    let mut attr_spikes_rejected = Vec::with_capacity(n_profiles);
+    let mut attr_second_peaks = Vec::with_capacity(n_profiles);
+
+    for (p, (times, concs)) in raw_profiles.iter().enumerate() {
+        let pid_str = batch.metadata.profile_ids[p].0.clone();
+        let (proj, _) = dict.project_profile(times, concs);
+        let attr = evaluate_feature_attribution(times, concs, &dict, &proj);
+
+        attr_subjects.push(pid_str);
+        attr_tmax.push(attr.observed_discrete_tmax);
+        attr_cmax.push(attr.observed_discrete_cmax);
+        attr_interp_tmax.push(attr.interpolated_true_tmax);
+        attr_interp_cmax.push(attr.interpolated_true_cmax);
+        attr_curvature.push(attr.diagnostics.primary_peak.dimensionless_curvature);
+        attr_transit_lag.push(attr.diagnostics.absorption.lag_duration);
+        attr_plateau.push(attr.diagnostics.has_sustained_plateau);
+        attr_inflections.push(attr.diagnostics.log_inflections.len() as i32);
+        attr_spikes_rejected.push(if attr.diagnostics.has_sharp_cusp { 1 } else { 0 });
+        attr_second_peaks.push(attr.diagnostics.rebound_humps.len() as i32);
+    }
+
+    let attributions_list = List::from_names_and_values(
+        [
+            "subject",
+            "detected_tmax",
+            "detected_cmax",
+            "interpolated_tmax",
+            "interpolated_cmax",
+            "peak_dimensionless_curvature",
+            "transit_lag",
+            "zero_order_plateau_detected",
+            "inflections_count",
+            "spikes_rejected_count",
+            "secondary_peaks_count",
+        ],
+        [
+            Robj::from(attr_subjects),
+            Robj::from(attr_tmax),
+            Robj::from(attr_cmax),
+            Robj::from(attr_interp_tmax),
+            Robj::from(attr_interp_cmax),
+            Robj::from(attr_curvature),
+            Robj::from(attr_transit_lag),
+            Robj::from(attr_plateau),
+            Robj::from(attr_inflections),
+            Robj::from(attr_spikes_rejected),
+            Robj::from(attr_second_peaks),
+        ],
+    )?;
+
+    // 3. Dense continuous query grid
+    let n_dense = (dense_points as usize).max(10);
+    let mut dense_grids = Vec::with_capacity(n_profiles);
+    for (sample_times, _) in &raw_profiles {
+        let t_min = sample_times.first().copied().unwrap_or(0.0);
+        let t_max = sample_times.last().copied().unwrap_or(24.0);
+        let mut grid_p = Vec::with_capacity(n_dense + sample_times.len());
+        for i in 0..=n_dense {
+            let t = t_min + (t_max - t_min) * (i as f64) / (n_dense as f64);
+            grid_p.push(t);
+        }
+        for &st in sample_times {
+            if !grid_p.iter().any(|&gt| (gt - st).abs() < 1e-6) {
+                grid_p.push(st);
+            }
+        }
+        grid_p.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        grid_p.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        dense_grids.push(grid_p);
+    }
+    let dense_q_policy = QueryGridPolicy::ExplicitPerProfile { times: dense_grids };
+    let dense_req = ReconstructionRequest::from_batch(&batch, &dense_q_policy, draws, 10, 20260827);
+
+    let clean_config = CleanCurveConfig {
+        draws,
+        draw_tile_size: 10,
+        seed: 20260827,
+        interval_probability: 0.95,
+    };
+    let clean_output = reconstruct_clean_curves(&reconstructor, &dense_req, &clean_config)
+        .map_err(|e| Error::from(e.to_string()))?;
+
+    // 4. Assemble exposures list
+    let mut exp_subj = Vec::new();
+    let mut exp_metric = Vec::new();
+    let mut exp_obs = Vec::new();
+    let mut exp_mean = Vec::new();
+    let mut exp_low = Vec::new();
+    let mut exp_high = Vec::new();
+    let mut exp_ratio = Vec::new();
+
+    for p in 0..n_profiles {
+        let subject_id = batch.metadata.profile_ids[p].0.clone();
+        let obs_metrics = &nca_output.observed_only[p];
+        let ml_metrics = &nca_output.model_assisted[p];
+
+        for ml_m in ml_metrics {
+            let metric_id = ml_m.result.metric;
+            let metric_name = format!("{metric_id:?}");
+            let obs_m = obs_metrics.iter().find(|m| m.metric == metric_id);
+
+            let obs_val = obs_m.and_then(|m| m.value);
+            let ml_val = ml_m.result.value;
+            let ratio = match (obs_val, ml_val) {
+                (Some(o), Some(m)) if o > 0.0 => Some(m / o),
+                _ => None,
+            };
+
+            exp_subj.push(subject_id.clone());
+            exp_metric.push(metric_name);
+            exp_obs.push(obs_val.unwrap_or(f64::NAN));
+            exp_mean.push(ml_val.unwrap_or(f64::NAN));
+            exp_low.push(ml_m.interval_lower.unwrap_or(f64::NAN));
+            exp_high.push(ml_m.interval_upper.unwrap_or(f64::NAN));
+            exp_ratio.push(ratio.unwrap_or(f64::NAN));
+        }
+    }
+
+    let exposures_list = List::from_names_and_values(
+        [
+            "subject",
+            "metric",
+            "observed_value",
+            "reconstructed_mean",
+            "reconstructed_interval_lower",
+            "reconstructed_interval_upper",
+            "ratio",
+        ],
+        [
+            Robj::from(exp_subj),
+            Robj::from(exp_metric),
+            Robj::from(exp_obs),
+            Robj::from(exp_mean),
+            Robj::from(exp_low),
+            Robj::from(exp_high),
+            Robj::from(exp_ratio),
+        ],
+    )?;
+
+    // 5. Assemble curves list
+    let mut crv_subj = Vec::new();
+    let mut crv_time = Vec::new();
+    let mut crv_obs = Vec::new();
+    let mut crv_mean = Vec::new();
+    let mut crv_low = Vec::new();
+    let mut crv_high = Vec::new();
+    let mut crv_contam = Vec::new();
+    let mut crv_rel = Vec::new();
+    let mut crv_res = Vec::new();
+
+    for p in 0..n_profiles {
+        let subject_id = batch.metadata.profile_ids[p].0.clone();
+        let curve = &clean_output.curves[p];
+
+        for pt in &curve.points {
+            crv_subj.push(subject_id.clone());
+            crv_time.push(pt.actual_time);
+            crv_obs.push(pt.observed_concentration.unwrap_or(f64::NAN));
+            crv_mean.push(pt.clean_median);
+            crv_low.push(pt.clean_lower);
+            crv_high.push(pt.clean_upper);
+            crv_contam.push(pt.contamination_probability.unwrap_or(f64::NAN));
+            crv_rel.push(pt.reliability_weight.unwrap_or(f64::NAN));
+            crv_res.push(pt.log_residual.unwrap_or(f64::NAN));
+        }
+    }
+
+    let curves_list = List::from_names_and_values(
+        [
+            "subject",
+            "actual_time",
+            "observed_concentration",
+            "reconstructed_mean",
+            "reconstructed_interval_lower",
+            "reconstructed_interval_upper",
+            "contamination_probability",
+            "reliability_weight",
+            "log_residual",
+        ],
+        [
+            Robj::from(crv_subj),
+            Robj::from(crv_time),
+            Robj::from(crv_obs),
+            Robj::from(crv_mean),
+            Robj::from(crv_low),
+            Robj::from(crv_high),
+            Robj::from(crv_contam),
+            Robj::from(crv_rel),
+            Robj::from(crv_res),
+        ],
+    )?;
+
+    List::from_names_and_values(
+        ["exposures", "curves", "attributions"],
+        [
+            Robj::from(exposures_list),
+            Robj::from(curves_list),
+            Robj::from(attributions_list),
+        ],
+    )
+}
+
 // Macro to generate exports.
 // This ensures exported functions are registered with R.
 // See corresponding C code in `entrypoint.c`.
@@ -1713,4 +2083,5 @@ extendr_module! {
     fn rust_benchmark_opnca;
     fn rust_bioequivalence;
     fn rust_screen_outliers;
+    fn rust_morphometry;
 }
