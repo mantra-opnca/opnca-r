@@ -487,6 +487,8 @@ fn flag_token(f: QualityFlag) -> &'static str {
         QualityFlag::PartialImputationReplicates => "partial_imputation_replicates",
         QualityFlag::RouteMetricNotIdentifiable => "route_metric_not_identifiable",
         QualityFlag::UrineCollectionIncomplete => "urine_collection_incomplete",
+        QualityFlag::PostHocOutlierExclusion => "post_hoc_outlier_exclusion",
+        QualityFlag::Type1ErrorUncalibrated => "type1_error_uncalibrated",
     }
 }
 
@@ -1063,6 +1065,643 @@ fn rust_benchmark_opnca(
     )
 }
 
+fn compute_profile_metric_values_r(batch: &opnca_types::BatchInput, metric: MetricId) -> Vec<f64> {
+    let (n_profiles, n_time) = batch.concentration.dim();
+    let mut values = vec![0.0f64; n_profiles];
+    for p in 0..n_profiles {
+        match metric {
+            MetricId::Cmax => {
+                let mut max_c = 0.0f64;
+                for t in 0..n_time {
+                    if !batch.structural[[p, t]] && !batch.excluded[[p, t]] {
+                        max_c = max_c.max(batch.concentration[[p, t]]);
+                    }
+                }
+                values[p] = max_c;
+            }
+            MetricId::Clast => {
+                let mut clast = 0.0f64;
+                for t in 0..n_time {
+                    if !batch.structural[[p, t]]
+                        && !batch.excluded[[p, t]]
+                        && !batch.blq[[p, t]]
+                        && batch.concentration[[p, t]] > 0.0
+                    {
+                        clast = batch.concentration[[p, t]];
+                    }
+                }
+                values[p] = clast;
+            }
+            MetricId::AucLast | _ => {
+                let mut auc = 0.0f64;
+                let mut prev: Option<(f64, f64)> = None;
+                for t in 0..n_time {
+                    if !batch.structural[[p, t]] && !batch.excluded[[p, t]] {
+                        let tm = batch.actual_time[[p, t]];
+                        let c = batch.concentration[[p, t]];
+                        if let Some((p_tm, p_c)) = prev {
+                            auc += 0.5 * (tm - p_tm) * (p_c + c);
+                        }
+                        prev = Some((tm, c));
+                    }
+                }
+                values[p] = auc;
+            }
+        }
+    }
+    values
+}
+
+/// `opnca_bioequivalence()`'s Rust half: single batch-level call for crossover/parallel BE.
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn rust_bioequivalence(
+    ids: Strings,
+    actual_time: Doubles,
+    concentration: Doubles,
+    dose: Doubles,
+    route: Strings,
+    periods: Doubles,
+    treatments: Strings,
+    sequences: Nullable<Strings>,
+    subjects: Nullable<Strings>,
+    design_type: &str,
+    metrics: Strings,
+    alpha: f64,
+    lower_limit: f64,
+    upper_limit: f64,
+    joint: bool,
+    bootstrap: bool,
+    bootstrap_replicates: i32,
+    bootstrap_seed: f64,
+    sensitivity: bool,
+    engine: &str,
+) -> extendr_api::Result<List> {
+    let batch = build_batch(
+        &ids,
+        &actual_time,
+        &concentration,
+        &dose,
+        &route,
+        Nullable::Null,
+        Nullable::Null,
+        Nullable::Null,
+        Nullable::Null,
+        Nullable::Null,
+        Nullable::Null,
+    )?;
+
+    let parsed_design_type = match design_type
+        .to_lowercase()
+        .replace(['-', '_', ' '], "")
+        .as_str()
+    {
+        "2x2" | "twobytwo" => opnca_types::CrossoverDesignType::TwoByTwo,
+        "2x4" | "replicatedtwobyfour" => opnca_types::CrossoverDesignType::ReplicatedTwoByFour,
+        "parallel" => opnca_types::CrossoverDesignType::Parallel,
+        "williams" | "williamsfourbyfour" => opnca_types::CrossoverDesignType::WilliamsFourByFour,
+        other => {
+            return Err(Error::from(format!(
+                "unknown design_type {other:?}, expected 2x2, 2x4, parallel, or williams"
+            )))
+        }
+    };
+
+    let raw_ids = to_string_vec(&ids);
+    let raw_periods = to_f64_vec(&periods);
+    let raw_treatments = to_string_vec(&treatments);
+    let raw_sequences = match sequences {
+        Nullable::NotNull(s) => Some(to_string_vec(&s)),
+        Nullable::Null => None,
+    };
+    let raw_subjects = match subjects {
+        Nullable::NotNull(s) => Some(to_string_vec(&s)),
+        Nullable::Null => None,
+    };
+
+    let mut prof_subject_ids = Vec::with_capacity(batch.metadata.profile_ids.len());
+    let mut prof_periods = Vec::with_capacity(batch.metadata.profile_ids.len());
+    let mut prof_treatments = Vec::with_capacity(batch.metadata.profile_ids.len());
+    let mut prof_sequences = raw_sequences
+        .as_ref()
+        .map(|_| Vec::with_capacity(batch.metadata.profile_ids.len()));
+
+    for pid in &batch.metadata.profile_ids {
+        if let Some(r_idx) = raw_ids.iter().position(|id| id == &pid.0) {
+            let subj = if let Some(subjs) = &raw_subjects {
+                subjs[r_idx].clone()
+            } else {
+                pid.0.clone()
+            };
+            prof_subject_ids.push(subj);
+            prof_periods.push(raw_periods[r_idx] as usize);
+            prof_treatments.push(raw_treatments[r_idx].clone());
+            if let (Some(seqs), Some(raw_seqs)) = (prof_sequences.as_mut(), raw_sequences.as_ref())
+            {
+                seqs.push(raw_seqs[r_idx].clone());
+            }
+        } else {
+            return Err(Error::from(format!(
+                "failed to match batch profile ID {:?} in crossover mapping",
+                pid.0
+            )));
+        }
+    }
+
+    let design_input = opnca_io::stats::CrossoverDesignInput {
+        design_type: parsed_design_type,
+        profile_ids: batch.metadata.profile_ids.clone(),
+        subject_ids: prof_subject_ids,
+        periods: prof_periods,
+        treatments: prof_treatments,
+        sequences: prof_sequences,
+    };
+
+    let design = opnca_io::stats::build_crossover_design(&design_input)
+        .map_err(|e| Error::from(e.to_string()))?;
+
+    let parsed_metrics = parse_metrics(&to_string_vec(&metrics))?;
+    let criteria = opnca_types::BioequivalenceCriteria {
+        lower_limit,
+        upper_limit,
+        alpha,
+    };
+
+    let mut metric_col = Vec::new();
+    let mut gmr_col = Vec::new();
+    let mut log_diff_col = Vec::new();
+    let mut se_col = Vec::new();
+    let mut ci_lower_col = Vec::new();
+    let mut ci_upper_col = Vec::new();
+    let mut intra_cv_col = Vec::new();
+    let mut variance_col = Vec::new();
+    let mut df_col = Vec::new();
+    let mut p_value_col = Vec::new();
+    let mut is_be_col = Vec::new();
+    let mut rsabe_applicable_col = Vec::new();
+    let mut rsabe_passed_col = Vec::new();
+
+    for &m in &parsed_metrics {
+        let s = match engine {
+            "reference" => {
+                opnca_reference_engine::bioequivalence::evaluate_bioequivalence_reference(
+                    &batch, &design, &criteria, m,
+                )
+                .map_err(|e| Error::from(e.to_string()))?
+            }
+            _ => opnca_tensor_engine::bioequivalence::evaluate_bioequivalence(
+                &batch, &design, &criteria, m,
+            )
+            .map_err(|e| Error::from(e.to_string()))?,
+        };
+
+        metric_col.push(metric_id::token(s.metric).to_string());
+        gmr_col.push(s.geometric_mean_ratio);
+        log_diff_col.push(s.log_difference);
+        se_col.push(s.se_log_difference);
+        ci_lower_col.push(s.ci_lower);
+        ci_upper_col.push(s.ci_upper);
+        intra_cv_col.push(s.intra_subject_cv);
+        variance_col.push(s.total_error_variance);
+        df_col.push(s.degrees_of_freedom as f64);
+        p_value_col.push(s.p_value_tost);
+        is_be_col.push(s.is_be_regulatory);
+        rsabe_applicable_col.push(s.rsabe_applicable);
+        rsabe_passed_col.push(s.rsabe_passed.unwrap_or(false));
+    }
+
+    let summaries_list = List::from_names_and_values(
+        [
+            "metric",
+            "gmr",
+            "log_diff",
+            "se_log_diff",
+            "ci_lower",
+            "ci_upper",
+            "intra_subject_cv",
+            "total_error_variance",
+            "df",
+            "p_value_tost",
+            "is_be_regulatory",
+            "rsabe_applicable",
+            "rsabe_passed",
+        ],
+        [
+            Robj::from(metric_col),
+            Robj::from(gmr_col),
+            Robj::from(log_diff_col),
+            Robj::from(se_col),
+            Robj::from(ci_lower_col),
+            Robj::from(ci_upper_col),
+            Robj::from(intra_cv_col),
+            Robj::from(variance_col),
+            Robj::from(df_col),
+            Robj::from(p_value_col),
+            Robj::from(is_be_col),
+            Robj::from(rsabe_applicable_col),
+            Robj::from(rsabe_passed_col),
+        ],
+    )?;
+
+    let joint_list = if joint {
+        let j = opnca_tensor_engine::bioequivalence::evaluate_joint_bioequivalence(
+            &batch, &design, &criteria,
+        )
+        .map_err(|e| Error::from(e.to_string()))?;
+        List::from_names_and_values(
+            [
+                "joint_passed",
+                "hotelling_f_stat",
+                "joint_p_value",
+                "correlation_auc_cmax",
+            ],
+            [
+                Robj::from(j.joint_passed),
+                Robj::from(j.hotelling_f_stat),
+                Robj::from(j.joint_p_value),
+                Robj::from(j.correlation_auc_cmax),
+            ],
+        )?
+    } else {
+        List::new(0)
+    };
+
+    let bootstrap_list = if bootstrap {
+        let mut b_metric = Vec::new();
+        let mut b_mean = Vec::new();
+        let mut b_median = Vec::new();
+        let mut b_ci_l = Vec::new();
+        let mut b_ci_u = Vec::new();
+        let mut b_passed = Vec::new();
+        let n_rep = bootstrap_replicates.max(1) as usize;
+        let seed = bootstrap_seed.max(0.0) as u64;
+
+        for &m in &parsed_metrics {
+            let b = opnca_tensor_engine::bioequivalence::wild_bootstrap_bioequivalence(
+                &batch, &design, &criteria, m, n_rep, seed,
+            )
+            .map_err(|e| Error::from(e.to_string()))?;
+            b_metric.push(metric_id::token(m).to_string());
+            b_mean.push(b.gmr_mean);
+            b_median.push(b.gmr_median);
+            b_ci_l.push(b.bootstrap_ci_lower);
+            b_ci_u.push(b.bootstrap_ci_upper);
+            b_passed.push(b.bootstrap_passed);
+        }
+
+        List::from_names_and_values(
+            [
+                "metric",
+                "gmr_mean",
+                "gmr_median",
+                "ci_lower",
+                "ci_upper",
+                "bootstrap_passed",
+            ],
+            [
+                Robj::from(b_metric),
+                Robj::from(b_mean),
+                Robj::from(b_median),
+                Robj::from(b_ci_l),
+                Robj::from(b_ci_u),
+                Robj::from(b_passed),
+            ],
+        )?
+    } else {
+        List::new(0)
+    };
+
+    let sensitivity_list = if sensitivity {
+        let mut s_metric = Vec::new();
+        let mut s_pid = Vec::new();
+        let mut s_time = Vec::new();
+        let mut s_conc = Vec::new();
+        let mut s_d_gmr = Vec::new();
+        let mut s_d_ci = Vec::new();
+        let mut s_leverage = Vec::new();
+
+        for &m in &parsed_metrics {
+            let rep = opnca_tensor_engine::bioequivalence::compute_decision_sensitivity(
+                &batch, &design, m,
+            )
+            .map_err(|e| Error::from(e.to_string()))?;
+            let m_str = metric_id::token(rep.metric).to_string();
+            for s in rep.top_influential_samples {
+                s_metric.push(m_str.clone());
+                s_pid.push(s.profile_id.0);
+                s_time.push(s.actual_time);
+                s_conc.push(s.concentration);
+                s_d_gmr.push(s.d_gmr_d_conc);
+                s_d_ci.push(s.d_ci_width_d_conc);
+                s_leverage.push(s.leverage_score);
+            }
+        }
+
+        List::from_names_and_values(
+            [
+                "metric",
+                "profile_id",
+                "actual_time",
+                "concentration",
+                "d_gmr_d_conc",
+                "d_ci_width_d_conc",
+                "leverage_score",
+            ],
+            [
+                Robj::from(s_metric),
+                Robj::from(s_pid),
+                Robj::from(s_time),
+                Robj::from(s_conc),
+                Robj::from(s_d_gmr),
+                Robj::from(s_d_ci),
+                Robj::from(s_leverage),
+            ],
+        )?
+    } else {
+        List::new(0)
+    };
+
+    List::from_names_and_values(
+        [
+            "summaries",
+            "joint_summary",
+            "bootstrap_summary",
+            "sensitivity_report",
+        ],
+        [
+            Robj::from(summaries_list),
+            Robj::from(joint_list),
+            Robj::from(bootstrap_list),
+            Robj::from(sensitivity_list),
+        ],
+    )
+}
+
+/// `screen_outliers()`'s Rust half: multi-tiered observation, trajectory, metric, and LOTO screening.
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn rust_screen_outliers(
+    ids: Strings,
+    actual_time: Doubles,
+    concentration: Doubles,
+    dose: Doubles,
+    route: Strings,
+    zscore_threshold: Nullable<f64>,
+    mad_threshold: Nullable<f64>,
+    iqr_multiplier: Nullable<f64>,
+    dixon_alpha: Nullable<f64>,
+    grubbs_alpha: Nullable<f64>,
+    max_curvature: Nullable<f64>,
+    trajectory_quantile: f64,
+    metrics: Strings,
+    loto_sensitivity: bool,
+    engine: &str,
+) -> extendr_api::Result<List> {
+    let batch = build_batch(
+        &ids,
+        &actual_time,
+        &concentration,
+        &dose,
+        &route,
+        Nullable::Null,
+        Nullable::Null,
+        Nullable::Null,
+        Nullable::Null,
+        Nullable::Null,
+        Nullable::Null,
+    )?;
+
+    let rule_config = opnca_io::outliers::PointRuleConfig {
+        zscore_threshold: zscore_threshold.into(),
+        mad_threshold: mad_threshold.into(),
+        iqr_multiplier: iqr_multiplier.into(),
+        dixon_alpha: dixon_alpha.into(),
+        grubbs_alpha: grubbs_alpha.into(),
+        max_curvature: max_curvature.into(),
+    };
+    let rules = opnca_io::outliers::build_point_rules(&rule_config);
+
+    // 1. Observation outliers
+    let obs_rep = match engine {
+        "reference" => {
+            opnca_reference_engine::outliers::screen_observation_outliers_reference(&batch, &rules)
+        }
+        _ => opnca_tensor_engine::outliers::screen_observation_outliers(&batch, &rules)
+            .map_err(|e| Error::from(e.to_string()))?,
+    };
+
+    let mut trg_pid = Vec::new();
+    let mut trg_time = Vec::new();
+    let mut trg_conc = Vec::new();
+    let mut trg_rule = Vec::new();
+    let mut trg_stat = Vec::new();
+    let mut trg_thresh = Vec::new();
+
+    for trg in &obs_rep.triggers {
+        trg_pid.push(trg.profile_id.0.clone());
+        trg_time.push(trg.actual_time);
+        trg_conc.push(trg.concentration);
+        trg_rule.push(trg.rule.clone());
+        trg_stat.push(trg.test_statistic);
+        trg_thresh.push(trg.threshold);
+    }
+
+    let obs_list = List::from_names_and_values(
+        [
+            "profile_id",
+            "actual_time",
+            "concentration",
+            "rule",
+            "test_statistic",
+            "threshold",
+        ],
+        [
+            Robj::from(trg_pid),
+            Robj::from(trg_time),
+            Robj::from(trg_conc),
+            Robj::from(trg_rule),
+            Robj::from(trg_stat),
+            Robj::from(trg_thresh),
+        ],
+    )?;
+
+    // 2. Trajectory outliers
+    let traj_rep = match engine {
+        "reference" => opnca_reference_engine::outliers::detect_trajectory_outliers_reference(
+            &batch,
+            trajectory_quantile,
+        )
+        .map_err(|e| Error::from(e.to_string()))?,
+        _ => opnca_tensor_engine::outliers::detect_trajectory_outliers(&batch, trajectory_quantile)
+            .map_err(|e| Error::from(e.to_string()))?,
+    };
+
+    let mut traj_pid = Vec::new();
+    let mut traj_dist = Vec::new();
+    let mut traj_flag = Vec::new();
+    let mut traj_loto = Vec::new();
+
+    for (i, pid) in batch.metadata.profile_ids.iter().enumerate() {
+        traj_pid.push(pid.0.clone());
+        traj_dist.push(traj_rep.mahalanobis_distance.get(i).copied().unwrap_or(0.0));
+        traj_flag.push(traj_rep.flagged_profiles.get(i).copied().unwrap_or(false));
+        traj_loto.push(traj_rep.max_loto_auc_swing.get(i).copied().unwrap_or(0.0));
+    }
+
+    let traj_list = List::from_names_and_values(
+        [
+            "profile_id",
+            "mahalanobis_distance",
+            "flagged_trajectory",
+            "max_loto_auc_swing",
+        ],
+        [
+            Robj::from(traj_pid),
+            Robj::from(traj_dist),
+            Robj::from(traj_flag),
+            Robj::from(traj_loto),
+        ],
+    )?;
+
+    // 3. Metric outliers
+    let parsed_metrics = parse_metrics(&to_string_vec(&metrics))?;
+    let mut m_metric = Vec::new();
+    let mut m_pid = Vec::new();
+    let mut m_val = Vec::new();
+    let mut m_rule = Vec::new();
+    let mut m_stat = Vec::new();
+    let mut m_thresh = Vec::new();
+
+    for &m in &parsed_metrics {
+        let vals = compute_profile_metric_values_r(&batch, m);
+        let rep = match engine {
+            "reference" => opnca_reference_engine::outliers::screen_metric_outliers_reference(
+                &vals,
+                &batch.metadata.profile_ids,
+                m,
+                &rules,
+            )
+            .map_err(|e| Error::from(e.to_string()))?,
+            _ => opnca_tensor_engine::outliers::screen_metric_outliers(
+                &vals,
+                &batch.metadata.profile_ids,
+                m,
+                &rules,
+            )
+            .map_err(|e| Error::from(e.to_string()))?,
+        };
+        let m_str = metric_id::token(rep.metric).to_string();
+        for trg in rep.triggers {
+            m_metric.push(m_str.clone());
+            m_pid.push(trg.profile_id.0);
+            m_val.push(trg.value);
+            m_rule.push(trg.rule);
+            m_stat.push(trg.test_statistic);
+            m_thresh.push(trg.threshold);
+        }
+    }
+
+    let metric_list = List::from_names_and_values(
+        [
+            "metric",
+            "profile_id",
+            "value",
+            "rule",
+            "test_statistic",
+            "threshold",
+        ],
+        [
+            Robj::from(m_metric),
+            Robj::from(m_pid),
+            Robj::from(m_val),
+            Robj::from(m_rule),
+            Robj::from(m_stat),
+            Robj::from(m_thresh),
+        ],
+    )?;
+
+    // 4. Sensitivity & LOTO
+    let sensitivity_list = if loto_sensitivity {
+        let mut sens_metric = Vec::new();
+        let mut sens_pid = Vec::new();
+        let mut sens_time = Vec::new();
+        let mut sens_conc = Vec::new();
+        let mut sens_deriv = Vec::new();
+        let mut sens_loto = Vec::new();
+        let mut sens_is_max = Vec::new();
+
+        let (n_profiles, n_time) = batch.concentration.dim();
+
+        for &m in &parsed_metrics {
+            let rep = match engine {
+                "reference" => {
+                    opnca_reference_engine::outliers::compute_metric_sensitivity_and_loto_reference(
+                        &batch, m,
+                    )
+                    .map_err(|e| Error::from(e.to_string()))?
+                }
+                _ => opnca_tensor_engine::outliers::compute_metric_sensitivity_and_loto(&batch, m)
+                    .map_err(|e| Error::from(e.to_string()))?,
+            };
+            let m_str = metric_id::token(rep.metric).to_string();
+
+            for p in 0..n_profiles {
+                let pid_str = batch.metadata.profile_ids[p].0.clone();
+                let max_t = rep.max_leverage_time_indices.get(p).copied().unwrap_or(0);
+                for t in 0..n_time {
+                    if !batch.structural[[p, t]] {
+                        sens_metric.push(m_str.clone());
+                        sens_pid.push(pid_str.clone());
+                        sens_time.push(batch.actual_time[[p, t]]);
+                        sens_conc.push(batch.concentration[[p, t]]);
+                        sens_deriv.push(rep.point_derivatives[[p, t]]);
+                        sens_loto.push(rep.loto_delta_impacts[[p, t]]);
+                        sens_is_max.push(t == max_t);
+                    }
+                }
+            }
+        }
+
+        List::from_names_and_values(
+            [
+                "metric",
+                "profile_id",
+                "actual_time",
+                "concentration",
+                "point_derivative",
+                "loto_delta_impact",
+                "is_max_leverage",
+            ],
+            [
+                Robj::from(sens_metric),
+                Robj::from(sens_pid),
+                Robj::from(sens_time),
+                Robj::from(sens_conc),
+                Robj::from(sens_deriv),
+                Robj::from(sens_loto),
+                Robj::from(sens_is_max),
+            ],
+        )?
+    } else {
+        List::new(0)
+    };
+
+    List::from_names_and_values(
+        [
+            "observation_outliers",
+            "trajectory_outliers",
+            "metric_outliers",
+            "sensitivity_leverage",
+        ],
+        [
+            Robj::from(obs_list),
+            Robj::from(traj_list),
+            Robj::from(metric_list),
+            Robj::from(sensitivity_list),
+        ],
+    )
+}
+
 // Macro to generate exports.
 // This ensures exported functions are registered with R.
 // See corresponding C code in `entrypoint.c`.
@@ -1072,4 +1711,6 @@ extendr_module! {
     fn rust_validate_engines;
     fn rust_terminal_candidates;
     fn rust_benchmark_opnca;
+    fn rust_bioequivalence;
+    fn rust_screen_outliers;
 }

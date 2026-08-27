@@ -5,14 +5,12 @@ issues #7/#8/#9/#10, `docs/opnca_tensor_native_specification.md` §15).
 
 Non-negotiables this build satisfies (spec §11.8, §13.6):
 
-- Every exported R entry point (`opnca()`, `validate_engines()`, `terminal_candidates()`,
-  `benchmark_opnca()`) makes **one batch-level Rust call** per dataset. No R-side
-  `lapply()` over subjects — the four `#[extendr]` functions in
-  `src/rust/src/lib.rs` (`rust_calculate`, `rust_validate_engines`,
-  `rust_terminal_candidates`, `rust_benchmark_opnca`) each take R vectors directly and
-  call `opnca_io::input::batch_from_columns` once, then one top-level
-  `opnca_io::gather::gather_tensor`/`gather_tensor_imputed`/`gather_reference` call,
-  reusing the exact same functions
+- Every exported R entry point (`opnca()`, `opnca_bioequivalence()`, `screen_outliers()`,
+  `validate_engines()`, `terminal_candidates()`, `benchmark_opnca()`) makes **one batch-level Rust call** per dataset. No R-side
+  `lapply()` over subjects — the six `#[extendr]` functions in
+  `src/rust/src/lib.rs` (`rust_calculate`, `rust_bioequivalence`, `rust_screen_outliers`,
+  `rust_validate_engines`, `rust_terminal_candidates`, `rust_benchmark_opnca`) each take R vectors directly and
+  call `opnca_io::input::batch_from_columns` once, reusing the exact same functions
   `opnca-cli` calls — not a separate, potentially-diverging implementation.
 - No claim of zero-copy `ndarray`/R-matrix interop — this binding passes R vectors
   across the FFI boundary and builds a fresh `BatchInput` on the Rust side (the same
@@ -24,13 +22,18 @@ Non-negotiables this build satisfies (spec §11.8, §13.6):
 ## Structure
 
 - `DESCRIPTION`/`NAMESPACE`/`man/` — standard R package metadata, `roxygen2`-generated.
-- `R/opnca.R` — `opnca()` (returns an S3 `opnca_fit`), `as.data.frame.opnca_fit()`,
-  `print.opnca_fit()`, `diagnostics()`, `terminal_candidates()`, `terminal_rules()`
+- `R/opnca.R` — `opnca()` (returns an S3 `opnca_fit`), `opnca_bioequivalence()` (returns an S3 `opnca_be`),
+  `screen_outliers()` (returns an S3 `opnca_outliers`), `point_outlier_rules()`, `as.data.frame()`,
+  `print()`, `diagnostics()`, `terminal_candidates()`, `terminal_rules()`
   (mirrors spec §13.6's `terminal_rules(min_points=3L, adjusted_r2_tolerance=1e-4,
   exclude_tmax=TRUE)` shape), `validate_engines()`, `benchmark_opnca()`. Argument
   names mirror `opnca-cli`'s own flag vocabulary (`terminal_min_points`,
   `terminal_exclude_tmax`, `reference_terminal`, etc.) so the CLI and R interfaces
   read as the same product, per spec §13.1.
+  Bioequivalence evaluation supports 2x2, 2x4 (with RSABE), parallel, and Williams designs,
+  joint bivariate TOST, wild bootstrap-t, and decision leverage derivatives. Outlier screening
+  evaluates multi-tiered observation rules, trajectory Mahalanobis distances, scalar metric outliers,
+  and leave-one-timepoint-out (LOTO) leverage.
   Phase 7 added optional nominal-time, LLOQ, BLQ, missing, and excluded columns plus
   deterministic predose/postdose/terminal BLQ and bridge/no-bridge arguments. Result
   data frames include the per-profile state and gap provenance counts. Phase 8 adds

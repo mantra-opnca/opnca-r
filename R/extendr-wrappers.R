@@ -32,4 +32,10 @@ rust_terminal_candidates <- function(ids, actual_time, concentration, dose, rout
 #' algorithm code.
 rust_benchmark_opnca <- function(engines, reference_terminal, profiles, samples, iterations) .Call(wrap__rust_benchmark_opnca, engines, reference_terminal, profiles, samples, iterations)
 
+#' `opnca_bioequivalence()`'s Rust half: single batch-level call for crossover/parallel BE.
+rust_bioequivalence <- function(ids, actual_time, concentration, dose, route, periods, treatments, sequences, subjects, design_type, metrics, alpha, lower_limit, upper_limit, joint, bootstrap, bootstrap_replicates, bootstrap_seed, sensitivity, engine) .Call(wrap__rust_bioequivalence, ids, actual_time, concentration, dose, route, periods, treatments, sequences, subjects, design_type, metrics, alpha, lower_limit, upper_limit, joint, bootstrap, bootstrap_replicates, bootstrap_seed, sensitivity, engine)
+
+#' `screen_outliers()`'s Rust half: multi-tiered observation, trajectory, metric, and LOTO screening.
+rust_screen_outliers <- function(ids, actual_time, concentration, dose, route, zscore_threshold, mad_threshold, iqr_multiplier, dixon_alpha, grubbs_alpha, max_curvature, trajectory_quantile, metrics, loto_sensitivity, engine) .Call(wrap__rust_screen_outliers, ids, actual_time, concentration, dose, route, zscore_threshold, mad_threshold, iqr_multiplier, dixon_alpha, grubbs_alpha, max_curvature, trajectory_quantile, metrics, loto_sensitivity, engine)
+
 # nolint end

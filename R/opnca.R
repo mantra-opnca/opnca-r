@@ -421,3 +421,266 @@ benchmark_opnca <- function(engines = c("tensor", "reference"),
     iterations = as.integer(iterations)
   ), stringsAsFactors = FALSE)
 }
+
+#' Point-level statistical outlier detection rules constructor
+#'
+#' @param zscore Standard deviation distance threshold (default 3.0). Set to NULL to disable.
+#' @param mad Median Absolute Deviation threshold (default 3.0). Set to NULL to disable.
+#' @param iqr Tukey Interquartile Range multiplier (default 1.5). Set to NULL to disable.
+#' @param dixon_alpha Dixon Q-test significance alpha (default 0.05). Set to NULL to disable.
+#' @param grubbs_alpha Grubbs test significance alpha (default 0.05). Set to NULL to disable.
+#' @param max_curvature Kinetic acceleration / curvature threshold (default 50.0). Set to NULL to disable.
+#' @return An `opnca_outlier_rules` object.
+#' @export
+point_outlier_rules <- function(zscore = 3.0,
+                                mad = 3.0,
+                                iqr = 1.5,
+                                dixon_alpha = 0.05,
+                                grubbs_alpha = 0.05,
+                                max_curvature = 50.0) {
+  structure(
+    list(
+      zscore = if (is.null(zscore)) NULL else as.double(zscore),
+      mad = if (is.null(mad)) NULL else as.double(mad),
+      iqr = if (is.null(iqr)) NULL else as.double(iqr),
+      dixon_alpha = if (is.null(dixon_alpha)) NULL else as.double(dixon_alpha),
+      grubbs_alpha = if (is.null(grubbs_alpha)) NULL else as.double(grubbs_alpha),
+      max_curvature = if (is.null(max_curvature)) NULL else as.double(max_curvature)
+    ),
+    class = "opnca_outlier_rules"
+  )
+}
+
+#' Clinical Bioequivalence and Comparative Bioavailability Analysis
+#'
+#' Performs tensor-native (or reference) average bioequivalence across standard
+#' crossover or parallel study designs, including reference-scaled average
+#' bioequivalence (RSABE) for highly variable drugs, joint bivariate TOST,
+#' Studentized wild bootstrap-t, and decision sensitivity leverage derivatives.
+#'
+#' @param data A data frame containing pharmacokinetic observations.
+#' @param id Column name for profile / occasion identifier (default `"USUBJID"`).
+#' @param time Column name for actual sampling times (default `"ACTUAL_TIME"`).
+#' @param concentration Column name for drug concentrations (default `"CONC"`).
+#' @param dose Column name for administered dose (default `"DOSE"`).
+#' @param route Column name for administration route (default `"ROUTE"`).
+#' @param period Column name for study period (default `"PERIOD"`).
+#' @param treatment Column name for treatment label, e.g. "R", "T" (default `"TREATMENT"`).
+#' @param sequence Optional column name for subject sequence, e.g. "RT", "TR". Inferred if NULL.
+#' @param subject Optional column name for subject ID when `id` is a composite profile ID.
+#' @param design Crossover study design: `"2x2"`, `"2x4"`, `"parallel"`, or `"williams"`.
+#' @param metrics Character vector of metrics to evaluate (default `c("auclast", "cmax")`).
+#' @param alpha Significance level for confidence interval (default 0.05 for 90% CI).
+#' @param lower_limit Lower regulatory bioequivalence limit (default 0.80).
+#' @param upper_limit Upper regulatory bioequivalence limit (default 1.25).
+#' @param joint Evaluate joint bivariate (AUC and Cmax) bioequivalence (default `FALSE`).
+#' @param bootstrap Run Studentized wild bootstrap-t resampling (default `FALSE`).
+#' @param bootstrap_replicates Number of bootstrap iterations (default 1000L).
+#' @param bootstrap_seed Random seed for bootstrap (default 20260824).
+#' @param sensitivity Compute decision-level sample sensitivity derivatives and leverage (default `FALSE`).
+#' @param engine Execution engine: `"tensor"` (default) or `"reference"`.
+#' @return An `opnca_be` object. Use [as.data.frame.opnca_be()] or [summary.opnca_be()] to inspect.
+#' @export
+opnca_bioequivalence <- function(data,
+                                 id = "USUBJID",
+                                 time = "ACTUAL_TIME",
+                                 concentration = "CONC",
+                                 dose = "DOSE",
+                                 route = "ROUTE",
+                                 period = "PERIOD",
+                                 treatment = "TREATMENT",
+                                 sequence = NULL,
+                                 subject = NULL,
+                                 design = c("2x2", "2x4", "parallel", "williams"),
+                                 metrics = c("auclast", "cmax"),
+                                 alpha = 0.05,
+                                 lower_limit = 0.80,
+                                 upper_limit = 1.25,
+                                 joint = FALSE,
+                                 bootstrap = FALSE,
+                                 bootstrap_replicates = 1000L,
+                                 bootstrap_seed = 20260824,
+                                 sensitivity = FALSE,
+                                 engine = c("tensor", "reference")) {
+  design <- match.arg(design)
+  engine <- match.arg(engine)
+
+  seq_vec <- if (is.null(sequence)) NULL else as.character(data[[sequence]])
+  subj_vec <- if (is.null(subject)) NULL else as.character(data[[subject]])
+
+  # If id column is USUBJID and subjects has multiple periods, build composite profile ID
+  ids_raw <- as.character(data[[id]])
+  pers_raw <- as.double(data[[period]])
+  unique_combos <- length(unique(paste(ids_raw, pers_raw, sep = "_P")))
+  ids_vec <- if (unique_combos > length(unique(ids_raw))) {
+    paste(ids_raw, pers_raw, sep = "_P")
+  } else {
+    ids_raw
+  }
+
+  raw_res <- rust_bioequivalence(
+    ids = ids_vec,
+    actual_time = as.double(data[[time]]),
+    concentration = as.double(data[[concentration]]),
+    dose = as.double(data[[dose]]),
+    route = as.character(data[[route]]),
+    periods = pers_raw,
+    treatments = as.character(data[[treatment]]),
+    sequences = seq_vec,
+    subjects = if (is.null(subj_vec)) ids_raw else subj_vec,
+    design_type = design,
+    metrics = metrics,
+    alpha = as.double(alpha),
+    lower_limit = as.double(lower_limit),
+    upper_limit = as.double(upper_limit),
+    joint = isTRUE(joint),
+    bootstrap = isTRUE(bootstrap),
+    bootstrap_replicates = as.integer(bootstrap_replicates),
+    bootstrap_seed = as.double(bootstrap_seed),
+    sensitivity = isTRUE(sensitivity),
+    engine = engine
+  )
+
+  structure(
+    list(
+      summaries = as.data.frame(raw_res$summaries, stringsAsFactors = FALSE),
+      joint = if (length(raw_res$joint_summary) > 0) as.list(raw_res$joint_summary) else NULL,
+      bootstrap = if (length(raw_res$bootstrap_summary) > 0) as.data.frame(raw_res$bootstrap_summary, stringsAsFactors = FALSE) else NULL,
+      sensitivity = if (length(raw_res$sensitivity_report) > 0) as.data.frame(raw_res$sensitivity_report, stringsAsFactors = FALSE) else NULL,
+      call_args = list(
+        design = design, engine = engine, metrics = metrics,
+        alpha = alpha, lower_limit = lower_limit, upper_limit = upper_limit
+      )
+    ),
+    class = "opnca_be"
+  )
+}
+
+#' @export
+#' @method as.data.frame opnca_be
+as.data.frame.opnca_be <- function(x, ...) {
+  x$summaries
+}
+
+#' @export
+print.opnca_be <- function(x, ...) {
+  cat(sprintf("<opnca_be> design=%s engine=%s\n", x$call_args$design, x$call_args$engine))
+  print(x$summaries)
+  if (!is.null(x$joint)) {
+    cat(sprintf(
+      "\nJoint Bioequivalence (AUC & Cmax): %s (F = %.4f, p = %.5e, corr = %.4f)\n",
+      if (isTRUE(x$joint$joint_passed)) "PASS (BE)" else "FAIL",
+      x$joint$hotelling_f_stat,
+      x$joint$joint_p_value,
+      x$joint$correlation_auc_cmax
+    ))
+  }
+  if (!is.null(x$bootstrap)) {
+    cat("\nWild Bootstrap Summary (Bootstrap-t):\n")
+    print(x$bootstrap)
+  }
+  invisible(x)
+}
+
+#' Multi-tiered Outlier Screening
+#'
+#' Evaluates observation-level point rules (ZScore, MAD, IQR, Dixon Q, Grubbs, Curvature),
+#' trajectory-level regularized Mahalanobis distance, scalar metric outliers, and
+#' Leave-One-Timepoint-Out (LOTO) leverage.
+#'
+#' @param data A data frame of pharmacokinetic observations.
+#' @param id Profile ID column name (default `"USUBJID"`).
+#' @param time Actual sampling time column name (default `"ACTUAL_TIME"`).
+#' @param concentration Drug concentration column name (default `"CONC"`).
+#' @param dose Administered dose column name (default `"DOSE"`).
+#' @param route Administration route column name (default `"ROUTE"`).
+#' @param rules An [point_outlier_rules()] object configuring statistical thresholds.
+#' @param trajectory_quantile Quantile threshold for trajectory Mahalanobis outlier detection (default 0.90).
+#' @param metrics Character vector of scalar metrics to screen (default `c("auclast", "cmax")`).
+#' @param loto_sensitivity Compute Leave-One-Timepoint-Out (LOTO) sensitivity and derivatives (default `TRUE`).
+#' @param engine Execution engine: `"tensor"` (default) or `"reference"`.
+#' @return An `opnca_outliers` object. Use [as.data.frame.opnca_outliers()] or [summary.opnca_outliers()] to inspect.
+#' @export
+screen_outliers <- function(data,
+                            id = "USUBJID",
+                            time = "ACTUAL_TIME",
+                            concentration = "CONC",
+                            dose = "DOSE",
+                            route = "ROUTE",
+                            rules = point_outlier_rules(),
+                            trajectory_quantile = 0.90,
+                            metrics = c("auclast", "cmax"),
+                            loto_sensitivity = TRUE,
+                            engine = c("tensor", "reference")) {
+  engine <- match.arg(engine)
+  if (!inherits(rules, "opnca_outlier_rules")) {
+    stop("rules must be constructed with point_outlier_rules()", call. = FALSE)
+  }
+
+  raw_res <- rust_screen_outliers(
+    ids = as.character(data[[id]]),
+    actual_time = as.double(data[[time]]),
+    concentration = as.double(data[[concentration]]),
+    dose = as.double(data[[dose]]),
+    route = as.character(data[[route]]),
+    zscore_threshold = rules$zscore,
+    mad_threshold = rules$mad,
+    iqr_multiplier = rules$iqr,
+    dixon_alpha = rules$dixon_alpha,
+    grubbs_alpha = rules$grubbs_alpha,
+    max_curvature = rules$max_curvature,
+    trajectory_quantile = as.double(trajectory_quantile),
+    metrics = metrics,
+    loto_sensitivity = isTRUE(loto_sensitivity),
+    engine = engine
+  )
+
+  structure(
+    list(
+      observation_outliers = as.data.frame(raw_res$observation_outliers, stringsAsFactors = FALSE),
+      trajectory_outliers = as.data.frame(raw_res$trajectory_outliers, stringsAsFactors = FALSE),
+      metric_outliers = as.data.frame(raw_res$metric_outliers, stringsAsFactors = FALSE),
+      sensitivity_leverage = if (length(raw_res$sensitivity_leverage) > 0) as.data.frame(raw_res$sensitivity_leverage, stringsAsFactors = FALSE) else NULL,
+      call_args = list(
+        engine = engine, trajectory_quantile = trajectory_quantile, metrics = metrics
+      )
+    ),
+    class = "opnca_outliers"
+  )
+}
+
+#' @export
+#' @method as.data.frame opnca_outliers
+as.data.frame.opnca_outliers <- function(x, ...) {
+  if (nrow(x$observation_outliers) > 0) {
+    x$observation_outliers
+  } else {
+    x$metric_outliers
+  }
+}
+
+#' @export
+print.opnca_outliers <- function(x, ...) {
+  n_obs_trg <- nrow(x$observation_outliers)
+  n_traj_flg <- sum(isTRUE(x$trajectory_outliers$flagged_trajectory))
+  n_metric_flg <- nrow(x$metric_outliers)
+
+  cat(sprintf(
+    "<opnca_outliers> engine=%s | Observation Triggers=%d | Trajectory Outliers=%d | Metric Outliers=%d\n",
+    x$call_args$engine, n_obs_trg, n_traj_flg, n_metric_flg
+  ))
+  if (n_obs_trg > 0) {
+    cat("\nObservation-Level Triggers:\n")
+    print(x$observation_outliers)
+  }
+  if (n_traj_flg > 0) {
+    cat("\nFlagged Trajectory Outliers:\n")
+    print(x$trajectory_outliers[x$trajectory_outliers$flagged_trajectory, , drop = FALSE])
+  }
+  if (n_metric_flg > 0) {
+    cat("\nScalar Metric Outliers:\n")
+    print(x$metric_outliers)
+  }
+  invisible(x)
+}
+
