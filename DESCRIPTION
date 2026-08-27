@@ -3,9 +3,11 @@ Title: Tensor-Native Pharmacokinetic NCA
 Version: 0.0.0.9000
 Authors@R: 
     person("First", "Last", , "first.last@example.com", role = c("aut", "cre"))
-Description: What the package does (one paragraph).
-License: `use_mit_license()`, `use_gpl3_license()` or friends to pick a
-    license
+Description: High-performance pharmacokinetic noncompartmental analysis (NCA)
+    implemented as tensor operators and whole-batch scans. Provides fast,
+    exact analytical calculations, bioequivalence testing, outlier screening,
+    and multiple imputation.
+License: Apache License (== 2.0)
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
 Config/rextendr/version: 0.5.0

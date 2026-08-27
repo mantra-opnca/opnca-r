@@ -1,0 +1,222 @@
+//! Differential tests for observation and trajectory outlier detection.
+
+use ndarray::array;
+use opnca_reference_engine::outliers::{
+    detect_trajectory_outliers_reference, screen_observation_outliers_reference,
+};
+use opnca_tensor_engine::outliers::{detect_trajectory_outliers, screen_observation_outliers};
+use opnca_types::{
+    AxisLayout, BatchInput, BatchMetadata, PointOutlierRule, ProfileId, Route, UnitSpecification,
+};
+
+fn create_test_batch() -> BatchInput {
+    // 6 subjects, 5 timepoints. Profile 2 has an anomalous spike at t=2.
+    let concentration = array![
+        [0.0, 10.0, 8.0, 4.0, 2.0],
+        [0.0, 10.5, 7.8, 4.2, 1.9],
+        [0.0, 9.8, 28.5, 3.9, 2.1], // Spike at t=2 (28.5 vs ~8.0)
+        [0.0, 10.2, 8.1, 4.1, 2.0],
+        [0.0, 9.9, 8.2, 4.0, 2.2],
+        [0.0, 10.1, 7.9, 4.3, 1.8],
+    ];
+    let actual_time = array![
+        [0.0, 1.0, 2.0, 4.0, 8.0],
+        [0.0, 1.0, 2.0, 4.0, 8.0],
+        [0.0, 1.0, 2.0, 4.0, 8.0],
+        [0.0, 1.0, 2.0, 4.0, 8.0],
+        [0.0, 1.0, 2.0, 4.0, 8.0],
+        [0.0, 1.0, 2.0, 4.0, 8.0],
+    ];
+
+    let n = 6;
+    let t = 5;
+    BatchInput {
+        concentration,
+        actual_time,
+        nominal_time: None,
+        structural: ndarray::Array2::from_elem((n, t), false),
+        observed: ndarray::Array2::from_elem((n, t), true),
+        blq: ndarray::Array2::from_elem((n, t), false),
+        missing: ndarray::Array2::from_elem((n, t), false),
+        excluded: ndarray::Array2::from_elem((n, t), false),
+        lloq: None,
+        layout: AxisLayout::DenseRectangular,
+        metadata: BatchMetadata {
+            profile_ids: (0..n).map(|i| ProfileId(format!("S{i}"))).collect(),
+            dose: ndarray::Array2::from_elem((n, 1), 100.0),
+            route: vec![Route::Extravascular; n],
+            infusion_duration: None,
+            interval_bounds: None,
+            urine: None,
+            first_dose_profile_index: None,
+            units: UnitSpecification {
+                concentration: "ng/mL".into(),
+                time: "h".into(),
+                dose: "mg".into(),
+            },
+        },
+    }
+}
+
+#[test]
+fn zscore_and_grubbs_detect_known_spike() {
+    let batch = create_test_batch();
+    let rules = vec![
+        PointOutlierRule::ZScore { threshold: 2.0 },
+        PointOutlierRule::Grubbs { alpha: 0.05 },
+        PointOutlierRule::TukeyIqr { multiplier: 1.5 },
+        PointOutlierRule::DixonsQ { alpha: 0.05 },
+        PointOutlierRule::KineticCurvature {
+            max_curvature: 25.0,
+        },
+    ];
+
+    let tensor_rep = screen_observation_outliers(&batch, &rules).unwrap();
+    let ref_rep = screen_observation_outliers_reference(&batch, &rules);
+
+    assert_eq!(tensor_rep.flagged_mask, ref_rep.flagged_mask);
+    assert_eq!(tensor_rep.flags_per_profile, ref_rep.flags_per_profile);
+
+    // Profile 2, timepoint 2 must be flagged
+    assert!(
+        tensor_rep.flagged_mask[[2, 2]],
+        "Profile 2 spike at t=2 must be flagged by outlier rules"
+    );
+    assert_eq!(tensor_rep.flags_per_profile[2], 1);
+    assert_eq!(tensor_rep.flags_per_profile[0], 0);
+}
+
+#[test]
+fn trajectory_mahalanobis_flags_anomalous_profile() {
+    let batch = create_test_batch();
+
+    let tensor_rep = detect_trajectory_outliers(&batch, 0.80).unwrap();
+    let ref_rep = detect_trajectory_outliers_reference(&batch, 0.80).unwrap();
+
+    assert_eq!(tensor_rep.flagged_profiles, ref_rep.flagged_profiles);
+
+    // Profile 2 must have the highest Mahalanobis distance
+    let max_dist_idx = tensor_rep
+        .mahalanobis_distance
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+        .map(|(idx, _)| idx)
+        .unwrap();
+
+    assert_eq!(
+        max_dist_idx, 2,
+        "Profile 2 must have largest Mahalanobis distance"
+    );
+    assert!(tensor_rep.flagged_profiles[2]);
+    assert!(tensor_rep.max_loto_auc_swing[2] > 10.0);
+}
+
+#[test]
+fn metric_outliers_screen_differential() {
+    use opnca_reference_engine::outliers::screen_metric_outliers_reference;
+    use opnca_tensor_engine::outliers::screen_metric_outliers;
+    use opnca_types::MetricId;
+
+    let auc_values = vec![
+        120.5, 125.0, 119.8, 122.4, 380.0, // Index 4 is a massive outlier
+        121.0, 124.5, 118.9, 123.0, 126.1,
+    ];
+    let profile_ids: Vec<ProfileId> = (0..auc_values.len())
+        .map(|i| ProfileId(format!("P{i:02}")))
+        .collect();
+
+    let rules = vec![
+        PointOutlierRule::ZScore { threshold: 2.5 },
+        PointOutlierRule::TukeyIqr { multiplier: 1.5 },
+        PointOutlierRule::Grubbs { alpha: 0.05 },
+        PointOutlierRule::RobustMad { threshold: 3.0 },
+    ];
+
+    let tensor_rep =
+        screen_metric_outliers(&auc_values, &profile_ids, MetricId::AucLast, &rules).unwrap();
+    let ref_rep =
+        screen_metric_outliers_reference(&auc_values, &profile_ids, MetricId::AucLast, &rules)
+            .unwrap();
+
+    assert_eq!(tensor_rep.outlier_indices, ref_rep.outlier_indices);
+    assert_eq!(tensor_rep.outlier_indices, vec![4]);
+    assert!((tensor_rep.clean_mean - ref_rep.clean_mean).abs() < 1e-10);
+    assert!((tensor_rep.clean_sd - ref_rep.clean_sd).abs() < 1e-10);
+    assert_eq!(tensor_rep.triggers.len(), ref_rep.triggers.len());
+}
+
+#[test]
+fn crossover_delta_outliers_screen_differential() {
+    use opnca_reference_engine::outliers::screen_crossover_delta_outliers_reference;
+    use opnca_tensor_engine::outliers::screen_crossover_delta_outliers;
+    use opnca_types::{CrossoverDesignSpec, CrossoverDesignType, MetricId};
+
+    let batch = create_test_batch();
+    // 6 profiles = 3 subjects in 2x2 crossover
+    let design = CrossoverDesignSpec {
+        design_type: CrossoverDesignType::TwoByTwo,
+        sequences: vec!["RT".into(), "TR".into()],
+        subject_sequence: vec![0, 1, 0],
+        profile_period: vec![0, 1, 0, 1, 0, 1],
+        profile_treatment: vec![
+            "R".into(),
+            "T".into(),
+            "T".into(),
+            "R".into(),
+            "R".into(),
+            "T".into(),
+        ],
+        profile_subject: vec![0, 0, 1, 1, 2, 2],
+    };
+
+    let rules = vec![PointOutlierRule::ZScore { threshold: 1.0 }];
+
+    let tensor_rep =
+        screen_crossover_delta_outliers(&batch, &design, MetricId::AucLast, &rules).unwrap();
+    let ref_rep =
+        screen_crossover_delta_outliers_reference(&batch, &design, MetricId::AucLast, &rules)
+            .unwrap();
+
+    assert_eq!(tensor_rep.flagged_subjects, ref_rep.flagged_subjects);
+    assert_eq!(tensor_rep.subject_deltas.len(), 3);
+    for (d_t, d_r) in tensor_rep
+        .subject_deltas
+        .iter()
+        .zip(ref_rep.subject_deltas.iter())
+    {
+        assert!((d_t - d_r).abs() < 1e-10);
+    }
+}
+
+#[test]
+fn metric_sensitivity_and_loto_differential() {
+    use opnca_reference_engine::outliers::compute_metric_sensitivity_and_loto_reference;
+    use opnca_tensor_engine::outliers::compute_metric_sensitivity_and_loto;
+    use opnca_types::MetricId;
+
+    let batch = create_test_batch();
+    let tensor_rep = compute_metric_sensitivity_and_loto(&batch, MetricId::AucLast).unwrap();
+    let ref_rep = compute_metric_sensitivity_and_loto_reference(&batch, MetricId::AucLast).unwrap();
+
+    assert_eq!(
+        tensor_rep.max_leverage_time_indices,
+        ref_rep.max_leverage_time_indices
+    );
+    for p in 0..6 {
+        for t in 0..5 {
+            let diff_deriv =
+                (tensor_rep.point_derivatives[[p, t]] - ref_rep.point_derivatives[[p, t]]).abs();
+            let diff_loto =
+                (tensor_rep.loto_delta_impacts[[p, t]] - ref_rep.loto_delta_impacts[[p, t]]).abs();
+            assert!(
+                diff_deriv < 1e-10,
+                "Derivative diff exceeds 1e-10 at [p={p}, t={t}]: {diff_deriv}"
+            );
+            assert!(
+                diff_loto < 1e-10,
+                "LOTO impact diff exceeds 1e-10 at [p={p}, t={t}]: {diff_loto}"
+            );
+        }
+    }
+}

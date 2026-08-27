@@ -1,0 +1,1089 @@
+//! CSV -> [`BatchInput`] and TOML -> policy construction (spec §13.2, §13.5).
+//!
+//! [`batch_from_columns`] is the shared "columns -> tensor" boundary: both
+//! [`read_csv`] (after parsing a file into column vectors) and, later, the R extendr
+//! layer (handed column vectors directly from R) call it. No shared plasma sampling
+//! grid is required — `actual_time` is `[profile, T]` and each profile's own row is
+//! independent (confirmed from how `opnca-tensor-engine`/`opnca-reference-engine`
+//! process rows), so `T` is simply `max(observations per profile)` with shorter
+//! profiles padded with `structural = true` filler cells.
+//!
+//! Each profile's rows are sorted into ascending actual-time order before the dense
+//! tensor is built (several backend primitives assume ascending time per profile).
+//! Detecting and flagging a genuinely non-increasing *input* order
+//! (`QualityFlag::NonIncreasingActualTime`) rather than silently reordering it is
+//! deferred — a documented gap, not a silent behavior change hidden from the user.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use ndarray::Array2;
+use opnca_likelihood::{CensoredTerminalConfig, LikelihoodCriterion, MultipleImputationConfig};
+use opnca_policy::{
+    BlqPolicy, BlqSubstitution, CompatibilityMode, IntegrationMethod, IntegrationPolicy,
+    MemoryPolicy, MissingnessPolicy, RoutePolicy, TerminalEstimator, TerminalSelectionPolicy,
+};
+use opnca_types::{AxisLayout, BatchInput, BatchMetadata, ProfileId, Route, UnitSpecification};
+use serde::{Deserialize, Serialize};
+
+use crate::error::IoError;
+
+/// Raw CSV columns, one entry per input row, before grouping by profile.
+#[derive(Debug, Clone)]
+pub struct RawColumns {
+    pub ids: Vec<String>,
+    pub actual_time: Vec<f64>,
+    pub nominal_time: Option<Vec<f64>>,
+    pub concentration: Vec<f64>,
+    pub dose: Vec<f64>,
+    pub route: Vec<String>,
+    pub infusion_duration: Option<Vec<f64>>,
+    pub lloq: Option<Vec<f64>>,
+    pub blq: Option<Vec<bool>>,
+    pub missing: Option<Vec<bool>>,
+    pub excluded: Option<Vec<bool>>,
+}
+
+/// Column names to read, matching spec §13.2's own CLI example defaults.
+#[derive(Debug, Clone)]
+pub struct CsvColumns {
+    pub id: String,
+    pub actual_time: String,
+    pub nominal_time: Option<String>,
+    pub concentration: String,
+    pub dose: String,
+    pub route: String,
+    pub infusion_duration: Option<String>,
+    pub lloq: Option<String>,
+    pub blq: Option<String>,
+    pub missing: Option<String>,
+    pub excluded: Option<String>,
+}
+
+impl Default for CsvColumns {
+    fn default() -> Self {
+        Self {
+            id: "USUBJID".into(),
+            actual_time: "ACTUAL_TIME".into(),
+            nominal_time: None,
+            concentration: "CONC".into(),
+            dose: "DOSE".into(),
+            route: "ROUTE".into(),
+            infusion_duration: None,
+            lloq: None,
+            blq: None,
+            missing: None,
+            excluded: None,
+        }
+    }
+}
+
+pub fn read_csv(path: &Path, columns: &CsvColumns) -> Result<RawColumns, IoError> {
+    let mut reader = csv::Reader::from_path(path).map_err(|source| IoError::Csv {
+        path: path.display().to_string(),
+        source,
+    })?;
+
+    let headers = reader
+        .headers()
+        .map_err(|source| IoError::Csv {
+            path: path.display().to_string(),
+            source,
+        })?
+        .clone();
+    let index_of = |name: &str| -> Result<usize, IoError> {
+        headers
+            .iter()
+            .position(|h| h == name)
+            .ok_or_else(|| IoError::MissingColumn {
+                path: path.display().to_string(),
+                column: name.to_string(),
+            })
+    };
+
+    let id_idx = index_of(&columns.id)?;
+    let time_idx = index_of(&columns.actual_time)?;
+    let nominal_time_idx = columns.nominal_time.as_deref().map(index_of).transpose()?;
+    let conc_idx = index_of(&columns.concentration)?;
+    let dose_idx = index_of(&columns.dose)?;
+    let route_idx = index_of(&columns.route)?;
+    let duration_idx = columns
+        .infusion_duration
+        .as_deref()
+        .map(index_of)
+        .transpose()?;
+    let lloq_idx = columns.lloq.as_deref().map(index_of).transpose()?;
+    let blq_idx = columns.blq.as_deref().map(index_of).transpose()?;
+    let missing_idx = columns.missing.as_deref().map(index_of).transpose()?;
+    let excluded_idx = columns.excluded.as_deref().map(index_of).transpose()?;
+
+    let mut ids = Vec::new();
+    let mut actual_time = Vec::new();
+    let mut nominal_time = nominal_time_idx.map(|_| Vec::new());
+    let mut concentration = Vec::new();
+    let mut dose = Vec::new();
+    let mut route = Vec::new();
+    let mut infusion_duration = duration_idx.map(|_| Vec::new());
+    let mut lloq = lloq_idx.map(|_| Vec::new());
+    let mut blq = blq_idx.map(|_| Vec::new());
+    let mut missing = missing_idx.map(|_| Vec::new());
+    let mut excluded = excluded_idx.map(|_| Vec::new());
+
+    for (row_num, record) in reader.records().enumerate() {
+        let record = record.map_err(|source| IoError::Csv {
+            path: path.display().to_string(),
+            source,
+        })?;
+        let parse_f64 = |col: &str, idx: usize| -> Result<f64, IoError> {
+            let raw = &record[idx];
+            raw.trim()
+                .parse::<f64>()
+                .map_err(|e| IoError::InvalidValue {
+                    column: col.to_string(),
+                    row: row_num,
+                    value: raw.to_string(),
+                    reason: e.to_string(),
+                })
+        };
+        let parse_bool = |col: &str, idx: usize| -> Result<bool, IoError> {
+            let raw = record[idx].trim().to_ascii_lowercase();
+            match raw.as_str() {
+                "1" | "true" | "t" | "yes" | "y" => Ok(true),
+                "0" | "false" | "f" | "no" | "n" | "" => Ok(false),
+                _ => Err(IoError::InvalidValue {
+                    column: col.to_string(),
+                    row: row_num,
+                    value: record[idx].to_string(),
+                    reason: "expected boolean (true/false, 1/0, yes/no)".into(),
+                }),
+            }
+        };
+
+        let row_blq = blq_idx
+            .map(|idx| parse_bool(columns.blq.as_deref().unwrap_or("BLQ"), idx))
+            .transpose()?
+            .unwrap_or(false);
+        let row_missing = missing_idx
+            .map(|idx| parse_bool(columns.missing.as_deref().unwrap_or("MISSING"), idx))
+            .transpose()?
+            .unwrap_or(false);
+        let row_excluded = excluded_idx
+            .map(|idx| parse_bool(columns.excluded.as_deref().unwrap_or("EXCLUDED"), idx))
+            .transpose()?
+            .unwrap_or(false);
+
+        ids.push(record[id_idx].trim().to_string());
+        actual_time.push(parse_f64(&columns.actual_time, time_idx)?);
+        if let (Some(idx), Some(values)) = (nominal_time_idx, nominal_time.as_mut()) {
+            values.push(parse_f64(
+                columns.nominal_time.as_deref().unwrap_or("NOMINAL_TIME"),
+                idx,
+            )?);
+        }
+        let raw_conc = record[conc_idx].trim();
+        if raw_conc.is_empty() && (row_missing || row_blq) {
+            concentration.push(0.0);
+        } else {
+            concentration.push(parse_f64(&columns.concentration, conc_idx)?);
+        }
+        dose.push(parse_f64(&columns.dose, dose_idx)?);
+        route.push(record[route_idx].trim().to_string());
+        if let (Some(idx), Some(values)) = (duration_idx, infusion_duration.as_mut()) {
+            values.push(parse_f64(
+                columns
+                    .infusion_duration
+                    .as_deref()
+                    .unwrap_or("INFUSION_DURATION"),
+                idx,
+            )?);
+        }
+        if let (Some(idx), Some(values)) = (lloq_idx, lloq.as_mut()) {
+            values.push(parse_f64(columns.lloq.as_deref().unwrap_or("LLOQ"), idx)?);
+        }
+        if let Some(values) = blq.as_mut() {
+            values.push(row_blq);
+        }
+        if let Some(values) = missing.as_mut() {
+            values.push(row_missing);
+        }
+        if let Some(values) = excluded.as_mut() {
+            values.push(row_excluded);
+        }
+    }
+
+    if ids.is_empty() {
+        return Err(IoError::Empty);
+    }
+
+    Ok(RawColumns {
+        ids,
+        actual_time,
+        nominal_time,
+        concentration,
+        dose,
+        route,
+        infusion_duration,
+        lloq,
+        blq,
+        missing,
+        excluded,
+    })
+}
+
+fn parse_route(raw: &str) -> Result<Route, IoError> {
+    let normalized = raw.to_lowercase().replace(['-', '_', ' '], "");
+    match normalized.as_str() {
+        "ivbolus" | "intravenousbolus" | "iv" | "bolus" => Ok(Route::IntravenousBolus),
+        "ivinfusion" | "intravenousinfusion" | "infusion" => Ok(Route::IntravenousInfusion),
+        "extravascular" | "ev" | "po" | "oral" => Ok(Route::Extravascular),
+        _ => Err(IoError::InvalidValue {
+            column: "ROUTE".into(),
+            row: 0,
+            value: raw.to_string(),
+            reason: "expected one of iv-bolus, iv-infusion, extravascular".into(),
+        }),
+    }
+}
+
+/// Group raw rows by profile id (preserving first-seen order), sort each profile's
+/// rows by ascending actual time, and pad to a dense `[profile, T]` batch.
+pub fn batch_from_columns(cols: &RawColumns) -> Result<BatchInput, IoError> {
+    let n_rows = cols.ids.len();
+    if n_rows == 0 {
+        return Err(IoError::Empty);
+    }
+    let require_len = |column: &str, len: usize| -> Result<(), IoError> {
+        if len == n_rows {
+            Ok(())
+        } else {
+            Err(IoError::InvalidValue {
+                column: column.into(),
+                row: len,
+                value: len.to_string(),
+                reason: format!("expected {n_rows} rows"),
+            })
+        }
+    };
+    require_len("ACTUAL_TIME", cols.actual_time.len())?;
+    require_len("CONC", cols.concentration.len())?;
+    require_len("DOSE", cols.dose.len())?;
+    require_len("ROUTE", cols.route.len())?;
+    for (name, values) in [
+        ("NOMINAL_TIME", cols.nominal_time.as_ref().map(Vec::len)),
+        (
+            "INFUSION_DURATION",
+            cols.infusion_duration.as_ref().map(Vec::len),
+        ),
+        ("LLOQ", cols.lloq.as_ref().map(Vec::len)),
+        ("BLQ", cols.blq.as_ref().map(Vec::len)),
+        ("MISSING", cols.missing.as_ref().map(Vec::len)),
+        ("EXCLUDED", cols.excluded.as_ref().map(Vec::len)),
+    ] {
+        if let Some(len) = values {
+            require_len(name, len)?;
+        }
+    }
+    if let (Some(blq), Some(missing)) = (&cols.blq, &cols.missing) {
+        if let Some(row) = (0..n_rows).find(|&i| blq[i] && missing[i]) {
+            return Err(IoError::InvalidValue {
+                column: "BLQ/MISSING".into(),
+                row,
+                value: "true/true".into(),
+                reason: "a BLQ assay result is not an absent sample".into(),
+            });
+        }
+    }
+
+    let mut order: Vec<&str> = Vec::new();
+    let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (row, id) in cols.ids.iter().enumerate() {
+        let entry = groups.entry(id.as_str()).or_insert_with(|| {
+            order.push(id.as_str());
+            Vec::new()
+        });
+        entry.push(row);
+    }
+
+    let n_profiles = order.len();
+    let mut sorted_rows: Vec<Vec<usize>> = Vec::with_capacity(n_profiles);
+    for id in &order {
+        let mut rows = groups.remove(*id).unwrap();
+        rows.sort_by(|&a, &b| cols.actual_time[a].total_cmp(&cols.actual_time[b]));
+        sorted_rows.push(rows);
+    }
+    let n_time = sorted_rows.iter().map(Vec::len).max().unwrap_or(0);
+
+    let mut actual_time = Array2::<f64>::zeros((n_profiles, n_time));
+    let mut concentration = Array2::<f64>::zeros((n_profiles, n_time));
+    let mut structural = Array2::<bool>::from_elem((n_profiles, n_time), true);
+    let mut observed = Array2::<bool>::from_elem((n_profiles, n_time), false);
+    let mut blq = Array2::<bool>::from_elem((n_profiles, n_time), false);
+    let mut missing = Array2::<bool>::from_elem((n_profiles, n_time), false);
+    let mut excluded = Array2::<bool>::from_elem((n_profiles, n_time), false);
+    let mut nominal_time = cols
+        .nominal_time
+        .as_ref()
+        .map(|_| Array2::<f64>::zeros((n_profiles, n_time)));
+    let mut lloq_tensor = cols
+        .lloq
+        .as_ref()
+        .map(|_| Array2::<f64>::zeros((n_profiles, n_time)));
+
+    let mut dose = Array2::<f64>::zeros((n_profiles, 1));
+    let mut infusion_duration = cols
+        .infusion_duration
+        .as_ref()
+        .map(|_| Array2::<f64>::zeros((n_profiles, 1)));
+    let mut route = Vec::with_capacity(n_profiles);
+    let mut profile_ids = Vec::with_capacity(n_profiles);
+
+    for (i, rows) in sorted_rows.iter().enumerate() {
+        profile_ids.push(ProfileId(order[i].to_string()));
+        dose[[i, 0]] = cols.dose[rows[0]];
+        if let (Some(values), Some(tensor)) = (&cols.infusion_duration, infusion_duration.as_mut())
+        {
+            tensor[[i, 0]] = values[rows[0]];
+        }
+        route.push(parse_route(&cols.route[rows[0]])?);
+
+        for (t, &row) in rows.iter().enumerate() {
+            actual_time[[i, t]] = cols.actual_time[row];
+            concentration[[i, t]] = cols.concentration[row];
+            structural[[i, t]] = false;
+            let row_blq = cols.blq.as_ref().map(|x| x[row]).unwrap_or(false);
+            let row_missing = cols.missing.as_ref().map(|x| x[row]).unwrap_or(false);
+            let row_excluded = cols.excluded.as_ref().map(|x| x[row]).unwrap_or(false);
+            blq[[i, t]] = row_blq;
+            missing[[i, t]] = row_missing;
+            excluded[[i, t]] = row_excluded;
+            observed[[i, t]] = !row_blq && !row_missing;
+            if let (Some(values), Some(tensor)) = (&cols.nominal_time, nominal_time.as_mut()) {
+                tensor[[i, t]] = values[row];
+            }
+            if let (Some(values), Some(tensor)) = (&cols.lloq, lloq_tensor.as_mut()) {
+                tensor[[i, t]] = values[row];
+            }
+        }
+        // Padding cells (t >= rows.len()) keep actual_time = 0.0 / concentration = 0.0
+        // but stay structural = true, observed = false. They are not genuine missing
+        // scheduled samples and never enter provenance as such.
+    }
+
+    Ok(BatchInput {
+        concentration,
+        actual_time,
+        nominal_time,
+        structural,
+        observed,
+        blq,
+        missing,
+        excluded,
+        lloq: lloq_tensor,
+        layout: AxisLayout::DenseRectangular,
+        metadata: BatchMetadata {
+            profile_ids,
+            dose,
+            route,
+            infusion_duration,
+            interval_bounds: None,
+            urine: None,
+            first_dose_profile_index: None,
+            units: UnitSpecification {
+                concentration: "ng/mL".into(),
+                time: "h".into(),
+                dose: "mg".into(),
+            },
+        },
+    })
+}
+
+/// Compute profile count and maximum sampling horizon `(n_profiles, max_t)` from raw columns.
+pub fn profile_summary(cols: &RawColumns) -> (usize, usize) {
+    if cols.ids.is_empty() {
+        return (0, 0);
+    }
+    let mut order: Vec<&str> = Vec::new();
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for id in &cols.ids {
+        let entry = counts.entry(id.as_str()).or_insert_with(|| {
+            order.push(id.as_str());
+            0
+        });
+        *entry += 1;
+    }
+    let n_profiles = order.len();
+    let max_t = counts.values().copied().max().unwrap_or(0);
+    (n_profiles, max_t)
+}
+
+/// Stream each raw column chunk one at a time to a closure, avoiding materializing
+/// all chunk clones simultaneously in memory.
+pub fn for_each_raw_chunk<E, F>(cols: &RawColumns, chunk_size: usize, mut f: F) -> Result<(), E>
+where
+    F: FnMut(&RawColumns) -> Result<(), E>,
+{
+    if cols.ids.is_empty() || chunk_size == 0 {
+        return Ok(());
+    }
+
+    let mut order: Vec<&str> = Vec::new();
+    let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (row, id) in cols.ids.iter().enumerate() {
+        let entry = groups.entry(id.as_str()).or_insert_with(|| {
+            order.push(id.as_str());
+            Vec::new()
+        });
+        entry.push(row);
+    }
+
+    if chunk_size >= order.len() {
+        return f(cols);
+    }
+
+    for profile_slice in order.chunks(chunk_size) {
+        let mut row_indices: Vec<usize> = Vec::new();
+        for id in profile_slice {
+            row_indices.extend(groups[id].iter().copied());
+        }
+        row_indices.sort_unstable();
+
+        let slice = RawColumns {
+            ids: row_indices.iter().map(|&r| cols.ids[r].clone()).collect(),
+            actual_time: row_indices.iter().map(|&r| cols.actual_time[r]).collect(),
+            nominal_time: cols
+                .nominal_time
+                .as_ref()
+                .map(|v| row_indices.iter().map(|&r| v[r]).collect()),
+            concentration: row_indices.iter().map(|&r| cols.concentration[r]).collect(),
+            dose: row_indices.iter().map(|&r| cols.dose[r]).collect(),
+            route: row_indices.iter().map(|&r| cols.route[r].clone()).collect(),
+            infusion_duration: cols
+                .infusion_duration
+                .as_ref()
+                .map(|v| row_indices.iter().map(|&r| v[r]).collect()),
+            lloq: cols
+                .lloq
+                .as_ref()
+                .map(|v| row_indices.iter().map(|&r| v[r]).collect()),
+            blq: cols
+                .blq
+                .as_ref()
+                .map(|v| row_indices.iter().map(|&r| v[r]).collect()),
+            missing: cols
+                .missing
+                .as_ref()
+                .map(|v| row_indices.iter().map(|&r| v[r]).collect()),
+            excluded: cols
+                .excluded
+                .as_ref()
+                .map(|v| row_indices.iter().map(|&r| v[r]).collect()),
+        };
+        f(&slice)?;
+    }
+    Ok(())
+}
+
+/// Partition raw column observations into profile-bounded chunks where each chunk
+/// contains at most `chunk_size` distinct profiles. Original profile grouping and
+/// row sequences within each profile are preserved exactly.
+pub fn partition_raw_columns(cols: &RawColumns, chunk_size: usize) -> Vec<RawColumns> {
+    let mut chunks = Vec::new();
+    let _ = for_each_raw_chunk::<(), _>(cols, chunk_size, |chunk| {
+        chunks.push(chunk.clone());
+        Ok(())
+    });
+    chunks
+}
+
+/// Convert raw columns into one or more [`BatchInput`] tensors according to the provided [`MemoryPolicy`].
+pub fn batch_from_columns_chunked(
+    cols: &RawColumns,
+    memory_policy: &MemoryPolicy,
+) -> Result<Vec<BatchInput>, IoError> {
+    let (n_profiles, max_t) = profile_summary(cols);
+    let chunk_size = memory_policy.compute_chunk_size(n_profiles, max_t);
+    if chunk_size >= n_profiles {
+        Ok(vec![batch_from_columns(cols)?])
+    } else {
+        let chunks = partition_raw_columns(cols, chunk_size);
+        chunks.iter().map(batch_from_columns).collect()
+    }
+}
+
+/// Versioned analysis configuration (spec §13.5), extended with a required top-level
+/// `schema_version` (the spec's own example predates the "versioned configuration"
+/// deliverable). Phase 7 activates conventional `[blq]`/`[missingness]`; Phase 8 adds
+/// `[censored]`, and Phase 9 adds `[imputation]` plus the multiple-imputation policy.
+pub const CONFIG_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AnalysisConfig {
+    pub schema_version: u32,
+    pub engine: EngineSection,
+    pub integration: IntegrationSection,
+    pub terminal: TerminalSection,
+    #[serde(default)]
+    pub route: Option<RouteSection>,
+    #[serde(default)]
+    pub blq: Option<BlqSection>,
+    #[serde(default)]
+    pub missingness: Option<MissingnessSection>,
+    /// Experimental, explicitly labeled censored-lognormal terminal output. `None`
+    /// preserves the conventional observed-only behavior.
+    #[serde(default)]
+    pub censored: Option<CensoredSection>,
+    /// Occasion-lognormal multiple imputation. Activated only when
+    /// `[missingness].policy = "multiple-imputation"`.
+    #[serde(default)]
+    pub imputation: Option<ImputationSection>,
+    /// Memory allocation and profile chunking settings.
+    #[serde(default)]
+    pub memory: Option<MemorySection>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct EngineSection {
+    pub name: String,
+    #[serde(default)]
+    pub backend: Option<String>,
+    #[serde(default = "default_threads")]
+    pub threads: usize,
+    #[serde(default)]
+    pub precision: Option<String>,
+    #[serde(default)]
+    pub reference_terminal: Option<String>,
+}
+fn default_threads() -> usize {
+    1
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct IntegrationSection {
+    pub method: String,
+    #[serde(default = "default_true")]
+    pub bridge_missing: bool,
+    #[serde(default = "default_true")]
+    pub actual_time_required: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct TerminalSection {
+    pub min_points: usize,
+    #[serde(default)]
+    pub adjusted_r2_tolerance: f64,
+    #[serde(default)]
+    pub exclude_tmax: bool,
+    #[serde(default)]
+    pub require_positive_lambda: bool,
+    #[serde(default)]
+    pub min_adjusted_r2: Option<f64>,
+    #[serde(default)]
+    pub min_half_life_span: Option<f64>,
+    #[serde(default)]
+    pub max_auc_extrapolated_pct: Option<f64>,
+    #[serde(default = "default_estimator")]
+    pub estimator: String,
+    #[serde(default = "default_compatibility")]
+    pub compatibility: String,
+}
+fn default_true() -> bool {
+    true
+}
+fn default_estimator() -> String {
+    "ols".into()
+}
+fn default_compatibility() -> String {
+    "pknca".into()
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct RouteSection {
+    #[serde(default = "default_true")]
+    pub require_identifiable_systemic_volume: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct BlqSection {
+    pub predose: String,
+    pub postdose: String,
+    pub terminal: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct MissingnessSection {
+    pub policy: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct CensoredSection {
+    #[serde(default = "default_censored_model")]
+    pub model: String,
+    #[serde(default = "default_true")]
+    pub include_observed_only: bool,
+    #[serde(default = "default_shortlist_size")]
+    pub shortlist_size: usize,
+    #[serde(default = "default_tile_size")]
+    pub tile_size: usize,
+    #[serde(default = "default_min_observed")]
+    pub min_observed: usize,
+    #[serde(default = "default_true")]
+    pub exclude_tmax: bool,
+    #[serde(default = "default_true")]
+    pub require_negative_ols_slope: bool,
+    #[serde(default = "default_likelihood_criterion")]
+    pub criterion: String,
+    #[serde(default = "default_optimizer_iterations")]
+    pub max_iterations: usize,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ImputationSection {
+    #[serde(default = "default_imputation_model")]
+    pub model: String,
+    #[serde(default = "default_true")]
+    pub include_observed_only: bool,
+    #[serde(default)]
+    pub impute_blq: bool,
+    #[serde(default = "default_imputation_replicates")]
+    pub replicates: usize,
+    #[serde(default = "default_imputation_seed")]
+    pub seed: u64,
+    #[serde(default = "default_imputation_tile_size")]
+    pub replicate_tile_size: usize,
+    #[serde(default = "default_sensitivity_shifts")]
+    pub sensitivity_shifts: Vec<f64>,
+    #[serde(default = "default_optimizer_iterations")]
+    pub max_iterations: usize,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+pub struct MemorySection {
+    /// Maximum working memory target in megabytes. `None` or non-positive / infinite values indicate unlimited memory.
+    #[serde(default)]
+    pub max_memory_mb: Option<f64>,
+    /// Explicit profile chunk size override.
+    #[serde(default)]
+    pub chunk_size: Option<usize>,
+}
+
+impl MemorySection {
+    pub fn to_policy(&self) -> MemoryPolicy {
+        let max_bytes = match self.max_memory_mb {
+            Some(mb) if mb > 0.0 && mb.is_finite() => Some((mb * 1024.0 * 1024.0) as usize),
+            _ => None,
+        };
+        MemoryPolicy {
+            max_memory_bytes: max_bytes,
+            profile_chunk_size: self.chunk_size,
+        }
+    }
+}
+
+fn default_censored_model() -> String {
+    "censored-lognormal".into()
+}
+fn default_shortlist_size() -> usize {
+    4
+}
+fn default_tile_size() -> usize {
+    2
+}
+fn default_min_observed() -> usize {
+    3
+}
+fn default_likelihood_criterion() -> String {
+    "bic".into()
+}
+fn default_optimizer_iterations() -> usize {
+    100
+}
+fn default_imputation_model() -> String {
+    "occasion-lognormal".into()
+}
+fn default_imputation_replicates() -> usize {
+    50
+}
+fn default_imputation_seed() -> u64 {
+    20_260_824
+}
+fn default_imputation_tile_size() -> usize {
+    8
+}
+fn default_sensitivity_shifts() -> Vec<f64> {
+    vec![0.0]
+}
+
+pub fn load_config(path: &Path) -> Result<AnalysisConfig, IoError> {
+    let raw = std::fs::read_to_string(path).map_err(|source| IoError::Read {
+        path: path.display().to_string(),
+        source,
+    })?;
+    let config: AnalysisConfig = toml::from_str(&raw).map_err(|source| IoError::Toml {
+        path: path.display().to_string(),
+        source,
+    })?;
+    if config.schema_version != CONFIG_SCHEMA_VERSION {
+        return Err(IoError::UnsupportedSchemaVersion {
+            found: config.schema_version,
+            expected: CONFIG_SCHEMA_VERSION,
+        });
+    }
+    Ok(config)
+}
+
+pub fn parse_integration_method(raw: &str) -> Result<IntegrationMethod, IoError> {
+    match raw {
+        "linear" => Ok(IntegrationMethod::Linear),
+        "log-down" => Ok(IntegrationMethod::LogDown),
+        "linear-up-log-down" => Ok(IntegrationMethod::LinearUpLogDown),
+        other => Err(IoError::InvalidValue {
+            column: "integration.method".into(),
+            row: 0,
+            value: other.into(),
+            reason: "expected linear, log-down, or linear-up-log-down".into(),
+        }),
+    }
+}
+
+pub fn parse_compatibility(raw: &str) -> Result<CompatibilityMode, IoError> {
+    match raw {
+        "pknca" => Ok(CompatibilityMode::Pknca),
+        "sign-first" => Ok(CompatibilityMode::SignFirst),
+        other => Err(IoError::InvalidValue {
+            column: "terminal.compatibility".into(),
+            row: 0,
+            value: other.into(),
+            reason: "expected pknca or sign-first".into(),
+        }),
+    }
+}
+
+impl IntegrationSection {
+    pub fn to_policy(&self) -> Result<IntegrationPolicy, IoError> {
+        Ok(IntegrationPolicy {
+            method: parse_integration_method(&self.method)?,
+            bridge_missing: self.bridge_missing,
+            actual_time_required: self.actual_time_required,
+        })
+    }
+}
+
+impl TerminalSection {
+    pub fn to_policy(&self) -> Result<TerminalSelectionPolicy, IoError> {
+        if self.estimator != "ols" {
+            return Err(IoError::InvalidValue {
+                column: "terminal.estimator".into(),
+                row: 0,
+                value: self.estimator.clone(),
+                reason: "only \"ols\" is implemented".into(),
+            });
+        }
+        Ok(TerminalSelectionPolicy {
+            min_points: self.min_points,
+            adjusted_r2_tolerance: self.adjusted_r2_tolerance,
+            exclude_tmax: self.exclude_tmax,
+            require_positive_lambda: self.require_positive_lambda,
+            min_adjusted_r2: self.min_adjusted_r2,
+            min_half_life_span: self.min_half_life_span,
+            max_auc_extrapolated_pct: self.max_auc_extrapolated_pct,
+            estimator: TerminalEstimator::Ols,
+            compatibility: parse_compatibility(&self.compatibility)?,
+        })
+    }
+}
+
+impl RouteSection {
+    pub fn to_policy(&self) -> RoutePolicy {
+        RoutePolicy {
+            require_identifiable_systemic_volume: self.require_identifiable_systemic_volume,
+        }
+    }
+}
+
+pub fn parse_blq_substitution(raw: &str) -> Result<BlqSubstitution, IoError> {
+    match raw {
+        "exclude" => Ok(BlqSubstitution::Exclude),
+        "zero" => Ok(BlqSubstitution::Zero),
+        "half-lloq" | "lloq/2" => Ok(BlqSubstitution::HalfLloq),
+        "lloq-over-sqrt2" | "lloq/sqrt2" => Ok(BlqSubstitution::LloqOverSqrt2),
+        other => Err(IoError::InvalidValue {
+            column: "blq".into(),
+            row: 0,
+            value: other.into(),
+            reason: "expected exclude, zero, half-lloq, or lloq-over-sqrt2".into(),
+        }),
+    }
+}
+
+impl BlqSection {
+    pub fn to_policy(&self) -> Result<BlqPolicy, IoError> {
+        Ok(BlqPolicy {
+            predose: parse_blq_substitution(&self.predose)?,
+            postdose: parse_blq_substitution(&self.postdose)?,
+            terminal: parse_blq_substitution(&self.terminal)?,
+        })
+    }
+}
+
+impl MissingnessSection {
+    pub fn to_policy(&self) -> Result<MissingnessPolicy, IoError> {
+        match self.policy.as_str() {
+            "exclude-and-bridge" | "bridge" => Ok(MissingnessPolicy::ExcludeAndBridge),
+            "exclude-no-bridge" | "no-bridge" => Ok(MissingnessPolicy::ExcludeNoBridge),
+            // The higher-level imputation policy controls completed datasets. This
+            // value applies only to the separately retained observed-only comparator.
+            "multiple-imputation" => Ok(MissingnessPolicy::ExcludeAndBridge),
+            other => Err(IoError::InvalidValue {
+                column: "missingness.policy".into(),
+                row: 0,
+                value: other.into(),
+                reason: "expected exclude-and-bridge, exclude-no-bridge, or multiple-imputation"
+                    .into(),
+            }),
+        }
+    }
+}
+
+impl ImputationSection {
+    pub fn to_policy(&self) -> Result<crate::gather::ImputationOutputPolicy, IoError> {
+        if self.model != "occasion-lognormal" {
+            return Err(IoError::InvalidValue {
+                column: "imputation.model".into(),
+                row: 0,
+                value: self.model.clone(),
+                reason: "expected occasion-lognormal".into(),
+            });
+        }
+        let defaults = MultipleImputationConfig::default();
+        let config = MultipleImputationConfig {
+            replicates: self.replicates,
+            seed: self.seed,
+            replicate_tile_size: self.replicate_tile_size,
+            sensitivity_shifts: self.sensitivity_shifts.clone(),
+            optimizer: opnca_likelihood::BoundedOptimizerConfig {
+                max_iterations: self.max_iterations,
+                ..defaults.optimizer
+            },
+        };
+        config.validate().map_err(|error| IoError::InvalidValue {
+            column: "imputation".into(),
+            row: 0,
+            value: self.model.clone(),
+            reason: error.to_string(),
+        })?;
+        Ok(crate::gather::ImputationOutputPolicy {
+            config,
+            include_observed_only: self.include_observed_only,
+            impute_blq: self.impute_blq,
+        })
+    }
+}
+
+impl CensoredSection {
+    pub fn to_policy(&self) -> Result<crate::gather::CensoredOutputPolicy, IoError> {
+        if self.model != "censored-lognormal" {
+            return Err(IoError::InvalidValue {
+                column: "censored.model".into(),
+                row: 0,
+                value: self.model.clone(),
+                reason: "expected censored-lognormal".into(),
+            });
+        }
+        let criterion = match self.criterion.as_str() {
+            "aic" => LikelihoodCriterion::Aic,
+            "aicc" => LikelihoodCriterion::Aicc,
+            "bic" => LikelihoodCriterion::Bic,
+            other => {
+                return Err(IoError::InvalidValue {
+                    column: "censored.criterion".into(),
+                    row: 0,
+                    value: other.into(),
+                    reason: "expected aic, aicc, or bic".into(),
+                })
+            }
+        };
+        let defaults = CensoredTerminalConfig::default();
+        let config = CensoredTerminalConfig {
+            optimizer: opnca_likelihood::BoundedOptimizerConfig {
+                max_iterations: self.max_iterations,
+                ..defaults.optimizer
+            },
+            shortlist_size: self.shortlist_size,
+            tile_size: self.tile_size,
+            min_observed: self.min_observed,
+            exclude_tmax: self.exclude_tmax,
+            require_negative_ols_slope: self.require_negative_ols_slope,
+            criterion,
+        };
+        Ok(crate::gather::CensoredOutputPolicy {
+            config,
+            include_observed_only: self.include_observed_only,
+        })
+    }
+}
+
+/// A deterministic monoexponential-decline batch: `n_profiles` profiles, `n_time`
+/// evenly spaced time points, no missingness. Shared by `benches/common.rs` and
+/// `opnca-cli`'s `benchmark` command (moved here from `benches/common.rs` to avoid
+/// duplicating batch-construction logic, per the Phase 6 plan).
+pub fn synthetic_batch(n_profiles: usize, n_time: usize) -> BatchInput {
+    let mut actual_time = Array2::<f64>::zeros((n_profiles, n_time));
+    let mut concentration = Array2::<f64>::zeros((n_profiles, n_time));
+
+    for i in 0..n_profiles {
+        let lambda = 0.15 + 0.01 * (i % 7) as f64;
+        for t in 0..n_time {
+            let time = t as f64 * 0.5;
+            actual_time[[i, t]] = time;
+            concentration[[i, t]] = 100.0 * (-lambda * time).exp();
+        }
+    }
+
+    BatchInput {
+        concentration,
+        actual_time,
+        nominal_time: None,
+        structural: Array2::from_elem((n_profiles, n_time), false),
+        observed: Array2::from_elem((n_profiles, n_time), true),
+        blq: Array2::from_elem((n_profiles, n_time), false),
+        missing: Array2::from_elem((n_profiles, n_time), false),
+        excluded: Array2::from_elem((n_profiles, n_time), false),
+        lloq: None,
+        layout: AxisLayout::DenseRectangular,
+        metadata: BatchMetadata {
+            profile_ids: (0..n_profiles)
+                .map(|i| ProfileId(format!("P{i}")))
+                .collect(),
+            dose: Array2::from_elem((n_profiles, 1), 100.0),
+            route: vec![Route::Extravascular; n_profiles],
+            infusion_duration: None,
+            interval_bounds: None,
+            urine: None,
+            first_dose_profile_index: None,
+            units: UnitSpecification {
+                concentration: "ng/mL".into(),
+                time: "h".into(),
+                dose: "mg".into(),
+            },
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn batch_from_columns_pads_ragged_profiles() {
+        let cols = RawColumns {
+            ids: vec!["A".into(), "A".into(), "B".into()],
+            actual_time: vec![1.0, 0.0, 0.0],
+            nominal_time: None,
+            concentration: vec![5.0, 10.0, 20.0],
+            dose: vec![100.0, 100.0, 50.0],
+            route: vec![
+                "extravascular".into(),
+                "extravascular".into(),
+                "iv-bolus".into(),
+            ],
+            infusion_duration: None,
+            lloq: None,
+            blq: None,
+            missing: None,
+            excluded: None,
+        };
+        let batch = batch_from_columns(&cols).unwrap();
+        assert_eq!(batch.concentration.dim(), (2, 2));
+        // Profile A's rows must be sorted by ascending actual time.
+        assert_eq!(batch.actual_time[[0, 0]], 0.0);
+        assert_eq!(batch.concentration[[0, 0]], 10.0);
+        assert_eq!(batch.actual_time[[0, 1]], 1.0);
+        assert_eq!(batch.concentration[[0, 1]], 5.0);
+        // Profile B has only one real observation; the second column is padding.
+        assert!(batch.observed[[1, 0]]);
+        assert!(!batch.observed[[1, 1]]);
+        assert!(batch.structural[[1, 1]]);
+        assert!(!batch.missing[[1, 1]]);
+        assert_eq!(batch.metadata.route[1], Route::IntravenousBolus);
+    }
+
+    #[test]
+    fn read_csv_round_trips_a_small_file() {
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("opnca-io-test-{}.csv", std::process::id()));
+        let mut f = std::fs::File::create(&path).unwrap();
+        writeln!(f, "USUBJID,ACTUAL_TIME,CONC,DOSE,ROUTE").unwrap();
+        writeln!(f, "S1,0.0,100.0,100,extravascular").unwrap();
+        writeln!(f, "S1,1.0,80.0,100,extravascular").unwrap();
+        drop(f);
+
+        let cols = read_csv(&path, &CsvColumns::default()).unwrap();
+        let batch = batch_from_columns(&cols).unwrap();
+        assert_eq!(batch.concentration.dim(), (1, 2));
+        assert_eq!(batch.concentration[[0, 0]], 100.0);
+
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn config_rejects_unknown_schema_version() {
+        let toml_str = r#"
+schema_version = 99
+[engine]
+name = "tensor"
+[integration]
+method = "linear"
+[terminal]
+min_points = 3
+"#;
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("opnca-io-config-test-{}.toml", std::process::id()));
+        std::fs::write(&path, toml_str).unwrap();
+        let err = load_config(&path).unwrap_err();
+        assert!(matches!(err, IoError::UnsupportedSchemaVersion { .. }));
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn censored_config_requires_an_explicit_supported_model() {
+        let section = CensoredSection {
+            model: "censored-lognormal".into(),
+            include_observed_only: true,
+            shortlist_size: 5,
+            tile_size: 2,
+            min_observed: 3,
+            exclude_tmax: true,
+            require_negative_ols_slope: true,
+            criterion: "aicc".into(),
+            max_iterations: 77,
+        };
+        let policy = section.to_policy().unwrap();
+        assert!(policy.include_observed_only);
+        assert_eq!(policy.config.shortlist_size, 5);
+        assert_eq!(policy.config.optimizer.max_iterations, 77);
+        assert_eq!(policy.config.criterion, LikelihoodCriterion::Aicc);
+    }
+
+    #[test]
+    fn imputation_config_preserves_axes_seed_and_memory_bound() {
+        let section = ImputationSection {
+            model: "occasion-lognormal".into(),
+            include_observed_only: true,
+            impute_blq: true,
+            replicates: 20,
+            seed: 12345,
+            replicate_tile_size: 3,
+            sensitivity_shifts: vec![-0.5, 0.0, 0.5],
+            max_iterations: 88,
+        };
+        let policy = section.to_policy().unwrap();
+        assert!(policy.include_observed_only);
+        assert!(policy.impute_blq);
+        assert_eq!(policy.config.replicates, 20);
+        assert_eq!(policy.config.seed, 12345);
+        assert_eq!(policy.config.replicate_tile_size, 3);
+        assert_eq!(policy.config.sensitivity_shifts, vec![-0.5, 0.0, 0.5]);
+        assert_eq!(policy.config.optimizer.max_iterations, 88);
+    }
+}

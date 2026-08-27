@@ -1,0 +1,24 @@
+[package]
+name = "opnca-io"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+opnca-types = { path = "../opnca-types" }
+opnca-policy = { path = "../opnca-policy" }
+opnca-backend-api = { path = "../opnca-backend-api" }
+opnca-backend-ndarray = { path = "../opnca-backend-ndarray" }
+opnca-tensor-engine = { path = "../opnca-tensor-engine" }
+opnca-reference-engine = { path = "../opnca-reference-engine" }
+opnca-metric-graph = { path = "../opnca-metric-graph" }
+opnca-likelihood = { path = "../opnca-likelihood" }
+opnca-validation = { path = "../opnca-validation" }
+ndarray.workspace = true
+serde.workspace = true
+serde_json = "1"
+thiserror.workspace = true
+csv.workspace = true
+toml.workspace = true
+proptest.workspace = true
+sha2.workspace = true

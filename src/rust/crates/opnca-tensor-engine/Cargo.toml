@@ -1,0 +1,15 @@
+[package]
+name = "opnca-tensor-engine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+opnca-types = { path = "../opnca-types" }
+opnca-policy = { path = "../opnca-policy" }
+opnca-backend-api = { path = "../opnca-backend-api" }
+ndarray.workspace = true
+
+[dev-dependencies]
+opnca-backend-ndarray = { path = "../opnca-backend-ndarray" }
+proptest.workspace = true

@@ -1,0 +1,12 @@
+[package]
+name = "opnca-policy"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+opnca-types = { path = "../opnca-types" }
+serde.workspace = true
+
+[dev-dependencies]
+serde_json = "1"

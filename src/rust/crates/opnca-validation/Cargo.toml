@@ -1,0 +1,22 @@
+[package]
+name = "opnca-validation"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+opnca-types = { path = "../opnca-types" }
+opnca-policy = { path = "../opnca-policy" }
+opnca-backend-api = { path = "../opnca-backend-api" }
+opnca-backend-ndarray = { path = "../opnca-backend-ndarray" }
+opnca-tensor-engine = { path = "../opnca-tensor-engine" }
+opnca-reference-engine = { path = "../opnca-reference-engine" }
+opnca-likelihood = { path = "../opnca-likelihood" }
+ndarray.workspace = true
+proptest.workspace = true
+serde.workspace = true
+serde_json = "1"
+
+[[example]]
+name = "run_statistical_validation"
+

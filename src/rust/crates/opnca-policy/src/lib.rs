@@ -1,0 +1,292 @@
+//! Scientific handling policy types (spec §11.6), independent of both engines and of
+//! any backend. An [`ExecutionPlan`] is the single object that fully determines what a
+//! run computes and how; it is meant to be serialized and embedded in output
+//! provenance (spec §11.6, §13.7).
+//!
+//! Only the policy *shapes* and the option values the spec text actually names (the
+//! `[integration]`/`[terminal]`/`[blq]`/`[missingness]` TOML example in spec §13.5, the
+//! BLQ policy list in spec §8.2, and the compatibility-mode note in spec §7.4) are
+//! implemented here. Phase 7 applies conventional deterministic BLQ and missingness
+//! policies. Phase 8's censored-likelihood and Phase 9's multiple-imputation controls
+//! live with `opnca-likelihood` and its presentation layer because they configure
+//! explicit statistical models rather than deterministic substitutions.
+
+use opnca_types::MetricId;
+use serde::{Deserialize, Serialize};
+
+/// Exposure integration method (spec §1.3, §5.2, §5.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IntegrationMethod {
+    Linear,
+    LogDown,
+    LinearUpLogDown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntegrationPolicy {
+    pub method: IntegrationMethod,
+    /// Bridge across missing internal positions rather than treating the gap as
+    /// unusable (spec §5.1, §8.2).
+    pub bridge_missing: bool,
+    pub actual_time_required: bool,
+}
+
+impl Default for IntegrationPolicy {
+    fn default() -> Self {
+        Self {
+            method: IntegrationMethod::LinearUpLogDown,
+            bridge_missing: true,
+            actual_time_required: true,
+        }
+    }
+}
+
+/// Terminal-phase regression estimator (spec §7). Only ordinary least squares is a
+/// Phase 1 concern; censored maximum likelihood (spec §7.7, §8.4) is Phase 8.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TerminalEstimator {
+    Ols,
+}
+
+/// Which documented terminal-selection rule ordering to reproduce (spec §7.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CompatibilityMode {
+    /// Best-adjusted-R² first, then require a decaying slope within tolerance —
+    /// PKNCA's documented rule (spec §7.4).
+    Pknca,
+    /// Require a decaying slope before comparing adjusted R² — a distinct, explicitly
+    /// separate selection policy (spec §7.4).
+    SignFirst,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TerminalSelectionPolicy {
+    pub min_points: usize,
+    pub adjusted_r2_tolerance: f64,
+    pub exclude_tmax: bool,
+    pub require_positive_lambda: bool,
+    pub min_adjusted_r2: Option<f64>,
+    pub min_half_life_span: Option<f64>,
+    pub max_auc_extrapolated_pct: Option<f64>,
+    pub estimator: TerminalEstimator,
+    pub compatibility: CompatibilityMode,
+}
+
+/// Substitution/handling rule for a below-limit-of-quantification observation
+/// (spec §8.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BlqSubstitution {
+    Exclude,
+    Zero,
+    HalfLloq,
+    LloqOverSqrt2,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlqPolicy {
+    pub predose: BlqSubstitution,
+    pub postdose: BlqSubstitution,
+    pub terminal: BlqSubstitution,
+}
+
+/// Ordinary missing-value handling (spec §8.2). Model-assisted policies (censored
+/// likelihood, multiple imputation) are separate, explicitly labeled modes introduced
+/// in Phase 8/9, not variants here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MissingnessPolicy {
+    ExcludeAndBridge,
+    ExcludeNoBridge,
+}
+
+/// What happens when a requested partial-interval boundary falls outside observed
+/// support (spec §5.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OutOfSupportPolicy {
+    Reject,
+    Extrapolate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntervalPolicy {
+    pub out_of_support: OutOfSupportPolicy,
+}
+
+/// Route-dependent identifiability rule (spec §6.4: extravascular dosing cannot
+/// identify a systemic `Vss` without route-specific assumptions).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoutePolicy {
+    pub require_identifiable_systemic_volume: bool,
+}
+
+/// Numerical-stability settings (spec §7.3, §11.10). Only the Phase 1-relevant subset
+/// is modeled; the rest of §11.10's list is later-phase surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NumericalPolicy {
+    /// Translate each time profile by a shared per-profile anchor before computing
+    /// terminal sufficient statistics, to reduce cancellation (spec §7.3).
+    pub time_origin_centering: bool,
+    pub deterministic_reduction: bool,
+}
+
+/// What to compute and retain for diagnostics/explainability (spec §13.4, §13.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiagnosticPolicy {
+    pub include_terminal_candidates: bool,
+    pub include_rejection_reasons: bool,
+}
+
+/// Memory allocation and profile chunking policy.
+///
+/// Controls the target maximum memory footprint during whole-batch tensor execution.
+/// A value of `max_memory_bytes: None` indicates unbounded/unlimited memory
+/// (single monolithic batch without chunking), which is the execution mode used
+/// in all historical benchmark suites.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryPolicy {
+    /// Target maximum working memory in bytes per tensor batch chunk.
+    /// `None` indicates unlimited memory (single monolithic batch without chunking).
+    pub max_memory_bytes: Option<usize>,
+    /// Explicit profile chunk size override.
+    /// If `Some(k)`, forces at most `k` profiles per chunk regardless of memory estimates.
+    /// If `None`, chunk size is derived dynamically from `max_memory_bytes` and `max_t`.
+    pub profile_chunk_size: Option<usize>,
+}
+
+impl Default for MemoryPolicy {
+    fn default() -> Self {
+        Self {
+            max_memory_bytes: Some(512 * 1024 * 1024), // Default: 512 MB target
+            profile_chunk_size: None,
+        }
+    }
+}
+
+impl MemoryPolicy {
+    /// Unbounded/unlimited memory policy (disables chunking, running entire dataset as one batch).
+    pub fn unlimited() -> Self {
+        Self {
+            max_memory_bytes: None,
+            profile_chunk_size: None,
+        }
+    }
+
+    /// Policy with explicit maximum working memory limit in bytes.
+    pub fn with_max_bytes(bytes: usize) -> Self {
+        Self {
+            max_memory_bytes: Some(bytes),
+            profile_chunk_size: None,
+        }
+    }
+
+    /// Policy with explicit profile chunk size.
+    pub fn with_chunk_size(chunk_size: usize) -> Self {
+        Self {
+            max_memory_bytes: None,
+            profile_chunk_size: Some(chunk_size),
+        }
+    }
+
+    /// Compute effective profile chunk size for a given total profile count `total_profiles` and max time horizon `max_t`.
+    pub fn compute_chunk_size(&self, total_profiles: usize, max_t: usize) -> usize {
+        if total_profiles == 0 {
+            return 0;
+        }
+        if let Some(explicit) = self.profile_chunk_size {
+            return explicit.max(1).min(total_profiles);
+        }
+        match self.max_memory_bytes {
+            None => total_profiles, // Unlimited: single batch
+            Some(bytes) => {
+                // Estimated peak working footprint per profile: ~120 bytes per cell (f64s + bool masks + intermediate moments/buffers)
+                let bytes_per_profile = (max_t.max(1) * 120).max(1);
+                let target_profiles = bytes / bytes_per_profile;
+                target_profiles.clamp(1, total_profiles)
+            }
+        }
+    }
+}
+
+/// The complete scientific configuration for one run (spec §11.6).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExecutionPlan {
+    pub metrics: Vec<MetricId>,
+    pub integration: IntegrationPolicy,
+    pub terminal: TerminalSelectionPolicy,
+    pub missingness: MissingnessPolicy,
+    pub blq: BlqPolicy,
+    pub interval: IntervalPolicy,
+    pub route: RoutePolicy,
+    pub numerical: NumericalPolicy,
+    pub diagnostics: DiagnosticPolicy,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_plan() -> ExecutionPlan {
+        ExecutionPlan {
+            metrics: vec![MetricId::Cmax, MetricId::AucLast, MetricId::LambdaZ],
+            integration: IntegrationPolicy {
+                method: IntegrationMethod::LinearUpLogDown,
+                bridge_missing: true,
+                actual_time_required: true,
+            },
+            terminal: TerminalSelectionPolicy {
+                min_points: 3,
+                adjusted_r2_tolerance: 1e-4,
+                exclude_tmax: true,
+                require_positive_lambda: true,
+                min_adjusted_r2: Some(0.90),
+                min_half_life_span: None,
+                max_auc_extrapolated_pct: None,
+                estimator: TerminalEstimator::Ols,
+                compatibility: CompatibilityMode::Pknca,
+            },
+            missingness: MissingnessPolicy::ExcludeAndBridge,
+            blq: BlqPolicy {
+                predose: BlqSubstitution::Zero,
+                postdose: BlqSubstitution::Exclude,
+                terminal: BlqSubstitution::Exclude,
+            },
+            interval: IntervalPolicy {
+                out_of_support: OutOfSupportPolicy::Reject,
+            },
+            route: RoutePolicy {
+                require_identifiable_systemic_volume: true,
+            },
+            numerical: NumericalPolicy {
+                time_origin_centering: true,
+                deterministic_reduction: true,
+            },
+            diagnostics: DiagnosticPolicy {
+                include_terminal_candidates: true,
+                include_rejection_reasons: true,
+            },
+        }
+    }
+
+    #[test]
+    fn execution_plan_round_trips_through_serde_json() {
+        let plan = sample_plan();
+        let json = serde_json::to_string_pretty(&plan).expect("ExecutionPlan must serialize");
+        let round_tripped: ExecutionPlan =
+            serde_json::from_str(&json).expect("ExecutionPlan must deserialize");
+        assert_eq!(round_tripped, plan);
+    }
+
+    #[test]
+    fn memory_policy_chunk_size_calculation() {
+        let unlimited = MemoryPolicy::unlimited();
+        assert_eq!(unlimited.compute_chunk_size(1000, 24), 1000);
+
+        let explicit = MemoryPolicy::with_chunk_size(64);
+        assert_eq!(explicit.compute_chunk_size(1000, 24), 64);
+        assert_eq!(explicit.compute_chunk_size(30, 24), 30);
+
+        // 120 bytes * 24 = 2880 bytes / profile.
+        // Budget = 28800 bytes -> 10 profiles
+        let budget = MemoryPolicy::with_max_bytes(28800);
+        assert_eq!(budget.compute_chunk_size(1000, 24), 10);
+    }
+}

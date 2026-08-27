@@ -1,0 +1,404 @@
+//! Associative Pharmacokinetic Summary Operators (APSO doc §10, §20, §30).
+//!
+//! Provides the core algebraic types and traits for mergeable pharmacokinetic
+//! summaries:
+//! - [`ApsoObservation`]: Atomic concentration-time observation with mask/barrier flags.
+//! - [`ApsoExposureSummary`]: Ordered associative exposure summary combining endpoints,
+//!   extrema, linear and log AUC/AUMC, counts, and barrier states via a 2-cocycle bridge.
+//! - [`OrderedSummary`]: General trait for ordered associative pharmacokinetic monoids.
+
+use opnca_policy::IntegrationPolicy;
+
+/// An atomic concentration-time observation for associative operators.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ApsoObservation {
+    pub time: f64,
+    pub conc: f64,
+    pub usable: bool,
+    pub barrier: bool,
+}
+
+impl ApsoObservation {
+    #[inline]
+    pub const fn new(time: f64, conc: f64, usable: bool, barrier: bool) -> Self {
+        Self {
+            time,
+            conc,
+            usable,
+            barrier,
+        }
+    }
+}
+
+/// Ordered associative pharmacokinetic exposure summary (APSO doc §10, §20, §30).
+///
+/// Combines endpoints, extrema, linear and logarithmic AUC/AUMC, usable and total
+/// observation counts, and barrier state. Satisfies an associative merge algebra with
+/// a 2-cocycle bridge correction.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ApsoExposureSummary {
+    /// True if this represents the empty summary (identity element).
+    pub is_empty: bool,
+    /// First usable observation time in this block.
+    pub first_time: f64,
+    /// First usable observation concentration in this block.
+    pub first_conc: f64,
+    /// Last usable observation time in this block.
+    pub last_time: f64,
+    /// Last usable observation concentration in this block.
+    pub last_conc: f64,
+    /// Whether any observation in this block had a hard barrier set.
+    pub has_barrier: bool,
+    /// Maximum observed quantifiable concentration.
+    pub cmax: f64,
+    /// Time of maximum concentration (earliest tie-breaking).
+    pub tmax: f64,
+    /// Minimum observed quantifiable concentration.
+    pub cmin: f64,
+    /// Time of minimum concentration (earliest tie-breaking).
+    pub tmin: f64,
+    /// Linear trapezoidal AUC.
+    pub auc_linear: f64,
+    /// Linear trapezoidal AUMC.
+    pub aumc_linear: f64,
+    /// Linear-up / log-down trapezoidal AUC.
+    pub auc_hybrid: f64,
+    /// Linear-up / log-down trapezoidal AUMC.
+    pub aumc_hybrid: f64,
+    /// Number of usable observations.
+    pub count_usable: usize,
+    /// Total number of observations (usable, missing, and excluded).
+    pub count_total: usize,
+}
+
+/// General contract for ordered associative pharmacokinetic summaries.
+pub trait OrderedSummary: Sized + Clone {
+    type Observation;
+    type Policy;
+
+    /// Return the identity element (empty summary).
+    fn empty() -> Self;
+
+    /// Lift a single observation into an atomic summary.
+    fn lift(obs: &Self::Observation) -> Self;
+
+    /// Merge two adjacent, ordered summaries (`self` followed by `other`).
+    fn merge_ordered(&self, other: &Self, policy: &Self::Policy) -> Self;
+}
+
+impl ApsoExposureSummary {
+    /// Return the empty identity summary.
+    #[inline]
+    pub const fn empty() -> Self {
+        Self {
+            is_empty: true,
+            first_time: f64::NAN,
+            first_conc: f64::NAN,
+            last_time: f64::NAN,
+            last_conc: f64::NAN,
+            has_barrier: false,
+            cmax: f64::NAN,
+            tmax: f64::NAN,
+            cmin: f64::NAN,
+            tmin: f64::NAN,
+            auc_linear: 0.0,
+            aumc_linear: 0.0,
+            auc_hybrid: 0.0,
+            aumc_hybrid: 0.0,
+            count_usable: 0,
+            count_total: 0,
+        }
+    }
+
+    /// Calculate the 2-cocycle bridge contributions between a left-last point and a right-first point.
+    #[inline]
+    fn calculate_bridge(t1: f64, c1: f64, t2: f64, c2: f64) -> (f64, f64, f64, f64) {
+        let dt = t2 - t1;
+        if dt <= 0.0 {
+            return (0.0, 0.0, 0.0, 0.0);
+        }
+
+        // Linear trapezoidal AUC & AUMC
+        let auc_lin = 0.5 * (c1 + c2) * dt;
+        let aumc_lin = (dt / 6.0) * ((2.0 * t1 + t2) * c1 + (t1 + 2.0 * t2) * c2);
+
+        // Linear-up / log-down trapezoidal AUC & AUMC
+        let (auc_hyb, aumc_hyb) = if c1 > c2 && c2 > 0.0 {
+            let q = (c1 / c2).ln();
+            let (phi1, phi2) = stable_phi1_phi2_internal(q);
+            let auc_log = c1 * dt * phi1;
+            let aumc_log = t1 * auc_log + c1 * dt * dt * phi2;
+            (auc_log, aumc_log)
+        } else {
+            (auc_lin, aumc_lin)
+        };
+
+        (auc_lin, aumc_lin, auc_hyb, aumc_hyb)
+    }
+}
+
+impl OrderedSummary for ApsoExposureSummary {
+    type Observation = ApsoObservation;
+    type Policy = IntegrationPolicy;
+
+    #[inline]
+    fn empty() -> Self {
+        Self::empty()
+    }
+
+    #[inline]
+    fn lift(obs: &ApsoObservation) -> Self {
+        if !obs.usable {
+            Self {
+                is_empty: false,
+                first_time: f64::NAN,
+                first_conc: f64::NAN,
+                last_time: f64::NAN,
+                last_conc: f64::NAN,
+                has_barrier: obs.barrier,
+                cmax: f64::NAN,
+                tmax: f64::NAN,
+                cmin: f64::NAN,
+                tmin: f64::NAN,
+                auc_linear: 0.0,
+                aumc_linear: 0.0,
+                auc_hybrid: 0.0,
+                aumc_hybrid: 0.0,
+                count_usable: 0,
+                count_total: 1,
+            }
+        } else {
+            Self {
+                is_empty: false,
+                first_time: obs.time,
+                first_conc: obs.conc,
+                last_time: obs.time,
+                last_conc: obs.conc,
+                has_barrier: obs.barrier,
+                cmax: obs.conc,
+                tmax: obs.time,
+                cmin: obs.conc,
+                tmin: obs.time,
+                auc_linear: 0.0,
+                aumc_linear: 0.0,
+                auc_hybrid: 0.0,
+                aumc_hybrid: 0.0,
+                count_usable: 1,
+                count_total: 1,
+            }
+        }
+    }
+
+    #[inline]
+    fn merge_ordered(&self, other: &Self, policy: &IntegrationPolicy) -> Self {
+        if self.is_empty {
+            return *other;
+        }
+        if other.is_empty {
+            return *self;
+        }
+
+        let count_usable = self.count_usable + other.count_usable;
+        let count_total = self.count_total + other.count_total;
+        let has_barrier = self.has_barrier || other.has_barrier;
+
+        if self.count_usable == 0 && other.count_usable == 0 {
+            return Self {
+                is_empty: false,
+                first_time: f64::NAN,
+                first_conc: f64::NAN,
+                last_time: f64::NAN,
+                last_conc: f64::NAN,
+                has_barrier,
+                cmax: f64::NAN,
+                tmax: f64::NAN,
+                cmin: f64::NAN,
+                tmin: f64::NAN,
+                auc_linear: 0.0,
+                aumc_linear: 0.0,
+                auc_hybrid: 0.0,
+                aumc_hybrid: 0.0,
+                count_usable: 0,
+                count_total,
+            };
+        }
+
+        if self.count_usable == 0 {
+            return Self {
+                is_empty: false,
+                first_time: other.first_time,
+                first_conc: other.first_conc,
+                last_time: other.last_time,
+                last_conc: other.last_conc,
+                has_barrier,
+                cmax: other.cmax,
+                tmax: other.tmax,
+                cmin: other.cmin,
+                tmin: other.tmin,
+                auc_linear: other.auc_linear,
+                aumc_linear: other.aumc_linear,
+                auc_hybrid: other.auc_hybrid,
+                aumc_hybrid: other.aumc_hybrid,
+                count_usable: other.count_usable,
+                count_total,
+            };
+        }
+
+        if other.count_usable == 0 {
+            return Self {
+                is_empty: false,
+                first_time: self.first_time,
+                first_conc: self.first_conc,
+                last_time: self.last_time,
+                last_conc: self.last_conc,
+                has_barrier,
+                cmax: self.cmax,
+                tmax: self.tmax,
+                cmin: self.cmin,
+                tmin: self.tmin,
+                auc_linear: self.auc_linear,
+                aumc_linear: self.aumc_linear,
+                auc_hybrid: self.auc_hybrid,
+                aumc_hybrid: self.aumc_hybrid,
+                count_usable: self.count_usable,
+                count_total,
+            };
+        }
+
+        // Both sides have usable observations
+        let first_time = self.first_time;
+        let first_conc = self.first_conc;
+        let last_time = other.last_time;
+        let last_conc = other.last_conc;
+
+        // Merge extrema with earliest tie-breaking
+        let (cmax, tmax) = if other.cmax > self.cmax {
+            (other.cmax, other.tmax)
+        } else if self.cmax > other.cmax {
+            (self.cmax, self.tmax)
+        } else {
+            (self.cmax, self.tmax.min(other.tmax))
+        };
+
+        let (cmin, tmin) = if other.cmin < self.cmin {
+            (other.cmin, other.tmin)
+        } else if self.cmin < other.cmin {
+            (self.cmin, self.tmin)
+        } else {
+            (self.cmin, self.tmin.min(other.tmin))
+        };
+
+        // Bridge evaluation: bridging is allowed if policy permits and no barrier intervenes
+        let can_bridge = policy.bridge_missing || !has_barrier;
+        let (b_lin_auc, b_lin_aumc, b_hyb_auc, b_hyb_aumc) = if can_bridge {
+            Self::calculate_bridge(
+                self.last_time,
+                self.last_conc,
+                other.first_time,
+                other.first_conc,
+            )
+        } else {
+            (0.0, 0.0, 0.0, 0.0)
+        };
+
+        Self {
+            is_empty: false,
+            first_time,
+            first_conc,
+            last_time,
+            last_conc,
+            has_barrier,
+            cmax,
+            tmax,
+            cmin,
+            tmin,
+            auc_linear: self.auc_linear + other.auc_linear + b_lin_auc,
+            aumc_linear: self.aumc_linear + other.aumc_linear + b_lin_aumc,
+            auc_hybrid: self.auc_hybrid + other.auc_hybrid + b_hyb_auc,
+            aumc_hybrid: self.aumc_hybrid + other.aumc_hybrid + b_hyb_aumc,
+            count_usable,
+            count_total,
+        }
+    }
+}
+
+/// Internal stable phi1/phi2 evaluation for logarithmic integration.
+#[inline]
+fn stable_phi1_phi2_internal(q: f64) -> (f64, f64) {
+    if q.abs() < 1e-3 {
+        (
+            1.0 - q / 2.0 + q * q / 6.0 - q * q * q / 24.0 + q * q * q * q / 120.0,
+            0.5 - q / 3.0 + q * q / 8.0 - q * q * q / 30.0 + q * q * q * q / 144.0,
+        )
+    } else {
+        let exp_m1 = (-q).exp_m1();
+        let exp = exp_m1 + 1.0;
+        (-exp_m1 / q, (-exp_m1 - q * exp) / (q * q))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_is_identity_for_merge() {
+        let policy = IntegrationPolicy::default();
+        let obs = ApsoObservation::new(1.0, 5.0, true, false);
+        let summary = ApsoExposureSummary::lift(&obs);
+        let empty = ApsoExposureSummary::empty();
+
+        let merged_left = empty.merge_ordered(&summary, &policy);
+        let merged_right = summary.merge_ordered(&empty, &policy);
+
+        assert_eq!(merged_left, summary);
+        assert_eq!(merged_right, summary);
+    }
+
+    #[test]
+    fn single_segment_bridge_matches_trapezoid() {
+        let policy = IntegrationPolicy::default();
+        let p1 = ApsoExposureSummary::lift(&ApsoObservation::new(0.0, 10.0, true, false));
+        let p2 = ApsoExposureSummary::lift(&ApsoObservation::new(2.0, 4.0, true, false));
+
+        let merged = p1.merge_ordered(&p2, &policy);
+        assert_eq!(merged.count_usable, 2);
+        assert_eq!(merged.cmax, 10.0);
+        assert_eq!(merged.tmax, 0.0);
+        assert_eq!(merged.cmin, 4.0);
+        assert_eq!(merged.tmin, 2.0);
+
+        // Linear AUC = 0.5 * (10 + 4) * 2 = 14
+        assert!((merged.auc_linear - 14.0).abs() < 1e-12);
+        // Linear AUMC = (2/6) * (2*0 + 2)*10 + (0 + 2*2)*4 = (1/3) * (20 + 16) = 12
+        assert!((merged.aumc_linear - 12.0).abs() < 1e-12);
+
+        // Log decline: q = ln(10/4)
+        let q = (10.0_f64 / 4.0).ln();
+        let expected_auc_log = (10.0 - 4.0) / (q / 2.0);
+        assert!((merged.auc_hybrid - expected_auc_log).abs() < 1e-12);
+    }
+
+    #[test]
+    fn associativity_of_three_points() {
+        let policy = IntegrationPolicy::default();
+        let p1 = ApsoExposureSummary::lift(&ApsoObservation::new(0.0, 10.0, true, false));
+        let p2 = ApsoExposureSummary::lift(&ApsoObservation::new(2.0, 6.0, true, false));
+        let p3 = ApsoExposureSummary::lift(&ApsoObservation::new(6.0, 2.0, true, false));
+
+        // (p1 * p2) * p3
+        let tree_left = p1.merge_ordered(&p2, &policy).merge_ordered(&p3, &policy);
+        // p1 * (p2 * p3)
+        let tree_right = p1.merge_ordered(&p2.merge_ordered(&p3, &policy), &policy);
+
+        assert_eq!(tree_left.count_usable, tree_right.count_usable);
+        assert_eq!(tree_left.cmax, tree_right.cmax);
+        assert_eq!(tree_left.tmax, tree_right.tmax);
+        assert_eq!(tree_left.first_time, tree_right.first_time);
+        assert_eq!(tree_left.last_time, tree_right.last_time);
+        assert!((tree_left.auc_linear - tree_right.auc_linear).abs() < 1e-12);
+        assert!((tree_left.aumc_linear - tree_right.aumc_linear).abs() < 1e-12);
+        assert!((tree_left.auc_hybrid - tree_right.auc_hybrid).abs() < 1e-12);
+        assert!((tree_left.aumc_hybrid - tree_right.aumc_hybrid).abs() < 1e-12);
+    }
+}

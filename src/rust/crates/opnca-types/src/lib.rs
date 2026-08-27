@@ -1,0 +1,574 @@
+//! Shared, engine-independent types for `opnca`.
+//!
+//! These types describe the batch input contract (spec §11.2) and the result/quality
+//! model (spec §11.11). They intentionally know nothing about which execution engine
+//! (`tensor` or `reference`) or backend produces or consumes them.
+
+use ndarray::{Array2, ArrayD};
+use serde::{Deserialize, Serialize};
+
+/// A dense `f64` tensor. Phase 1 primitives operate on the 2-D `[profile, time]` case
+/// (spec §3.1's minimal representation). Phase 9 retains sensitivity/replicate axes
+/// logically and flattens each bounded tile to this 2-D engine boundary; a general
+/// public `S×N×P×J×T×R` storage type is still deferred.
+pub type TensorF64 = Array2<f64>;
+
+/// A dense boolean mask tensor, same shape convention as [`TensorF64`].
+pub type TensorBool = Array2<bool>;
+
+/// An arbitrary-rank `f64` tensor, used only where an axis-generic shape is
+/// unavoidable (for example per-study or per-analyte metadata).
+pub type TensorNd = ArrayD<f64>;
+
+/// Opaque subject/profile identifier. Kept as a string rather than an index so that
+/// provenance and diagnostics survive reordering, bucketing, or filtering.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ProfileId(pub String);
+
+/// Administration route, used to determine which derived metrics are identifiable
+/// (spec §6.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Route {
+    IntravenousBolus,
+    IntravenousInfusion,
+    Extravascular,
+}
+
+/// Minimal unit bookkeeping. Full unit-consistency checking (spec §11.10) is not a
+/// Phase 1 deliverable; this only carries the labels through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnitSpecification {
+    pub concentration: String,
+    pub time: String,
+    pub dose: String,
+}
+
+/// How the dense batch tensors are laid out in memory. Phase 1 only supports the
+/// dense rectangular layout (spec §3.4 layer 1); bucketed and segmented layouts are
+/// later, measurement-driven phases.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AxisLayout {
+    DenseRectangular,
+}
+
+/// Urinary collection data for renal-clearance and recovery metrics (spec §6.6). `U`
+/// is a urine-collection-interval axis, kept separate from the plasma sampling-time
+/// axis `T` since urine and plasma are typically collected on different schedules.
+///
+/// Missing collected volume and a known-incomplete collection interval are distinct
+/// quality states (spec §6.6) — represented as their own orthogonal masks, the same
+/// pattern as spec §3.3's plasma observation-state masks, rather than folded into a
+/// sentinel value on `volume` or `concentration`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UrineCollectionData {
+    pub concentration: TensorF64,
+    pub volume: TensorF64,
+    /// `false` where the collected volume for that interval was not recorded/known.
+    pub volume_known: TensorBool,
+    /// `false` where that interval's collection is known to be incomplete.
+    pub interval_complete: TensorBool,
+}
+
+/// Per-batch metadata that is not itself a `[profile, time]` tensor (spec §11.2).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchMetadata {
+    pub profile_ids: Vec<ProfileId>,
+    pub dose: TensorF64,
+    pub route: Vec<Route>,
+    pub infusion_duration: Option<TensorF64>,
+    /// Per profile, the dosing-interval duration `tau` measured from that profile's
+    /// own time origin (spec §6.5's AUCtau upper boundary) — reused as-is by
+    /// `AUCtau`'s `[profile, 1]` upper-bound input to the existing partial-AUC
+    /// machinery (spec §5.6). Not yet given any other interpretation.
+    pub interval_bounds: Option<TensorF64>,
+    /// Urinary collection data, batch-wide (spec §6.6). `None` when no profile in the
+    /// batch has urine data.
+    pub urine: Option<UrineCollectionData>,
+    /// Explicit join from a steady-state profile row to its matching first-dose
+    /// profile row, for the accumulation ratio `R_acc,AUC` (spec §6.5). `None` at
+    /// index `i`, or a batch-wide `None`, means profile `i` has no matched first-dose
+    /// profile to compare against. Deliberately explicit rather than an assumed
+    /// row-order convention — spec §6.5: "Dose, analyte, and occasion matching are
+    /// explicit tensor joins or gathers, not an assumption that profile rows happen
+    /// to appear in the correct order."
+    pub first_dose_profile_index: Option<Vec<Option<usize>>>,
+    pub units: UnitSpecification,
+}
+
+/// The shared engine input contract (spec §11.2). `observed`, `blq`, `missing`, and
+/// `excluded` are the orthogonal observation-state masks of spec §3.3 — deliberately
+/// separate tensors rather than encoded sentinel values, so censoring and missingness
+/// keep distinct likelihood/handling meaning.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchInput {
+    pub concentration: TensorF64,
+    pub actual_time: TensorF64,
+    pub nominal_time: Option<TensorF64>,
+    /// Dense-layout padding, distinct from a scheduled sample that is genuinely
+    /// missing (spec §3.3). Structural cells never enter any scientific reduction.
+    pub structural: TensorBool,
+    pub observed: TensorBool,
+    pub blq: TensorBool,
+    pub missing: TensorBool,
+    pub excluded: TensorBool,
+    pub lloq: Option<TensorF64>,
+    pub layout: AxisLayout,
+    pub metadata: BatchMetadata,
+}
+
+/// Named NCA outputs (spec §6). This enumerates the metric vocabulary the spec has
+/// already fully defined; it carries no computation of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MetricId {
+    Cmax,
+    Tmax,
+    Cmin,
+    Tmin,
+    Clast,
+    Tlast,
+    C0,
+    Tlag,
+    AucLast,
+    AucPartial,
+    AucTau,
+    AumcLast,
+    LambdaZ,
+    HalfLife,
+    AucInfObs,
+    AucInfPred,
+    PctAucExtrapolated,
+    AumcInfObs,
+    AumcInfPred,
+    TerminalSpan,
+    NumberTerminalHalfLives,
+    Cl,
+    Vz,
+    ClOverF,
+    VzOverF,
+    MrtInf,
+    Vss,
+    MrtSystem,
+    Cavgss,
+    FluctuationPct,
+    SwingPct,
+    PeakTroughRatio,
+    RaccAuc,
+    AmountExcreted,
+    FractionExcreted,
+    RenalClearance,
+    CmaxDoseNormalized,
+    AucLastDoseNormalized,
+}
+
+/// Result status for a single metric on a single profile. Distinguishing "not
+/// requested," "not computed because unsupported for this route/design," and
+/// "computed" keeps silent gaps out of the output (spec §11.11, §17 risk register).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ResultStatus {
+    Ok,
+    NotIdentifiable,
+    InsufficientData,
+    Failed,
+}
+
+/// Quality flags (spec §11.11). `ModelAssistedEstimate` and
+/// `MultipleImputationEstimate` are load-bearing: per CLAUDE.md's non-negotiable
+/// constraints, a model-assisted or imputed value must never be silently blended into
+/// a plain observed-only result, and these flags are how a consumer tells them apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum QualityFlag {
+    NonIncreasingActualTime,
+    DuplicateTimeResolved,
+    NoQuantifiableObservation,
+    MissingSegmentBridged,
+    MissingSegmentNotBridged,
+    BlqSubstituted,
+    BlqCensoredLikelihood,
+    TerminalInsufficientPoints,
+    TerminalNonDescending,
+    TerminalLowAdjustedR2,
+    TerminalHighExtrapolation,
+    TerminalNonConverged,
+    LikelihoodSeparation,
+    LikelihoodBoundaryLimited,
+    InsufficientQuantifiableInformation,
+    ModelAssistedEstimate,
+    MultipleImputationEstimate,
+    PartialImputationReplicates,
+    RouteMetricNotIdentifiable,
+    UrineCollectionIncomplete,
+    PostHocOutlierExclusion,
+    Type1ErrorUncalibrated,
+    MorphologicalPeakInterpolated,
+    MorphologicalSecondaryExtremumConfirmed,
+    MorphologicalSpikeRejectedAsNoise,
+    MorphologicalInflectionConfirmed,
+    MorphologicalVariableLagDetected,
+    MorphologicalPlateauDetected,
+}
+
+/// Scientific estimand represented by a result row.  This field is deliberately
+/// redundant with the load-bearing model-assisted quality flags: consumers should
+/// not have to infer the estimand from a numeric value or from row ordering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Estimand {
+    ObservedOnly,
+    ModelAssisted,
+    MultipleImputation,
+}
+
+/// Conventional missingness/BLQ transformations applied before metric evaluation.
+/// Counts are per profile and are repeated on each metric result so a row remains
+/// self-describing after filtering or serialization (spec §8.3, §11.11).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ObservationProvenance {
+    pub structural_cells: usize,
+    pub missing_cells: usize,
+    pub excluded_cells: usize,
+    pub blq_cells: usize,
+    pub blq_substituted_cells: usize,
+    pub blq_excluded_cells: usize,
+    pub bridged_gaps: usize,
+    pub unbridged_gaps: usize,
+}
+
+/// Where a metric value came from, for provenance/diagnostics (spec §11.11, §13.7).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MetricProvenance {
+    pub engine: String,
+    pub backend: String,
+    pub plan_hash: Option<String>,
+    /// Present when conventional observation-state policies were applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observations: Option<ObservationProvenance>,
+    /// Present only for likelihood- or imputation-assisted output variants.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ModelProvenance>,
+    /// Present only for pooled multiple-imputation output variants.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imputation: Option<ImputationProvenance>,
+}
+
+/// Fitted-model and optimization provenance repeated on each model-assisted metric
+/// row so filtered CSV/JSON/R output remains self-describing (spec §8.3, §13.7).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelProvenance {
+    pub model: String,
+    pub censoring_assumption: String,
+    pub selection_criterion: String,
+    pub selected_start_index: Option<usize>,
+    pub observed_cells: usize,
+    pub censored_cells: usize,
+    pub converged: bool,
+    pub iterations: usize,
+    pub projected_gradient_norm: Option<f64>,
+    pub boundary_limited: bool,
+    pub separation: bool,
+    pub insufficient_quantifiable_information: bool,
+    pub sigma: Option<f64>,
+    pub log_likelihood: Option<f64>,
+    pub criterion_value: Option<f64>,
+}
+
+/// Reproducibility, model-assumption, retained-axis, and uncertainty provenance for
+/// one pooled multiple-imputation result (spec §8.3, §8.8-§8.9).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImputationProvenance {
+    pub model: String,
+    pub missingness_assumption: String,
+    pub censoring_assumption: String,
+    pub seed: u64,
+    pub replicates_requested: usize,
+    pub replicates_used: usize,
+    pub replicate_tile_size: usize,
+    pub sensitivity_shift_log: f64,
+    pub sensitivity_index: usize,
+    pub imputed_missing_cells: usize,
+    pub imputed_blq_cells: usize,
+    pub fitted_occasions: usize,
+    pub optimizer_converged: bool,
+    pub optimizer_boundary_limited: bool,
+    pub optimizer_separation: bool,
+    /// Sample variance of the retained replicate estimates. This is intentionally not
+    /// called a full inferential or Rubin variance when no complete-data `U_r` exists.
+    pub between_imputation_variance: Option<f64>,
+    pub between_imputation_sd: Option<f64>,
+    pub within_imputation_variance: Option<f64>,
+    pub total_variance: Option<f64>,
+    pub uncertainty_kind: String,
+}
+
+/// Variance design for a scheduled-occasion composite sparse AUC (spec §9.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SparseVarianceDesign {
+    /// Different, independent subjects may contribute at each occasion; uses
+    /// `sum(w_t^2 s_t^2 / n_t)`.
+    IndependentOccasions,
+    /// The same subjects contribute complete curves; uses `w' Sigma_mean w`.
+    RepeatedSubjectsCompleteCase,
+}
+
+/// One metric result for one profile.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MetricResult {
+    pub metric: MetricId,
+    pub estimand: Estimand,
+    pub value: Option<f64>,
+    pub unit: String,
+    pub status: ResultStatus,
+    pub flags: Vec<QualityFlag>,
+    pub provenance: MetricProvenance,
+}
+
+/// Point-level statistical outlier detection rules evaluated per timepoint / occasion.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum PointOutlierRule {
+    /// Studentized standard deviation distance from the timepoint mean: |c - mean| > threshold * std.
+    ZScore { threshold: f64 },
+    /// Median Absolute Deviation distance: |c - median| > threshold * 1.4826 * MAD.
+    RobustMad { threshold: f64 },
+    /// Tukey interquartile range fences: c < Q1 - multiplier*IQR or c > Q3 + multiplier*IQR.
+    TukeyIqr { multiplier: f64 },
+    /// Dixon's Q test for extreme single-endpoint detection (for N in 3..=30).
+    DixonsQ { alpha: f64 },
+    /// Grubbs' test for maximum studentized residual outlier.
+    Grubbs { alpha: f64 },
+    /// Local kinetic acceleration / second-difference violation.
+    KineticCurvature { max_curvature: f64 },
+}
+
+/// Detailed trigger record for a specific observation point.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PointRuleTrigger {
+    pub profile_index: usize,
+    pub profile_id: ProfileId,
+    pub time_index: usize,
+    pub actual_time: f64,
+    pub concentration: f64,
+    pub rule: String,
+    pub test_statistic: f64,
+    pub threshold: f64,
+}
+
+/// Complete report of observation-level outlier screening across a batch.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ObservationOutlierReport {
+    /// Boolean mask indicating points flagged by observation-level rules: `[profile, time]`.
+    pub flagged_mask: TensorBool,
+    /// Point-level test statistics / normalized scores: `[profile, time]`.
+    pub test_statistics: TensorF64,
+    /// Number of flagged observations per profile: `[profile]`.
+    pub flags_per_profile: Vec<usize>,
+    /// Structured list of rule triggers with context.
+    pub triggers: Vec<PointRuleTrigger>,
+}
+
+/// Trajectory-level Mahalanobis and leverage report.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrajectoryOutlierReport {
+    /// Mahalanobis distance per profile against batch trajectory mean: `[profile]`.
+    pub mahalanobis_distance: Vec<f64>,
+    /// Flags indicating profiles exceeding threshold quantile.
+    pub flagged_profiles: Vec<bool>,
+    /// Leave-one-timepoint-out (LOTO) max absolute AUC swing per profile: `[profile]`.
+    pub max_loto_auc_swing: Vec<f64>,
+}
+
+/// Detailed trigger record for a scalar metric outlier.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MetricOutlierTrigger {
+    pub profile_index: usize,
+    pub profile_id: ProfileId,
+    pub metric: MetricId,
+    pub value: f64,
+    pub rule: String,
+    pub test_statistic: f64,
+    pub threshold: f64,
+}
+
+/// Report of scalar metric-level outlier screening across subjects.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MetricOutlierReport {
+    pub metric: MetricId,
+    pub outlier_indices: Vec<usize>,
+    pub triggers: Vec<MetricOutlierTrigger>,
+    pub clean_mean: f64,
+    pub clean_sd: f64,
+}
+
+/// Report of within-subject crossover delta exposure outlier screening (dAUC, dCmax).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CrossoverDeltaOutlierReport {
+    pub metric: MetricId,
+    pub flagged_subjects: Vec<usize>,
+    pub subject_deltas: Vec<f64>,
+    pub sequence_mean_deltas: Vec<f64>,
+    pub bivariate_mahalanobis_distances: Option<Vec<f64>>,
+    pub triggers: Vec<MetricOutlierTrigger>,
+}
+
+/// Point-level sensitivity derivatives and Leave-One-Timepoint-Out (LOTO) leverage report.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MetricSensitivityReport {
+    pub metric: MetricId,
+    /// Analytical derivatives w.r.t. concentrations: `[profile, time]` d(Metric)/d(C_it).
+    pub point_derivatives: TensorF64,
+    /// Exact Leave-One-Timepoint-Out delta impacts: `[profile, time]` Metric - Metric^(-t).
+    pub loto_delta_impacts: TensorF64,
+    /// Time index with maximum absolute leverage per profile: `[profile]`.
+    pub max_leverage_time_indices: Vec<usize>,
+}
+
+/// Standard clinical bioequivalence / comparative bioavailability study designs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CrossoverDesignType {
+    /// Standard 2x2 crossover (2 sequences: RT, TR; 2 periods).
+    TwoByTwo,
+    /// Replicated 2x4 crossover (2 sequences: RTRT, TRTR; 4 periods) or 2x3.
+    ReplicatedTwoByFour,
+    /// 4x4 Williams design for 4 treatments.
+    WilliamsFourByFour,
+    /// Parallel two-arm design (Reference vs Test).
+    Parallel,
+}
+
+/// Crossover study layout specifying sequence, period, and treatment mappings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CrossoverDesignSpec {
+    pub design_type: CrossoverDesignType,
+    /// Sequences (e.g. `["RT", "TR"]`).
+    pub sequences: Vec<String>,
+    /// Subject sequence assignment index (length `N_subjects`).
+    pub subject_sequence: Vec<usize>,
+    /// Period index for each profile (length `N_profiles`).
+    pub profile_period: Vec<usize>,
+    /// Treatment label ("R" or "T") for each profile (length `N_profiles`).
+    pub profile_treatment: Vec<String>,
+    /// Subject index for each profile row (length `N_profiles`).
+    pub profile_subject: Vec<usize>,
+}
+
+/// Bioequivalence regulatory decision limits and significance level.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct BioequivalenceCriteria {
+    pub lower_limit: f64,
+    pub upper_limit: f64,
+    pub alpha: f64,
+}
+
+impl Default for BioequivalenceCriteria {
+    fn default() -> Self {
+        Self {
+            lower_limit: 0.80,
+            upper_limit: 1.25,
+            alpha: 0.05,
+        }
+    }
+}
+
+/// Bioequivalence summary for a single pharmacokinetic metric.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BioequivalenceSummary {
+    pub metric: MetricId,
+    pub geometric_mean_ratio: f64,
+    pub log_difference: f64,
+    pub se_log_difference: f64,
+    pub ci_lower: f64,
+    pub ci_upper: f64,
+    pub intra_subject_cv: f64,
+    pub total_error_variance: f64,
+    pub is_be_regulatory: bool,
+    pub rsabe_applicable: bool,
+    pub rsabe_passed: Option<bool>,
+    pub p_value_tost: f64,
+    pub degrees_of_freedom: usize,
+}
+
+/// Joint multivariate bioequivalence summary across AUC and Cmax.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JointBioequivalenceSummary {
+    pub joint_passed: bool,
+    pub auc_summary: BioequivalenceSummary,
+    pub cmax_summary: BioequivalenceSummary,
+    pub correlation_auc_cmax: f64,
+    pub hotelling_f_stat: f64,
+    pub joint_p_value: f64,
+}
+
+/// Empirical wild-bootstrap bioequivalence result.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BootstrapBioequivalenceSummary {
+    pub gmr_mean: f64,
+    pub gmr_median: f64,
+    pub bootstrap_ci_lower: f64,
+    pub bootstrap_ci_upper: f64,
+    pub bootstrap_passed: bool,
+    pub n_replicates: usize,
+}
+
+/// Individual observation sensitivity and decision influence entry.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SampleInfluenceEntry {
+    pub profile_index: usize,
+    pub profile_id: ProfileId,
+    pub time_index: usize,
+    pub actual_time: f64,
+    pub concentration: f64,
+    pub d_gmr_d_conc: f64,
+    pub d_ci_width_d_conc: f64,
+    pub leverage_score: f64,
+}
+
+/// Complete decision-level sensitivity report mapping sample leverage on BE outcome.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DecisionSensitivityReport {
+    pub metric: MetricId,
+    pub d_gmr_d_conc: TensorF64,
+    pub d_ci_width_d_conc: TensorF64,
+    pub top_influential_samples: Vec<SampleInfluenceEntry>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ndarray::array;
+
+    #[test]
+    fn batch_input_round_trips_through_serde_json() {
+        let batch = BatchInput {
+            concentration: array![[1.0, 2.0], [3.0, 4.0]],
+            actual_time: array![[0.0, 1.0], [0.0, 1.0]],
+            nominal_time: None,
+            structural: array![[false, false], [false, true]],
+            observed: array![[true, true], [true, false]],
+            blq: array![[false, false], [false, false]],
+            missing: array![[false, false], [false, true]],
+            excluded: array![[false, false], [false, false]],
+            lloq: None,
+            layout: AxisLayout::DenseRectangular,
+            metadata: BatchMetadata {
+                profile_ids: vec![ProfileId("A".into()), ProfileId("B".into())],
+                dose: array![[100.0], [100.0]],
+                route: vec![Route::Extravascular, Route::Extravascular],
+                infusion_duration: None,
+                interval_bounds: None,
+                urine: None,
+                first_dose_profile_index: None,
+                units: UnitSpecification {
+                    concentration: "ng/mL".into(),
+                    time: "h".into(),
+                    dose: "mg".into(),
+                },
+            },
+        };
+
+        let json = serde_json::to_string(&batch).expect("BatchInput must serialize");
+        let round_tripped: BatchInput =
+            serde_json::from_str(&json).expect("BatchInput must deserialize");
+        assert_eq!(round_tripped.concentration, batch.concentration);
+        assert_eq!(
+            round_tripped.metadata.profile_ids,
+            batch.metadata.profile_ids
+        );
+    }
+}

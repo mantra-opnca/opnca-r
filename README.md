@@ -44,10 +44,10 @@ Non-negotiables this build satisfies (spec §11.8, §13.6):
   retained sensitivity scenario, and seed/replicate/tile/modified-cell/dispersion
   provenance.
 - `R/extendr-wrappers.R` — `rextendr`-generated, do not hand-edit.
-- `src/rust/` — its own Cargo workspace root (**not** an `opnca` workspace member;
-  path-dependencies on `../../../../crates/opnca-io`, `opnca-tensor-engine`,
-  `opnca-reference-engine`, `opnca-backend-ndarray`, `opnca-policy`, `opnca-types`).
-  `src/rust/src/lib.rs` holds the four `#[extendr]` entry points.
+- `src/rust/` — its own Cargo workspace root with self-contained internal crates
+  in `src/rust/crates/` (`opnca-types`, `opnca-policy`, `opnca-backend-ndarray`,
+  `opnca-tensor-engine`, `opnca-reference-engine`, `opnca-likelihood`, `opnca-io`, `opnca-ml`).
+  `src/rust/src/lib.rs` holds the exported `#[extendr]` entry points.
 - `src/entrypoint.c`, `src/Makevars.in`, `src/Makevars.win.in`, `configure`,
   `configure.win`, `cleanup`, `cleanup.win` — `rextendr`-generated build glue.
 
@@ -92,14 +92,12 @@ In large clinical trial simulations where profiles have multi-column keys (`SIM_
 4. Pivot wide: `nca_wide <- as.data.frame(fit) %>% select(profile_id, metric, value) %>% tidyr::pivot_wider(names_from = metric, values_from = value)`
 5. Join back: `sim_profiles_with_nca <- left_join(profile_meta, nca_wide, by = "profile_id")`
 
-## Known limitation
+## Standalone Builds & CRAN Packaging
 
-This only installs correctly **in place**, from inside the monorepo checkout
-(`R CMD INSTALL bindings/r` or `devtools::load_all("bindings/r")`) — a portable
-`R CMD build` tarball would fail to reinstall elsewhere because `src/rust`'s path
-dependencies (`../../../../crates/opnca-*`) don't resolve outside this repo tree.
-Vendoring the Rust sources into `src/rust/vendor/` would fix this for real
-CRAN-style redistribution, but that's out of scope for Phase 6-9 — local monorepo
-development is the only use case so far. `DESCRIPTION`'s `License:` field is also
-still `usethis`'s placeholder text, since the repo has no `LICENSE` file or license
-decision to draw from; pick a real value before any CRAN-style packaging is attempted.
+The package is fully self-contained in `opnca-r`:
+- Core Rust dependencies reside internally in `src/rust/crates/`.
+- For offline compilation and CRAN submission, use the packaging script:
+  ```bash
+  bash tools/build_cran_package.sh
+  ```
+  This creates `src/rust/vendor.tar.xz` containing all crates.io dependencies and builds a self-contained `opnca_*.tar.gz` ready for `R CMD check --as-cran`.
