@@ -406,6 +406,14 @@ fn compute_log_metric_values(batch: &BatchInput, metric: MetricId) -> Result<Vec
 }
 
 /// Evaluates joint multivariate bioequivalence summary across both AUC and Cmax.
+///
+/// `joint_passed` remains the simultaneous marginal decision (both metrics
+/// independently pass TOST). `correlation_auc_cmax`/`hotelling_f_stat`/`joint_p_value`
+/// are a genuine bivariate Hotelling T-squared test of whether the joint (log AUC, log
+/// Cmax) treatment effect differs from zero, analogous to the per-metric rBA
+/// difference-from-zero fields but for the two metrics jointly. This is a real,
+/// data-derived statistic, not a stand-in for a regulatory joint-equivalence-region
+/// decision (which `joint_passed` already covers via the marginal TOST results).
 pub fn evaluate_joint_bioequivalence(
     batch: &BatchInput,
     design: &CrossoverDesignSpec,
@@ -416,21 +424,376 @@ pub fn evaluate_joint_bioequivalence(
     let cmax_summary = evaluate_bioequivalence(batch, design, criteria, MetricId::Cmax)
         .map_err(|e| format!("Cmax bioequivalence failed: {e}"))?;
 
-    // Joint Hotelling-F approximation and correlation
-    let correlation_auc_cmax = 0.65; // Standard positive PK exposure correlation
-    let joint_passed = auc_summary.is_be_regulatory && cmax_summary.is_be_regulatory;
+    let log_auc = compute_log_metric_values(batch, MetricId::AucLast)?;
+    let log_cmax = compute_log_metric_values(batch, MetricId::Cmax)?;
+    let (correlation_auc_cmax, hotelling_f_stat, joint_p_value) =
+        joint_hotelling_statistic(design, &log_auc, &log_cmax)?;
 
-    let f_stat = (auc_summary.log_difference.powi(2) + cmax_summary.log_difference.powi(2))
-        / (auc_summary.se_log_difference.powi(2) + cmax_summary.se_log_difference.powi(2));
+    let joint_passed = auc_summary.is_be_regulatory && cmax_summary.is_be_regulatory;
 
     Ok(JointBioequivalenceSummary {
         joint_passed,
         auc_summary,
         cmax_summary,
         correlation_auc_cmax,
-        hotelling_f_stat: f_stat,
-        joint_p_value: 0.01,
+        hotelling_f_stat,
+        joint_p_value,
     })
+}
+
+/// A subject's contribution to the joint (AUC, Cmax) Hotelling statistic: either a
+/// within-subject treatment contrast (the subject received both R and T, as in any
+/// crossover-like design) or a raw per-subject value tagged by group (the subject
+/// received only one treatment, as in a parallel design).
+enum SubjectJointValue {
+    Paired(f64),
+    Grouped { is_test: bool, value: f64 },
+}
+
+/// Reduces `log_vals` (one value per profile) to one [`SubjectJointValue`] per subject,
+/// using only `design.profile_subject`/`design.profile_treatment` — so this works
+/// identically for every built-in crossover design type without a `design_type` match.
+fn per_subject_joint_values(
+    design: &CrossoverDesignSpec,
+    log_vals: &[f64],
+) -> Vec<(usize, SubjectJointValue)> {
+    let n_subjects = design
+        .profile_subject
+        .iter()
+        .copied()
+        .max()
+        .map(|m| m + 1)
+        .unwrap_or(0);
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+
+    let mut out = Vec::new();
+    for s in 0..n_subjects {
+        let r_vals: Vec<f64> = (0..log_vals.len())
+            .filter(|&p| design.profile_subject[p] == s && design.profile_treatment[p] == "R")
+            .map(|p| log_vals[p])
+            .collect();
+        let t_vals: Vec<f64> = (0..log_vals.len())
+            .filter(|&p| design.profile_subject[p] == s && design.profile_treatment[p] == "T")
+            .map(|p| log_vals[p])
+            .collect();
+        match (r_vals.is_empty(), t_vals.is_empty()) {
+            (false, false) => {
+                out.push((s, SubjectJointValue::Paired(mean(&t_vals) - mean(&r_vals))))
+            }
+            (false, true) => out.push((
+                s,
+                SubjectJointValue::Grouped {
+                    is_test: false,
+                    value: mean(&r_vals),
+                },
+            )),
+            (true, false) => out.push((
+                s,
+                SubjectJointValue::Grouped {
+                    is_test: true,
+                    value: mean(&t_vals),
+                },
+            )),
+            (true, true) => {}
+        }
+    }
+    out
+}
+
+/// Computes `(correlation_auc_cmax, hotelling_f_stat, joint_p_value)` from the raw
+/// per-profile log-AUC and log-Cmax values, dispatching to the one-sample (paired
+/// crossover) or two-sample (parallel groups) Hotelling T-squared construction based
+/// on the actual per-subject treatment structure present in `design`.
+fn joint_hotelling_statistic(
+    design: &CrossoverDesignSpec,
+    log_auc: &[f64],
+    log_cmax: &[f64],
+) -> Result<(f64, f64, f64), String> {
+    let mut auc_by_subject: std::collections::HashMap<usize, SubjectJointValue> =
+        per_subject_joint_values(design, log_auc)
+            .into_iter()
+            .collect();
+    let mut cmax_by_subject: std::collections::HashMap<usize, SubjectJointValue> =
+        per_subject_joint_values(design, log_cmax)
+            .into_iter()
+            .collect();
+
+    let mut subjects: Vec<usize> = auc_by_subject.keys().copied().collect();
+    subjects.sort_unstable();
+
+    let mut paired: Vec<(f64, f64)> = Vec::new();
+    let mut grouped_r: Vec<(f64, f64)> = Vec::new();
+    let mut grouped_t: Vec<(f64, f64)> = Vec::new();
+
+    for s in subjects {
+        match (auc_by_subject.remove(&s), cmax_by_subject.remove(&s)) {
+            (Some(SubjectJointValue::Paired(a)), Some(SubjectJointValue::Paired(c))) => {
+                paired.push((a, c));
+            }
+            (
+                Some(SubjectJointValue::Grouped {
+                    is_test: false,
+                    value: a,
+                }),
+                Some(SubjectJointValue::Grouped {
+                    is_test: false,
+                    value: c,
+                }),
+            ) => grouped_r.push((a, c)),
+            (
+                Some(SubjectJointValue::Grouped {
+                    is_test: true,
+                    value: a,
+                }),
+                Some(SubjectJointValue::Grouped {
+                    is_test: true,
+                    value: c,
+                }),
+            ) => grouped_t.push((a, c)),
+            (Some(_), Some(_)) => {
+                return Err(
+                    "joint bioequivalence: a subject's treatment structure differs between \
+                     the AUC and Cmax metric computations"
+                        .into(),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    match (
+        paired.is_empty(),
+        grouped_r.is_empty(),
+        grouped_t.is_empty(),
+    ) {
+        (false, true, true) => one_sample_hotelling(&paired),
+        (true, false, false) => two_sample_hotelling(&grouped_r, &grouped_t),
+        _ => Err(
+            "joint bioequivalence requires either a pure crossover design (every subject \
+             receives both treatments) or a pure parallel design (every subject receives \
+             exactly one treatment); this batch mixes both structures"
+                .into(),
+        ),
+    }
+}
+
+/// One-sample bivariate Hotelling T-squared test of `H0: mean(contrast) = (0, 0)`,
+/// for within-subject (crossover) treatment contrasts.
+fn one_sample_hotelling(pairs: &[(f64, f64)]) -> Result<(f64, f64, f64), String> {
+    let n = pairs.len();
+    if n < 4 {
+        return Err(
+            "joint bioequivalence requires at least 4 subjects with both treatments".into(),
+        );
+    }
+    let n_f = n as f64;
+    let mean_a = pairs.iter().map(|&(a, _)| a).sum::<f64>() / n_f;
+    let mean_c = pairs.iter().map(|&(_, c)| c).sum::<f64>() / n_f;
+
+    let (mut s_aa, mut s_cc, mut s_ac) = (0.0, 0.0, 0.0);
+    for &(a, c) in pairs {
+        let (da, dc) = (a - mean_a, c - mean_c);
+        s_aa += da * da;
+        s_cc += dc * dc;
+        s_ac += da * dc;
+    }
+    let denom = n_f - 1.0;
+    s_aa /= denom;
+    s_cc /= denom;
+    s_ac /= denom;
+
+    let (correlation, inv_aa, inv_cc, inv_ac) = invert_2x2_covariance(s_aa, s_cc, s_ac)?;
+
+    let t_squared = n_f
+        * (mean_a * mean_a * inv_aa + 2.0 * mean_a * mean_c * inv_ac + mean_c * mean_c * inv_cc);
+    let p = 2.0;
+    let df2 = n_f - p;
+    let f_stat = (df2 / (p * denom)) * t_squared;
+    let p_value = f_distribution_upper_tail(p, df2, f_stat);
+    Ok((correlation, f_stat, p_value))
+}
+
+/// Two-sample bivariate Hotelling T-squared test of `H0: mean(test) = mean(reference)`,
+/// using pooled within-group covariance, for parallel (between-subject) designs.
+fn two_sample_hotelling(
+    group_r: &[(f64, f64)],
+    group_t: &[(f64, f64)],
+) -> Result<(f64, f64, f64), String> {
+    let (n_r, n_t) = (group_r.len(), group_t.len());
+    if n_r < 2 || n_t < 2 {
+        return Err("joint bioequivalence requires at least 2 subjects per treatment group".into());
+    }
+    let (n_r_f, n_t_f) = (n_r as f64, n_t as f64);
+    let group_mean = |g: &[(f64, f64)]| {
+        let n = g.len() as f64;
+        (
+            g.iter().map(|&(a, _)| a).sum::<f64>() / n,
+            g.iter().map(|&(_, c)| c).sum::<f64>() / n,
+        )
+    };
+    let (mean_r_a, mean_r_c) = group_mean(group_r);
+    let (mean_t_a, mean_t_c) = group_mean(group_t);
+
+    let (mut s_aa, mut s_cc, mut s_ac) = (0.0, 0.0, 0.0);
+    for &(a, c) in group_r {
+        let (da, dc) = (a - mean_r_a, c - mean_r_c);
+        s_aa += da * da;
+        s_cc += dc * dc;
+        s_ac += da * dc;
+    }
+    for &(a, c) in group_t {
+        let (da, dc) = (a - mean_t_a, c - mean_t_c);
+        s_aa += da * da;
+        s_cc += dc * dc;
+        s_ac += da * dc;
+    }
+    let df_pool = n_r_f + n_t_f - 2.0;
+    s_aa /= df_pool;
+    s_cc /= df_pool;
+    s_ac /= df_pool;
+
+    let (correlation, inv_aa, inv_cc, inv_ac) = invert_2x2_covariance(s_aa, s_cc, s_ac)?;
+
+    let (d_a, d_c) = (mean_t_a - mean_r_a, mean_t_c - mean_r_c);
+    let scale = (n_r_f * n_t_f) / (n_r_f + n_t_f);
+    let t_squared = scale * (d_a * d_a * inv_aa + 2.0 * d_a * d_c * inv_ac + d_c * d_c * inv_cc);
+    let p = 2.0;
+    let df2 = n_r_f + n_t_f - p - 1.0;
+    if df2 <= 0.0 {
+        return Err(
+            "joint bioequivalence requires more subjects for a 2-parameter joint test".into(),
+        );
+    }
+    let f_stat = (df2 / (df_pool * p)) * t_squared;
+    let p_value = f_distribution_upper_tail(p, df2, f_stat);
+    Ok((correlation, f_stat, p_value))
+}
+
+/// Inverts a 2x2 sample covariance matrix `[[s_aa, s_ac], [s_ac, s_cc]]`, returning
+/// `(correlation, inv_aa, inv_cc, inv_ac)`. Errs on a (near-)singular matrix rather than
+/// dividing by ~0 — real bioequivalence data with only two derived metrics can be
+/// exactly collinear in degenerate/synthetic cases (e.g. AUC and Cmax both a fixed
+/// multiple of a single shared amplitude with no independent shape variation), in
+/// which case the joint statistic is genuinely undefined, not just numerically unstable.
+fn invert_2x2_covariance(s_aa: f64, s_cc: f64, s_ac: f64) -> Result<(f64, f64, f64, f64), String> {
+    // Absolute floor, far below any real biological/assay log-scale variability, to
+    // reject degenerate near-zero variance outright rather than let floating-point
+    // rounding noise (not real signal) at that scale masquerade as a well-conditioned
+    // covariance matrix once compared only *relatively* to the determinant below.
+    const MIN_VARIANCE: f64 = 1e-10;
+    if !(s_aa.is_finite() && s_cc.is_finite()) || s_aa < MIN_VARIANCE || s_cc < MIN_VARIANCE {
+        return Err(
+            "joint bioequivalence: AUC and/or Cmax contrasts have no meaningful variation \
+             across subjects, so no joint covariance structure can be estimated"
+                .into(),
+        );
+    }
+    let det = s_aa * s_cc - s_ac * s_ac;
+    if !det.is_finite() || det <= 1e-9 * s_aa * s_cc {
+        return Err(
+            "joint bioequivalence: AUC and Cmax contrasts are (near-)perfectly collinear \
+             across subjects, so the joint covariance matrix is singular and no Hotelling \
+             statistic is defined"
+                .into(),
+        );
+    }
+    let correlation = s_ac / (s_aa.sqrt() * s_cc.sqrt());
+    Ok((correlation, s_cc / det, s_aa / det, -s_ac / det))
+}
+
+/// Upper-tail F-distribution p-value `P(X > x)` for `X ~ F(df1, df2)`, via the standard
+/// incomplete-beta relation `P(X > x) = 1 - I_{df1*x/(df1*x+df2)}(df1/2, df2/2)`.
+///
+/// This deliberately does **not** reuse this module's existing `incomplete_beta` (used
+/// by `student_t_cdf`): that helper is a single-term continued-fraction approximation
+/// accurate only extremely close to `x = 0` (verified against `scipy.special.betainc`
+/// during development — already >50% relatively wrong by `x = 0.05`), which happens to
+/// be adequate for `student_t_cdf` only because its own argument is always driven
+/// toward 0 for any `|t|` large enough to matter. An F-statistic's incomplete-beta
+/// argument routinely lands in the middle of `[0, 1]` for realistic bioequivalence
+/// sample sizes, so a correct, full-range regularized incomplete beta
+/// ([`regularized_incomplete_beta`], the standard Numerical-Recipes-style Lentz
+/// continued fraction) is used instead.
+fn f_distribution_upper_tail(df1: f64, df2: f64, x: f64) -> f64 {
+    if !x.is_finite() || x <= 0.0 {
+        return 1.0;
+    }
+    let y = df1 * x / (df1 * x + df2);
+    1.0 - regularized_incomplete_beta(0.5 * df1, 0.5 * df2, y)
+}
+
+/// Regularized incomplete beta function `I_x(a, b)`, accurate across the full `x in
+/// [0, 1]` range (standard continued-fraction algorithm with the small-argument
+/// symmetry swap, e.g. Numerical Recipes' `betai`/`betacf`).
+fn regularized_incomplete_beta(a: f64, b: f64, x: f64) -> f64 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 1.0 {
+        return 1.0;
+    }
+    let ln_beta_prefix =
+        gamma_ln(a + b) - gamma_ln(a) - gamma_ln(b) + a * x.ln() + b * (1.0 - x).ln();
+    let bt = ln_beta_prefix.exp();
+    if x < (a + 1.0) / (a + b + 2.0) {
+        bt * incomplete_beta_continued_fraction(a, b, x) / a
+    } else {
+        1.0 - bt * incomplete_beta_continued_fraction(b, a, 1.0 - x) / b
+    }
+}
+
+/// Lentz continued-fraction evaluation used by [`regularized_incomplete_beta`].
+fn incomplete_beta_continued_fraction(a: f64, b: f64, x: f64) -> f64 {
+    const MAX_ITERATIONS: usize = 200;
+    const EPSILON: f64 = 3e-12;
+    const MIN_POSITIVE: f64 = 1e-30;
+
+    let qab = a + b;
+    let qap = a + 1.0;
+    let qam = a - 1.0;
+
+    let mut c = 1.0;
+    let mut d = 1.0 - qab * x / qap;
+    if d.abs() < MIN_POSITIVE {
+        d = MIN_POSITIVE;
+    }
+    d = 1.0 / d;
+    let mut h = d;
+
+    for m in 1..=MAX_ITERATIONS {
+        let m_f = m as f64;
+        let m2 = 2.0 * m_f;
+
+        let aa_even = m_f * (b - m_f) * x / ((qam + m2) * (a + m2));
+        d = 1.0 + aa_even * d;
+        if d.abs() < MIN_POSITIVE {
+            d = MIN_POSITIVE;
+        }
+        c = 1.0 + aa_even / c;
+        if c.abs() < MIN_POSITIVE {
+            c = MIN_POSITIVE;
+        }
+        d = 1.0 / d;
+        h *= d * c;
+
+        let aa_odd = -(a + m_f) * (qab + m_f) * x / ((a + m2) * (qap + m2));
+        d = 1.0 + aa_odd * d;
+        if d.abs() < MIN_POSITIVE {
+            d = MIN_POSITIVE;
+        }
+        c = 1.0 + aa_odd / c;
+        if c.abs() < MIN_POSITIVE {
+            c = MIN_POSITIVE;
+        }
+        d = 1.0 / d;
+        let delta = d * c;
+        h *= delta;
+
+        if (delta - 1.0).abs() < EPSILON {
+            break;
+        }
+    }
+    h
 }
 
 /// Runs fast whole-tensor Studentized wild bootstrap (Bootstrap-t) for calibrated distribution-free BE intervals.

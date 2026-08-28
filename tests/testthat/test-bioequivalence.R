@@ -127,31 +127,48 @@ test_that("opnca_bioequivalence design_file drives the general crossover ANOVA e
   )
 })
 
-test_that("opnca_bioequivalence joint/bootstrap/sensitivity populate their output structures", {
-  make_period <- function(id, period, treatment, scale) {
-    times <- c(0, 1, 2, 4, 8, 12)
-    conc <- scale * c(0, 5, 4, 2.5, 1, 0.4)
-    data.frame(
-      USUBJID = id, ACTUAL_TIME = times, CONC = conc, DOSE = 100,
-      ROUTE = "extravascular", PERIOD = period, TREATMENT = treatment,
-      stringsAsFactors = FALSE
-    )
-  }
+deterministic_unit_noise <- function(seed, index) {
+  # Deterministic fixed-seed value in [-1, 1] (classic sine-hash trick; avoids R's
+  # 32-bit integer overflow, unlike a literal port of the Rust xorshift version).
+  x <- sin((seed + index) * 12.9898) * 43758.5453
+  frac <- x - floor(x)
+  frac * 2 - 1
+}
 
+make_period_with_shape_noise <- function(id, period, treatment, scale, seed, profile_index) {
+  # A shared-amplitude-only fixture (every period an exact scalar multiple of one
+  # curve) makes AUC and Cmax exactly collinear across subjects, which is fine for
+  # the marginal TOST/bootstrap/sensitivity checks below but degenerate for the
+  # joint AUC-Cmax Hotelling statistic (a real bivariate covariance can't be
+  # estimated from perfectly collinear data). Independent per-profile absorption/
+  # elimination jitter breaks that exact proportionality, matching the fix applied
+  # to the Rust differential test fixture for the same reason.
+  times <- c(0, 1, 2, 4, 8, 12)
+  ka <- 1.2 + 0.3 * deterministic_unit_noise(seed, profile_index * 2)
+  ke <- 0.35 + 0.05 * deterministic_unit_noise(seed, profile_index * 2 + 1)
+  conc <- scale * 10 * exp(-ke * times) * (1 - exp(-ka * times))
+  data.frame(
+    USUBJID = id, ACTUAL_TIME = times, CONC = conc, DOSE = 100,
+    ROUTE = "extravascular", PERIOD = period, TREATMENT = treatment,
+    stringsAsFactors = FALSE
+  )
+}
+
+test_that("opnca_bioequivalence joint/bootstrap/sensitivity populate their output structures", {
   rows <- list()
   n <- 1
   for (s in 1:12) {
     subj <- sprintf("s%02d", s)
     subj_scale <- 1 + 0.01 * (s - 6)
     if (s %% 2 == 1) {
-      rows[[n]] <- make_period(subj, 1, "R", subj_scale)
+      rows[[n]] <- make_period_with_shape_noise(subj, 1, "R", subj_scale, 20260828, 2 * s)
       n <- n + 1
-      rows[[n]] <- make_period(subj, 2, "T", subj_scale * 1.05)
+      rows[[n]] <- make_period_with_shape_noise(subj, 2, "T", subj_scale * 1.05, 20260828, 2 * s + 1)
       n <- n + 1
     } else {
-      rows[[n]] <- make_period(subj, 1, "T", subj_scale * 1.05)
+      rows[[n]] <- make_period_with_shape_noise(subj, 1, "T", subj_scale * 1.05, 20260828, 2 * s)
       n <- n + 1
-      rows[[n]] <- make_period(subj, 2, "R", subj_scale)
+      rows[[n]] <- make_period_with_shape_noise(subj, 2, "R", subj_scale, 20260828, 2 * s + 1)
       n <- n + 1
     }
   }
@@ -173,15 +190,15 @@ test_that("opnca_bioequivalence joint/bootstrap/sensitivity populate their outpu
   expect_s3_class(fit, "opnca_be")
   expect_equal(nrow(fit$summaries), 2)
 
-  # NOTE: `joint$hotelling_f_stat`/`joint$joint_p_value` are not yet a real bivariate
-  # Hotelling T-squared computation (crates/opnca-tensor-engine/src/bioequivalence.rs's
-  # `evaluate_joint_bioequivalence` currently hardcodes `correlation_auc_cmax = 0.65`
-  # and `joint_p_value = 0.01` regardless of the input data). This test therefore only
-  # checks the output structure, not the numeric values, so it does not silently
-  # assert that a fabricated statistic is a correct one. See CLAUDE.md.
+  # `joint$hotelling_f_stat`/`joint$joint_p_value`/`joint$correlation_auc_cmax` are a
+  # real bivariate Hotelling T-squared computation (see the fix to
+  # crates/opnca-tensor-engine/src/bioequivalence.rs's `evaluate_joint_bioequivalence`,
+  # which previously hardcoded `correlation_auc_cmax = 0.65` and `joint_p_value = 0.01`
+  # regardless of the input data). Assert real, data-derived properties, not just types.
   expect_false(is.null(fit$joint))
-  expect_true(is.numeric(fit$joint$hotelling_f_stat))
-  expect_true(is.numeric(fit$joint$joint_p_value))
+  expect_true(fit$joint$correlation_auc_cmax > 0 && fit$joint$correlation_auc_cmax < 1)
+  expect_true(is.finite(fit$joint$hotelling_f_stat) && fit$joint$hotelling_f_stat >= 0)
+  expect_true(fit$joint$joint_p_value >= 0 && fit$joint$joint_p_value <= 1)
   expect_type(fit$joint$joint_passed, "logical")
 
   expect_true(is.data.frame(fit$bootstrap))
