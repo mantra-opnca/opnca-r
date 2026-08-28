@@ -710,7 +710,7 @@ as.data.frame.opnca_outliers <- function(x, ...) {
 #' @export
 print.opnca_outliers <- function(x, ...) {
   n_obs_trg <- nrow(x$observation_outliers)
-  n_traj_flg <- sum(isTRUE(x$trajectory_outliers$flagged_trajectory))
+  n_traj_flg <- sum(x$trajectory_outliers$flagged_trajectory, na.rm = TRUE)
   n_metric_flg <- nrow(x$metric_outliers)
 
   cat(sprintf(

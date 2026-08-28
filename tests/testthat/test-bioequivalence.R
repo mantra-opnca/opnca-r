@@ -126,3 +126,67 @@ test_that("opnca_bioequivalence design_file drives the general crossover ANOVA e
     "not yet supported for custom designs"
   )
 })
+
+test_that("opnca_bioequivalence joint/bootstrap/sensitivity populate their output structures", {
+  make_period <- function(id, period, treatment, scale) {
+    times <- c(0, 1, 2, 4, 8, 12)
+    conc <- scale * c(0, 5, 4, 2.5, 1, 0.4)
+    data.frame(
+      USUBJID = id, ACTUAL_TIME = times, CONC = conc, DOSE = 100,
+      ROUTE = "extravascular", PERIOD = period, TREATMENT = treatment,
+      stringsAsFactors = FALSE
+    )
+  }
+
+  rows <- list()
+  n <- 1
+  for (s in 1:12) {
+    subj <- sprintf("s%02d", s)
+    subj_scale <- 1 + 0.01 * (s - 6)
+    if (s %% 2 == 1) {
+      rows[[n]] <- make_period(subj, 1, "R", subj_scale)
+      n <- n + 1
+      rows[[n]] <- make_period(subj, 2, "T", subj_scale * 1.05)
+      n <- n + 1
+    } else {
+      rows[[n]] <- make_period(subj, 1, "T", subj_scale * 1.05)
+      n <- n + 1
+      rows[[n]] <- make_period(subj, 2, "R", subj_scale)
+      n <- n + 1
+    }
+  }
+  data <- do.call(rbind, rows)
+
+  fit <- opnca_bioequivalence(
+    data = data,
+    id = "USUBJID",
+    period = "PERIOD",
+    treatment = "TREATMENT",
+    design = "2x2",
+    metrics = c("auclast", "cmax"),
+    joint = TRUE,
+    bootstrap = TRUE,
+    bootstrap_replicates = 200L,
+    sensitivity = TRUE
+  )
+
+  expect_s3_class(fit, "opnca_be")
+  expect_equal(nrow(fit$summaries), 2)
+
+  # NOTE: `joint$hotelling_f_stat`/`joint$joint_p_value` are not yet a real bivariate
+  # Hotelling T-squared computation (crates/opnca-tensor-engine/src/bioequivalence.rs's
+  # `evaluate_joint_bioequivalence` currently hardcodes `correlation_auc_cmax = 0.65`
+  # and `joint_p_value = 0.01` regardless of the input data). This test therefore only
+  # checks the output structure, not the numeric values, so it does not silently
+  # assert that a fabricated statistic is a correct one. See CLAUDE.md.
+  expect_false(is.null(fit$joint))
+  expect_true(is.numeric(fit$joint$hotelling_f_stat))
+  expect_true(is.numeric(fit$joint$joint_p_value))
+  expect_type(fit$joint$joint_passed, "logical")
+
+  expect_true(is.data.frame(fit$bootstrap))
+  expect_equal(nrow(fit$bootstrap), 2)
+
+  expect_true(is.data.frame(fit$sensitivity))
+  expect_true(nrow(fit$sensitivity) > 0)
+})
