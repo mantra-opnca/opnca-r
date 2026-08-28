@@ -430,6 +430,10 @@ pub enum CrossoverDesignType {
     WilliamsFourByFour,
     /// Parallel two-arm design (Reference vs Test).
     Parallel,
+    /// Arbitrary user-declared design (any number of sequences/periods/treatments),
+    /// described by a [`CustomCrossoverDesign`] and analyzed by the general
+    /// fixed-effects crossover ANOVA engine rather than a closed-form formula.
+    Custom,
 }
 
 /// Crossover study layout specifying sequence, period, and treatment mappings.
@@ -448,12 +452,33 @@ pub struct CrossoverDesignSpec {
     pub profile_subject: Vec<usize>,
 }
 
+/// One declared sequence (period-ordered treatment codes) in a [`CustomCrossoverDesign`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomDesignSequence {
+    pub name: String,
+    /// Treatment code assigned to each period, in period order.
+    pub treatments: Vec<String>,
+}
+
+/// A user-declared crossover/comparative-bioavailability design: arbitrary treatment
+/// codes, an explicit reference treatment, and any number of sequences/periods.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomCrossoverDesign {
+    pub name: String,
+    pub treatments: Vec<String>,
+    pub reference_treatment: String,
+    pub sequences: Vec<CustomDesignSequence>,
+}
+
 /// Bioequivalence regulatory decision limits and significance level.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct BioequivalenceCriteria {
     pub lower_limit: f64,
     pub upper_limit: f64,
     pub alpha: f64,
+    /// Two-sided significance level for the conventional (rBA-style)
+    /// difference-from-zero test, independent of `alpha`'s TOST role.
+    pub rba_alpha: f64,
 }
 
 impl Default for BioequivalenceCriteria {
@@ -462,6 +487,7 @@ impl Default for BioequivalenceCriteria {
             lower_limit: 0.80,
             upper_limit: 1.25,
             alpha: 0.05,
+            rba_alpha: 0.05,
         }
     }
 }
@@ -482,6 +508,31 @@ pub struct BioequivalenceSummary {
     pub rsabe_passed: Option<bool>,
     pub p_value_tost: f64,
     pub degrees_of_freedom: usize,
+    /// Treatment code used as the reference in this comparison.
+    pub reference_treatment: String,
+    /// Treatment code being compared against the reference.
+    pub test_treatment: String,
+    /// Two-sided significance level used for `rba_ci_lower`/`rba_ci_upper` below.
+    ///
+    /// This and the four fields following it are presentation-boundary values, not raw
+    /// engine output: both bioequivalence engines populate them with inert placeholders
+    /// (0.0 / false) when constructing a `BioequivalenceSummary`, and
+    /// `opnca_io::stats::augment_with_difference_test` fills in the real values from
+    /// `log_difference`/`se_log_difference`/`degrees_of_freedom` afterward — mirroring
+    /// this project's existing pattern of computing masks/statistics in the engine and
+    /// gathering them into presentation fields only at the CLI/R boundary. Any caller
+    /// invoking an engine's `evaluate_*` function directly (as the differential tests
+    /// do) must call that augmentation step before trusting these five fields.
+    pub rba_alpha: f64,
+    /// Lower bound of the conventional (rBA-style) two-sided difference-from-zero CI
+    /// on the ratio scale, at `BioequivalenceCriteria.rba_alpha`.
+    pub rba_ci_lower: f64,
+    /// Upper bound of the conventional (rBA-style) two-sided difference-from-zero CI.
+    pub rba_ci_upper: f64,
+    /// Two-sided p-value for H0: log_difference = 0 (ordinary difference test, not TOST).
+    pub p_value_difference: f64,
+    /// Whether `p_value_difference < rba_alpha`.
+    pub is_significantly_different: bool,
 }
 
 /// Joint multivariate bioequivalence summary across AUC and Cmax.

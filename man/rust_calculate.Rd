@@ -15,6 +15,7 @@ rust_calculate(
   concentration,
   dose,
   route,
+  infusion_duration,
   lloq,
   nominal_time,
   blq,
@@ -50,7 +51,9 @@ rust_calculate(
   imputation_seed,
   imputation_tile_size,
   imputation_sensitivity_shifts,
-  imputation_max_iterations
+  imputation_max_iterations,
+  max_memory_mb,
+  chunk_size
 )
 }
 \description{

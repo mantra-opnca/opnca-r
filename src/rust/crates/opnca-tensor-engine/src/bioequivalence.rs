@@ -25,46 +25,8 @@ pub fn evaluate_bioequivalence(
     criteria: &BioequivalenceCriteria,
     metric: MetricId,
 ) -> Result<BioequivalenceSummary, String> {
-    let (n_profiles, n_time) = batch.concentration.dim();
-    let usable = usable_mask(batch);
-
-    // Compute metric values per profile
-    let mut metric_vals = vec![0.0f64; n_profiles];
-    for p in 0..n_profiles {
-        match metric {
-            MetricId::Cmax => {
-                let mut max_c = 0.0f64;
-                for t in 0..n_time {
-                    if usable[[p, t]] {
-                        max_c = max_c.max(batch.concentration[[p, t]]);
-                    }
-                }
-                metric_vals[p] = max_c;
-            }
-            MetricId::AucLast | MetricId::AucInfObs | _ => {
-                let mut auc = 0.0f64;
-                let mut prev: Option<(f64, f64)> = None;
-                for t in 0..n_time {
-                    if usable[[p, t]] {
-                        let tm = batch.actual_time[[p, t]];
-                        let c = batch.concentration[[p, t]];
-                        if let Some((p_tm, p_c)) = prev {
-                            auc += 0.5 * (tm - p_tm) * (p_c + c);
-                        }
-                        prev = Some((tm, c));
-                    }
-                }
-                metric_vals[p] = auc;
-            }
-        }
-    }
-
-    // Check validity
-    if metric_vals.iter().any(|&v| v <= 0.0 || !v.is_finite()) {
-        return Err("all profiles must have strictly positive quantifiable exposure".into());
-    }
-
-    let log_vals: Vec<f64> = metric_vals.iter().map(|&v| v.ln()).collect();
+    let n_profiles = batch.concentration.dim().0;
+    let log_vals = compute_log_metric_values(batch, metric)?;
 
     match design.design_type {
         CrossoverDesignType::TwoByTwo => {
@@ -143,6 +105,13 @@ pub fn evaluate_bioequivalence(
                 rsabe_passed: None,
                 p_value_tost,
                 degrees_of_freedom: df,
+                reference_treatment: "R".into(),
+                test_treatment: "T".into(),
+                rba_alpha: criteria.rba_alpha,
+                rba_ci_lower: 0.0,
+                rba_ci_upper: 0.0,
+                p_value_difference: 1.0,
+                is_significantly_different: false,
             })
         }
         CrossoverDesignType::ReplicatedTwoByFour => {
@@ -236,9 +205,24 @@ pub fn evaluate_bioequivalence(
                 rsabe_passed,
                 p_value_tost: 0.01,
                 degrees_of_freedom: df,
+                reference_treatment: "R".into(),
+                test_treatment: "T".into(),
+                rba_alpha: criteria.rba_alpha,
+                rba_ci_lower: 0.0,
+                rba_ci_upper: 0.0,
+                p_value_difference: 1.0,
+                is_significantly_different: false,
             })
         }
-        CrossoverDesignType::Parallel | CrossoverDesignType::WilliamsFourByFour => {
+        CrossoverDesignType::WilliamsFourByFour => {
+            evaluate_custom_crossover_bioequivalence(batch, design, "R", "T", criteria, metric)
+        }
+        CrossoverDesignType::Custom => Err(
+            "Custom designs must be analyzed via evaluate_custom_crossover_bioequivalence, \
+             which additionally takes an explicit reference/test treatment pair"
+                .into(),
+        ),
+        CrossoverDesignType::Parallel => {
             // Parallel 2-group design
             let test_vals: Vec<f64> = log_vals
                 .iter()
@@ -294,9 +278,131 @@ pub fn evaluate_bioequivalence(
                 rsabe_passed: None,
                 p_value_tost: 0.01,
                 degrees_of_freedom: df,
+                reference_treatment: "R".into(),
+                test_treatment: "T".into(),
+                rba_alpha: criteria.rba_alpha,
+                rba_ci_lower: 0.0,
+                rba_ci_upper: 0.0,
+                p_value_difference: 1.0,
+                is_significantly_different: false,
             })
         }
     }
+}
+
+/// Evaluates a treatment-vs-reference bioequivalence summary for an arbitrary
+/// sequence/period/treatment design via the general fixed-effects crossover ANOVA
+/// (see [`crate::crossover_anova`]), instead of a closed-form per-design formula.
+/// Used for [`CrossoverDesignType::Custom`] designs and for
+/// [`CrossoverDesignType::WilliamsFourByFour`] (which, unlike the other three
+/// closed-form branches above, needs genuine period/sequence structure rather than
+/// collapsing to a plain parallel comparison). RSABE is out of scope for this path —
+/// it always reports standard ABE against `criteria.lower_limit`/`criteria.upper_limit`.
+pub fn evaluate_custom_crossover_bioequivalence(
+    batch: &BatchInput,
+    design: &CrossoverDesignSpec,
+    reference_treatment: &str,
+    test_treatment: &str,
+    criteria: &BioequivalenceCriteria,
+    metric: MetricId,
+) -> Result<BioequivalenceSummary, String> {
+    let log_vals = compute_log_metric_values(batch, metric)?;
+
+    let fit = crate::crossover_anova::fit_treatment_contrast(
+        &design.profile_subject,
+        &design.profile_period,
+        &design.profile_treatment,
+        &log_vals,
+        reference_treatment,
+        test_treatment,
+    )?;
+
+    let gmr = fit.theta.exp();
+    let t_crit = student_t_critical_value(fit.residual_df, criteria.alpha);
+    let ci_lower = (fit.theta - t_crit * fit.se_theta).exp();
+    let ci_upper = (fit.theta + t_crit * fit.se_theta).exp();
+    let intra_subject_cv = (fit.error_variance.exp() - 1.0).max(0.0).sqrt();
+    let is_be_regulatory = ci_lower >= criteria.lower_limit && ci_upper <= criteria.upper_limit;
+
+    let log_lower = criteria.lower_limit.ln();
+    let log_upper = criteria.upper_limit.ln();
+    let t1 = (fit.theta - log_lower) / fit.se_theta;
+    let t2 = (log_upper - fit.theta) / fit.se_theta;
+    let p1 = 1.0 - student_t_cdf(fit.residual_df, t1);
+    let p2 = 1.0 - student_t_cdf(fit.residual_df, t2);
+    let p_value_tost = p1.max(p2);
+
+    Ok(BioequivalenceSummary {
+        metric,
+        geometric_mean_ratio: gmr,
+        log_difference: fit.theta,
+        se_log_difference: fit.se_theta,
+        ci_lower,
+        ci_upper,
+        intra_subject_cv,
+        total_error_variance: fit.error_variance,
+        is_be_regulatory,
+        rsabe_applicable: false,
+        rsabe_passed: None,
+        p_value_tost,
+        degrees_of_freedom: fit.residual_df,
+        reference_treatment: reference_treatment.to_string(),
+        test_treatment: test_treatment.to_string(),
+        rba_alpha: criteria.rba_alpha,
+        rba_ci_lower: 0.0,
+        rba_ci_upper: 0.0,
+        p_value_difference: 1.0,
+        is_significantly_different: false,
+    })
+}
+
+/// Computes per-profile log-transformed metric values (`Cmax` or a linear-trapezoidal
+/// AUC), shared by [`evaluate_bioequivalence`] and
+/// [`evaluate_custom_crossover_bioequivalence`].
+#[allow(
+    clippy::wildcard_in_or_patterns,
+    clippy::manual_range_contains,
+    clippy::needless_range_loop
+)]
+fn compute_log_metric_values(batch: &BatchInput, metric: MetricId) -> Result<Vec<f64>, String> {
+    let (n_profiles, n_time) = batch.concentration.dim();
+    let usable = usable_mask(batch);
+
+    let mut metric_vals = vec![0.0f64; n_profiles];
+    for p in 0..n_profiles {
+        match metric {
+            MetricId::Cmax => {
+                let mut max_c = 0.0f64;
+                for t in 0..n_time {
+                    if usable[[p, t]] {
+                        max_c = max_c.max(batch.concentration[[p, t]]);
+                    }
+                }
+                metric_vals[p] = max_c;
+            }
+            MetricId::AucLast | MetricId::AucInfObs | _ => {
+                let mut auc = 0.0f64;
+                let mut prev: Option<(f64, f64)> = None;
+                for t in 0..n_time {
+                    if usable[[p, t]] {
+                        let tm = batch.actual_time[[p, t]];
+                        let c = batch.concentration[[p, t]];
+                        if let Some((p_tm, p_c)) = prev {
+                            auc += 0.5 * (tm - p_tm) * (p_c + c);
+                        }
+                        prev = Some((tm, c));
+                    }
+                }
+                metric_vals[p] = auc;
+            }
+        }
+    }
+
+    if metric_vals.iter().any(|&v| v <= 0.0 || !v.is_finite()) {
+        return Err("all profiles must have strictly positive quantifiable exposure".into());
+    }
+
+    Ok(metric_vals.iter().map(|&v| v.ln()).collect())
 }
 
 /// Evaluates joint multivariate bioequivalence summary across both AUC and Cmax.

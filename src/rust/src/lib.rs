@@ -1200,10 +1200,13 @@ fn rust_bioequivalence(
     sequences: Nullable<Strings>,
     subjects: Nullable<Strings>,
     design_type: &str,
+    design_file: Nullable<&str>,
+    test_treatments: Nullable<Strings>,
     metrics: Strings,
     alpha: f64,
     lower_limit: f64,
     upper_limit: f64,
+    rba_alpha: f64,
     joint: bool,
     bootstrap: bool,
     bootstrap_replicates: i32,
@@ -1225,20 +1228,35 @@ fn rust_bioequivalence(
         Nullable::Null,
     )?;
 
-    let parsed_design_type = match design_type
-        .to_lowercase()
-        .replace(['-', '_', ' '], "")
-        .as_str()
-    {
-        "2x2" | "twobytwo" => opnca_types::CrossoverDesignType::TwoByTwo,
-        "2x4" | "replicatedtwobyfour" => opnca_types::CrossoverDesignType::ReplicatedTwoByFour,
-        "parallel" => opnca_types::CrossoverDesignType::Parallel,
-        "williams" | "williamsfourbyfour" => opnca_types::CrossoverDesignType::WilliamsFourByFour,
-        other => {
-            return Err(Error::from(format!(
-                "unknown design_type {other:?}, expected 2x2, 2x4, parallel, or williams"
-            )))
-        }
+    let design_file_path: Option<&str> = match design_file {
+        Nullable::NotNull(p) => Some(p),
+        Nullable::Null => None,
+    };
+
+    let parsed_design_type = if design_file_path.is_none() {
+        Some(
+            match design_type
+                .to_lowercase()
+                .replace(['-', '_', ' '], "")
+                .as_str()
+            {
+                "2x2" | "twobytwo" => opnca_types::CrossoverDesignType::TwoByTwo,
+                "2x4" | "replicatedtwobyfour" => {
+                    opnca_types::CrossoverDesignType::ReplicatedTwoByFour
+                }
+                "parallel" => opnca_types::CrossoverDesignType::Parallel,
+                "williams" | "williamsfourbyfour" => {
+                    opnca_types::CrossoverDesignType::WilliamsFourByFour
+                }
+                other => {
+                    return Err(Error::from(format!(
+                        "unknown design_type {other:?}, expected 2x2, 2x4, parallel, or williams"
+                    )))
+                }
+            },
+        )
+    } else {
+        None
     };
 
     let raw_ids = to_string_vec(&ids);
@@ -1282,26 +1300,56 @@ fn rust_bioequivalence(
         }
     }
 
-    let design_input = opnca_io::stats::CrossoverDesignInput {
-        design_type: parsed_design_type,
-        profile_ids: batch.metadata.profile_ids.clone(),
-        subject_ids: prof_subject_ids,
-        periods: prof_periods,
-        treatments: prof_treatments,
-        sequences: prof_sequences,
+    let custom_design: Option<opnca_types::CustomCrossoverDesign> = match design_file_path {
+        Some(path) => Some(
+            opnca_io::design::load_custom_design(std::path::Path::new(path))
+                .map_err(|e| Error::from(e.to_string()))?,
+        ),
+        None => None,
     };
 
-    let design = opnca_io::stats::build_crossover_design(&design_input)
-        .map_err(|e| Error::from(e.to_string()))?;
+    let design = if let Some(custom) = &custom_design {
+        opnca_io::stats::build_custom_crossover_design(
+            &prof_subject_ids,
+            &prof_periods,
+            &prof_treatments,
+            custom,
+            design_file_path.unwrap_or("design_file"),
+        )
+        .map_err(|e| Error::from(e.to_string()))?
+    } else {
+        let design_input = opnca_io::stats::CrossoverDesignInput {
+            design_type: parsed_design_type
+                .expect("parsed_design_type is Some whenever design_file_path is None"),
+            profile_ids: batch.metadata.profile_ids.clone(),
+            subject_ids: prof_subject_ids,
+            periods: prof_periods,
+            treatments: prof_treatments,
+            sequences: prof_sequences,
+        };
+        opnca_io::stats::build_crossover_design(&design_input)
+            .map_err(|e| Error::from(e.to_string()))?
+    };
+
+    if custom_design.is_some() && (joint || bootstrap || sensitivity) {
+        return Err(Error::from(
+            "joint, bootstrap, and sensitivity are not yet supported for custom designs \
+             (design_file); rerun without them, or without design_file for a canonical design"
+                .to_string(),
+        ));
+    }
 
     let parsed_metrics = parse_metrics(&to_string_vec(&metrics))?;
     let criteria = opnca_types::BioequivalenceCriteria {
         lower_limit,
         upper_limit,
         alpha,
+        rba_alpha,
     };
 
     let mut metric_col = Vec::new();
+    let mut reference_treatment_col = Vec::new();
+    let mut test_treatment_col = Vec::new();
     let mut gmr_col = Vec::new();
     let mut log_diff_col = Vec::new();
     let mut se_col = Vec::new();
@@ -1314,22 +1362,53 @@ fn rust_bioequivalence(
     let mut is_be_col = Vec::new();
     let mut rsabe_applicable_col = Vec::new();
     let mut rsabe_passed_col = Vec::new();
+    let mut rba_alpha_col = Vec::new();
+    let mut rba_ci_lower_col = Vec::new();
+    let mut rba_ci_upper_col = Vec::new();
+    let mut p_value_difference_col = Vec::new();
+    let mut is_significantly_different_col = Vec::new();
 
-    for &m in &parsed_metrics {
-        let s = match engine {
-            "reference" => {
-                opnca_reference_engine::bioequivalence::evaluate_bioequivalence_reference(
+    let requested_test_treatments: Vec<String> = match test_treatments {
+        Nullable::NotNull(t) => to_string_vec(&t),
+        Nullable::Null => Vec::new(),
+    };
+
+    let mut evaluate_one = |reference_treatment: &str,
+                            test_treatment: &str,
+                            m: opnca_types::MetricId|
+     -> extendr_api::Result<()> {
+        let raw = if let Some(_custom) = &custom_design {
+            match engine {
+                "reference" => {
+                    opnca_reference_engine::bioequivalence::evaluate_custom_crossover_bioequivalence_reference(
+                        &batch, &design, reference_treatment, test_treatment, &criteria, m,
+                    )
+                    .map_err(|e| Error::from(e.to_string()))?
+                }
+                _ => opnca_tensor_engine::bioequivalence::evaluate_custom_crossover_bioequivalence(
+                    &batch, &design, reference_treatment, test_treatment, &criteria, m,
+                )
+                .map_err(|e| Error::from(e.to_string()))?,
+            }
+        } else {
+            match engine {
+                "reference" => {
+                    opnca_reference_engine::bioequivalence::evaluate_bioequivalence_reference(
+                        &batch, &design, &criteria, m,
+                    )
+                    .map_err(|e| Error::from(e.to_string()))?
+                }
+                _ => opnca_tensor_engine::bioequivalence::evaluate_bioequivalence(
                     &batch, &design, &criteria, m,
                 )
-                .map_err(|e| Error::from(e.to_string()))?
+                .map_err(|e| Error::from(e.to_string()))?,
             }
-            _ => opnca_tensor_engine::bioequivalence::evaluate_bioequivalence(
-                &batch, &design, &criteria, m,
-            )
-            .map_err(|e| Error::from(e.to_string()))?,
         };
+        let s = opnca_io::stats::augment_with_difference_test(&raw, rba_alpha);
 
         metric_col.push(metric_id::token(s.metric).to_string());
+        reference_treatment_col.push(s.reference_treatment.clone());
+        test_treatment_col.push(s.test_treatment.clone());
         gmr_col.push(s.geometric_mean_ratio);
         log_diff_col.push(s.log_difference);
         se_col.push(s.se_log_difference);
@@ -1342,11 +1421,47 @@ fn rust_bioequivalence(
         is_be_col.push(s.is_be_regulatory);
         rsabe_applicable_col.push(s.rsabe_applicable);
         rsabe_passed_col.push(s.rsabe_passed.unwrap_or(false));
+        rba_alpha_col.push(s.rba_alpha);
+        rba_ci_lower_col.push(s.rba_ci_lower);
+        rba_ci_upper_col.push(s.rba_ci_upper);
+        p_value_difference_col.push(s.p_value_difference);
+        is_significantly_different_col.push(s.is_significantly_different);
+        Ok(())
+    };
+
+    if let Some(custom) = &custom_design {
+        let treatments_to_test: Vec<String> = if requested_test_treatments.is_empty() {
+            custom
+                .treatments
+                .iter()
+                .filter(|t| **t != custom.reference_treatment)
+                .cloned()
+                .collect()
+        } else {
+            requested_test_treatments.clone()
+        };
+        if treatments_to_test.is_empty() {
+            return Err(Error::from(format!(
+                "design {:?} declares no non-reference treatments to compare against {:?}",
+                custom.name, custom.reference_treatment
+            )));
+        }
+        for test_treatment in &treatments_to_test {
+            for &m in &parsed_metrics {
+                evaluate_one(&custom.reference_treatment, test_treatment, m)?;
+            }
+        }
+    } else {
+        for &m in &parsed_metrics {
+            evaluate_one("R", "T", m)?;
+        }
     }
 
     let summaries_list = List::from_names_and_values(
         [
             "metric",
+            "reference_treatment",
+            "test_treatment",
             "gmr",
             "log_diff",
             "se_log_diff",
@@ -1359,9 +1474,16 @@ fn rust_bioequivalence(
             "is_be_regulatory",
             "rsabe_applicable",
             "rsabe_passed",
+            "rba_alpha",
+            "rba_ci_lower",
+            "rba_ci_upper",
+            "p_value_difference",
+            "is_significantly_different",
         ],
         [
             Robj::from(metric_col),
+            Robj::from(reference_treatment_col),
+            Robj::from(test_treatment_col),
             Robj::from(gmr_col),
             Robj::from(log_diff_col),
             Robj::from(se_col),
@@ -1374,6 +1496,11 @@ fn rust_bioequivalence(
             Robj::from(is_be_col),
             Robj::from(rsabe_applicable_col),
             Robj::from(rsabe_passed_col),
+            Robj::from(rba_alpha_col),
+            Robj::from(rba_ci_lower_col),
+            Robj::from(rba_ci_upper_col),
+            Robj::from(p_value_difference_col),
+            Robj::from(is_significantly_different_col),
         ],
     )?;
 

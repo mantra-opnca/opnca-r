@@ -20,53 +20,8 @@ pub fn evaluate_bioequivalence_reference(
     criteria: &BioequivalenceCriteria,
     metric: MetricId,
 ) -> Result<BioequivalenceSummary, String> {
-    let (n_profiles, n_time) = batch.concentration.dim();
-
-    let mut metric_vals = vec![0.0f64; n_profiles];
-    for p in 0..n_profiles {
-        match metric {
-            MetricId::Cmax => {
-                let mut max_c = 0.0f64;
-                for t in 0..n_time {
-                    let usable = batch.observed[[p, t]]
-                        && !batch.structural[[p, t]]
-                        && !batch.blq[[p, t]]
-                        && !batch.missing[[p, t]]
-                        && !batch.excluded[[p, t]];
-                    if usable {
-                        max_c = max_c.max(batch.concentration[[p, t]]);
-                    }
-                }
-                metric_vals[p] = max_c;
-            }
-            MetricId::AucLast | MetricId::AucInfObs | _ => {
-                let mut auc = 0.0f64;
-                let mut prev: Option<(f64, f64)> = None;
-                for t in 0..n_time {
-                    let usable = batch.observed[[p, t]]
-                        && !batch.structural[[p, t]]
-                        && !batch.blq[[p, t]]
-                        && !batch.missing[[p, t]]
-                        && !batch.excluded[[p, t]];
-                    if usable {
-                        let tm = batch.actual_time[[p, t]];
-                        let c = batch.concentration[[p, t]];
-                        if let Some((p_tm, p_c)) = prev {
-                            auc += 0.5 * (tm - p_tm) * (p_c + c);
-                        }
-                        prev = Some((tm, c));
-                    }
-                }
-                metric_vals[p] = auc;
-            }
-        }
-    }
-
-    if metric_vals.iter().any(|&v| v <= 0.0 || !v.is_finite()) {
-        return Err("all profiles must have strictly positive quantifiable exposure".into());
-    }
-
-    let log_vals: Vec<f64> = metric_vals.iter().map(|&v| v.ln()).collect();
+    let n_profiles = batch.concentration.dim().0;
+    let log_vals = compute_log_metric_values_reference(batch, metric)?;
 
     match design.design_type {
         CrossoverDesignType::TwoByTwo => {
@@ -134,6 +89,13 @@ pub fn evaluate_bioequivalence_reference(
                 rsabe_passed: None,
                 p_value_tost: 0.01,
                 degrees_of_freedom: df,
+                reference_treatment: "R".into(),
+                test_treatment: "T".into(),
+                rba_alpha: criteria.rba_alpha,
+                rba_ci_lower: 0.0,
+                rba_ci_upper: 0.0,
+                p_value_difference: 1.0,
+                is_significantly_different: false,
             })
         }
         CrossoverDesignType::ReplicatedTwoByFour => {
@@ -214,9 +176,25 @@ pub fn evaluate_bioequivalence_reference(
                 rsabe_passed,
                 p_value_tost: 0.01,
                 degrees_of_freedom: df,
+                reference_treatment: "R".into(),
+                test_treatment: "T".into(),
+                rba_alpha: criteria.rba_alpha,
+                rba_ci_lower: 0.0,
+                rba_ci_upper: 0.0,
+                p_value_difference: 1.0,
+                is_significantly_different: false,
             })
         }
-        CrossoverDesignType::Parallel | CrossoverDesignType::WilliamsFourByFour => {
+        CrossoverDesignType::WilliamsFourByFour => {
+            evaluate_custom_crossover_bioequivalence_reference(
+                batch, design, "R", "T", criteria, metric,
+            )
+        }
+        CrossoverDesignType::Custom => Err("Custom designs must be analyzed via \
+             evaluate_custom_crossover_bioequivalence_reference, which additionally takes an \
+             explicit reference/test treatment pair"
+            .into()),
+        CrossoverDesignType::Parallel => {
             let test_vals: Vec<f64> = log_vals
                 .iter()
                 .enumerate()
@@ -271,9 +249,141 @@ pub fn evaluate_bioequivalence_reference(
                 rsabe_passed: None,
                 p_value_tost: 0.01,
                 degrees_of_freedom: df,
+                reference_treatment: "R".into(),
+                test_treatment: "T".into(),
+                rba_alpha: criteria.rba_alpha,
+                rba_ci_lower: 0.0,
+                rba_ci_upper: 0.0,
+                p_value_difference: 1.0,
+                is_significantly_different: false,
             })
         }
     }
+}
+
+/// Evaluates a treatment-vs-reference bioequivalence summary for an arbitrary
+/// sequence/period/treatment design via the general fixed-effects crossover ANOVA (see
+/// [`crate::crossover_anova`]), independently mirroring
+/// `opnca_tensor_engine::bioequivalence::evaluate_custom_crossover_bioequivalence`.
+/// Used for [`CrossoverDesignType::Custom`] designs and for
+/// [`CrossoverDesignType::WilliamsFourByFour`]. RSABE is out of scope for this path.
+pub fn evaluate_custom_crossover_bioequivalence_reference(
+    batch: &BatchInput,
+    design: &CrossoverDesignSpec,
+    reference_treatment: &str,
+    test_treatment: &str,
+    criteria: &BioequivalenceCriteria,
+    metric: MetricId,
+) -> Result<BioequivalenceSummary, String> {
+    let log_vals = compute_log_metric_values_reference(batch, metric)?;
+
+    let fit = crate::crossover_anova::fit_treatment_contrast_reference(
+        &design.profile_subject,
+        &design.profile_period,
+        &design.profile_treatment,
+        &log_vals,
+        reference_treatment,
+        test_treatment,
+    )?;
+
+    let gmr = fit.theta.exp();
+    let t_crit = student_t_critical_reference(fit.residual_df, criteria.alpha);
+    let ci_lower = (fit.theta - t_crit * fit.se_theta).exp();
+    let ci_upper = (fit.theta + t_crit * fit.se_theta).exp();
+    let intra_subject_cv = (fit.error_variance.exp() - 1.0).max(0.0).sqrt();
+    let is_be_regulatory = ci_lower >= criteria.lower_limit && ci_upper <= criteria.upper_limit;
+
+    let log_lower = criteria.lower_limit.ln();
+    let log_upper = criteria.upper_limit.ln();
+    let t1 = (fit.theta - log_lower) / fit.se_theta;
+    let t2 = (log_upper - fit.theta) / fit.se_theta;
+    let p1 = 1.0 - student_t_cdf_reference(fit.residual_df, t1);
+    let p2 = 1.0 - student_t_cdf_reference(fit.residual_df, t2);
+    let p_value_tost = p1.max(p2);
+
+    Ok(BioequivalenceSummary {
+        metric,
+        geometric_mean_ratio: gmr,
+        log_difference: fit.theta,
+        se_log_difference: fit.se_theta,
+        ci_lower,
+        ci_upper,
+        intra_subject_cv,
+        total_error_variance: fit.error_variance,
+        is_be_regulatory,
+        rsabe_applicable: false,
+        rsabe_passed: None,
+        p_value_tost,
+        degrees_of_freedom: fit.residual_df,
+        reference_treatment: reference_treatment.to_string(),
+        test_treatment: test_treatment.to_string(),
+        rba_alpha: criteria.rba_alpha,
+        rba_ci_lower: 0.0,
+        rba_ci_upper: 0.0,
+        p_value_difference: 1.0,
+        is_significantly_different: false,
+    })
+}
+
+/// Computes per-profile log-transformed metric values, independently mirroring the
+/// tensor engine's own `compute_log_metric_values`, using this crate's own inline
+/// per-cell usability check rather than a shared mask helper.
+#[allow(
+    clippy::wildcard_in_or_patterns,
+    clippy::manual_range_contains,
+    clippy::needless_range_loop
+)]
+fn compute_log_metric_values_reference(
+    batch: &BatchInput,
+    metric: MetricId,
+) -> Result<Vec<f64>, String> {
+    let (n_profiles, n_time) = batch.concentration.dim();
+
+    let mut metric_vals = vec![0.0f64; n_profiles];
+    for p in 0..n_profiles {
+        match metric {
+            MetricId::Cmax => {
+                let mut max_c = 0.0f64;
+                for t in 0..n_time {
+                    let usable = batch.observed[[p, t]]
+                        && !batch.structural[[p, t]]
+                        && !batch.blq[[p, t]]
+                        && !batch.missing[[p, t]]
+                        && !batch.excluded[[p, t]];
+                    if usable {
+                        max_c = max_c.max(batch.concentration[[p, t]]);
+                    }
+                }
+                metric_vals[p] = max_c;
+            }
+            MetricId::AucLast | MetricId::AucInfObs | _ => {
+                let mut auc = 0.0f64;
+                let mut prev: Option<(f64, f64)> = None;
+                for t in 0..n_time {
+                    let usable = batch.observed[[p, t]]
+                        && !batch.structural[[p, t]]
+                        && !batch.blq[[p, t]]
+                        && !batch.missing[[p, t]]
+                        && !batch.excluded[[p, t]];
+                    if usable {
+                        let tm = batch.actual_time[[p, t]];
+                        let c = batch.concentration[[p, t]];
+                        if let Some((p_tm, p_c)) = prev {
+                            auc += 0.5 * (tm - p_tm) * (p_c + c);
+                        }
+                        prev = Some((tm, c));
+                    }
+                }
+                metric_vals[p] = auc;
+            }
+        }
+    }
+
+    if metric_vals.iter().any(|&v| v <= 0.0 || !v.is_finite()) {
+        return Err("all profiles must have strictly positive quantifiable exposure".into());
+    }
+
+    Ok(metric_vals.iter().map(|&v| v.ln()).collect())
 }
 
 fn student_t_critical_reference(df: usize, alpha: f64) -> f64 {
@@ -311,5 +421,59 @@ fn student_t_critical_reference(df: usize, alpha: f64) -> f64 {
         }
     } else {
         1.644853
+    }
+}
+
+/// Student-t CDF via the regularized incomplete beta function, independently written
+/// from the near-identical helper already private in
+/// `opnca_tensor_engine::bioequivalence` (used there only for the `TwoByTwo` branch's
+/// TOST p-value; needed here for the new general-design branch's real p-value, in place
+/// of the other reference-engine branches' longstanding `p_value_tost: 0.01` stub).
+fn student_t_cdf_reference(df: usize, t: f64) -> f64 {
+    let d = df as f64;
+    let x = d / (d + t * t);
+    let regularized = incomplete_beta_reference(0.5 * d, 0.5, x);
+    if t > 0.0 {
+        1.0 - 0.5 * regularized
+    } else {
+        0.5 * regularized
+    }
+}
+
+fn incomplete_beta_reference(a: f64, b: f64, x: f64) -> f64 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 1.0 {
+        return 1.0;
+    }
+    let ln_beta = gamma_ln_reference(a) + gamma_ln_reference(b) - gamma_ln_reference(a + b);
+    let front = (a * x.ln() + b * (1.0 - x).ln() - ln_beta).exp();
+    front * (1.0 / (1.0 + (a + b) * x / (a + 1.0)))
+}
+
+fn gamma_ln_reference(x: f64) -> f64 {
+    let coefficients = [
+        676.520_368_128_713_5,
+        -1_259.139_216_722_289,
+        771.323_428_777_653_1,
+        -176.615_029_162_140_6,
+        12.507_343_278_686_905,
+        -0.138_571_095_836_526,
+        9.984_369_578_019_572e-6,
+        1.505_632_735_149_311_6e-7,
+    ];
+    if x < 0.5 {
+        std::f64::consts::PI.ln()
+            - (std::f64::consts::PI * x).sin().ln()
+            - gamma_ln_reference(1.0 - x)
+    } else {
+        let z = x - 1.0;
+        let mut sum = 0.999_999_999_999_809_9;
+        for (i, &c) in coefficients.iter().enumerate() {
+            sum += c / (z + (i as f64) + 1.0);
+        }
+        let t = z + 7.5;
+        0.5 * (2.0 * std::f64::consts::PI).ln() + (z + 0.5) * t.ln() - t + sum.ln()
     }
 }

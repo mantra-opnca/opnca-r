@@ -9,6 +9,7 @@
 
 pub mod bioequivalence;
 pub mod conventional;
+pub mod crossover_anova;
 pub mod dose;
 pub mod exposure;
 pub mod likelihood;

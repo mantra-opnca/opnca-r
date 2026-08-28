@@ -12,6 +12,7 @@ opnca(
   concentration = "CONC",
   dose = "DOSE",
   route = "ROUTE",
+  infusion_duration = NULL,
   lloq = NULL,
   blq = NULL,
   missing = NULL,
@@ -38,6 +39,8 @@ opnca(
 \item{id, time, nominal_time, concentration, dose, route}{Column names in \code{data}
 (strings). \code{nominal_time} is optional and is retained only for scheduled-occasion
 sparse analyses; ordinary NCA continues to use actual \code{time}.}
+
+\item{infusion_duration}{Optional column name holding IV infusion durations.}
 
 \item{lloq}{Optional column name holding the lower limit of quantification.}
 
@@ -72,7 +75,7 @@ independently implemented comparison engine, spec §13.1).}
 (spec §6.4); default \code{TRUE}.}
 
 \item{max_memory_mb}{Target maximum working memory in MB (default 512). Set to
-\code{Inf}, \code{NULL}, or \code{<= 0} for unlimited memory (single monolithic batch).}
+\code{Inf}, \code{NULL}, or \verb{<= 0} for unlimited memory (single monolithic batch).}
 
 \item{chunk_size}{Optional explicit profile chunk size override (default \code{NULL}).}
 }
@@ -92,11 +95,10 @@ NCA operators simultaneously in compiled Rust tensors with zero per-profile R lo
 When analyzing large-scale simulation panels with multi-column design keys
 (e.g. \code{SIM_ID}, \code{ARM}, \code{USUBJID}):
 \enumerate{
-  \item Create a composite unique profile ID: \code{sim_data$profile_id <- paste(sim_data$SIM_ID, sim_data$USUBJID, sep = "_")}
-  \item Extract profile-level metadata: \code{meta <- dplyr::distinct(sim_data, profile_id, SIM_ID, USUBJID, ARM, AGE, WEIGHT, DOSE)}
-  \item Execute \code{fit <- opnca(sim_data, id = "profile_id", ...)}
-  \item Pivot wide: \code{nca_wide <- as.data.frame(fit) |> dplyr::select(profile_id, metric, value) |> tidyr::pivot_wider(names_from = metric, values_from = value)}
-  \item Join back: \code{dplyr::left_join(meta, nca_wide, by = "profile_id")}
+\item Create a composite unique profile ID: \code{sim_data$profile_id <- paste(sim_data$SIM_ID, sim_data$USUBJID, sep = "_")}.
+\item Extract profile-level metadata: \code{meta <- distinct(sim_data, profile_id, SIM_ID, USUBJID, ARM, AGE, WEIGHT, DOSE)}.
+\item Execute \code{fit <- opnca(sim_data, id = "profile_id", ...)}.
+\item Pivot wide: \code{nca_wide <- as.data.frame(fit) |> dplyr::select(profile_id, metric, value) |> tidyr::pivot_wider(names_from = metric, values_from = value)}.
+\item Join back: \code{dplyr::left_join(meta, nca_wide, by = "profile_id")}.
 }
 }
-

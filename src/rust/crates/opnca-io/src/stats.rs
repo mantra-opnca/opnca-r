@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use opnca_types::{
     BioequivalenceSummary, BootstrapBioequivalenceSummary, CrossoverDesignSpec,
-    CrossoverDesignType, DecisionSensitivityReport, JointBioequivalenceSummary, MetricId,
-    ProfileId,
+    CrossoverDesignType, CustomCrossoverDesign, DecisionSensitivityReport,
+    JointBioequivalenceSummary, MetricId, ProfileId,
 };
 
 use crate::error::IoError;
@@ -162,6 +162,119 @@ pub fn build_crossover_design(
     })
 }
 
+/// Computes the regularized incomplete beta function via a continued-fraction
+/// approximation, used only to derive a two-sided Student-t p-value below. A small,
+/// self-contained numerical helper (independent of the near-identical helper already
+/// private inside `opnca-tensor-engine::bioequivalence`), in the spirit of this
+/// project's convention that low-level numerical helpers may be duplicated rather than
+/// shared across the tensor/reference boundary.
+fn incomplete_beta_regularized(a: f64, b: f64, x: f64) -> f64 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 1.0 {
+        return 1.0;
+    }
+    let ln_beta = gamma_ln(a) + gamma_ln(b) - gamma_ln(a + b);
+    let front = (a * x.ln() + b * (1.0 - x).ln() - ln_beta).exp();
+    front * (1.0 / (1.0 + (a + b) * x / (a + 1.0)))
+}
+
+fn gamma_ln(x: f64) -> f64 {
+    let coeffs = [
+        676.520_368_128_713_5,
+        -1_259.139_216_722_289,
+        771.323_428_777_653_1,
+        -176.615_029_162_140_6,
+        12.507_343_278_686_905,
+        -0.138_571_095_836_526,
+        9.984_369_578_019_572e-6,
+        1.505_632_735_149_311_6e-7,
+    ];
+    if x < 0.5 {
+        std::f64::consts::PI.ln() - (std::f64::consts::PI * x).sin().ln() - gamma_ln(1.0 - x)
+    } else {
+        let z = x - 1.0;
+        let mut sum = 0.999_999_999_999_809_9;
+        for (i, &c) in coeffs.iter().enumerate() {
+            sum += c / (z + (i as f64) + 1.0);
+        }
+        let t = z + 7.5;
+        0.5 * (2.0 * std::f64::consts::PI).ln() + (z + 0.5) * t.ln() - t + sum.ln()
+    }
+}
+
+/// Two-sided Student-t p-value for `H0: theta = 0`, given the fitted difference,
+/// its standard error, and residual degrees of freedom.
+fn two_sided_p_value(theta: f64, se_theta: f64, df: usize) -> f64 {
+    if df == 0 || se_theta <= 0.0 || !theta.is_finite() {
+        return 1.0;
+    }
+    let t = (theta / se_theta).abs();
+    let d = df as f64;
+    let x = d / (d + t * t);
+    incomplete_beta_regularized(0.5 * d, 0.5, x)
+}
+
+/// Two-sided Student-t critical value at significance level `alpha` (i.e. the value
+/// used for a `100*(1-alpha)%` two-sided confidence interval), via Newton's method on
+/// the same incomplete-beta-based CDF used by [`two_sided_p_value`].
+fn two_sided_t_critical_value(df: usize, alpha: f64) -> f64 {
+    if df == 0 {
+        return 1.96;
+    }
+    let target = alpha; // P(|T| > t) = target
+    let mut t = 1.96;
+    for _ in 0..100 {
+        let p = two_sided_p_value(t, 1.0, df);
+        // Numerical derivative via central difference for a stable Newton step.
+        let h = 1e-4;
+        let p_hi = two_sided_p_value(t + h, 1.0, df);
+        let p_lo = two_sided_p_value((t - h).max(1e-6), 1.0, df);
+        let derivative = (p_hi - p_lo) / (2.0 * h);
+        if derivative.abs() < 1e-12 {
+            break;
+        }
+        let step = (p - target) / derivative;
+        let next = t - step;
+        if !next.is_finite() || next <= 0.0 {
+            break;
+        }
+        if (next - t).abs() < 1e-10 {
+            t = next;
+            break;
+        }
+        t = next;
+    }
+    t.max(0.0)
+}
+
+/// Augments a [`BioequivalenceSummary`] with the conventional (rBA-style) two-sided
+/// difference-from-zero CI and p-value, computed purely from the summary's own
+/// `log_difference`/`se_log_difference`/`degrees_of_freedom` — applies uniformly
+/// regardless of which design/engine produced the summary.
+pub fn augment_with_difference_test(
+    summary: &BioequivalenceSummary,
+    rba_alpha: f64,
+) -> BioequivalenceSummary {
+    let t_crit = two_sided_t_critical_value(summary.degrees_of_freedom, rba_alpha);
+    let rba_ci_lower = (summary.log_difference - t_crit * summary.se_log_difference).exp();
+    let rba_ci_upper = (summary.log_difference + t_crit * summary.se_log_difference).exp();
+    let p_value_difference = two_sided_p_value(
+        summary.log_difference,
+        summary.se_log_difference,
+        summary.degrees_of_freedom,
+    );
+    BioequivalenceSummary {
+        rba_alpha,
+        rba_ci_lower,
+        rba_ci_upper,
+        p_value_difference,
+        is_significantly_different: p_value_difference < rba_alpha,
+        ..summary.clone()
+    }
+}
+
 /// Formats a single bioequivalence summary into a clean terminal string.
 pub fn format_bioequivalence_table(summary: &BioequivalenceSummary) -> String {
     let metric_str = metric_id::token(summary.metric);
@@ -183,9 +296,15 @@ pub fn format_bioequivalence_table(summary: &BioequivalenceSummary) -> String {
         "RSABE Applied: NO (standard ABE)".to_string()
     };
 
+    let significance = if summary.is_significantly_different {
+        "YES"
+    } else {
+        "NO"
+    };
+
     format!(
         "================================================================================\n\
-         BIOEQUIVALENCE SUMMARY: {metric_str}\n\
+         BIOEQUIVALENCE SUMMARY: {metric_str} ({test_trt} vs {ref_trt})\n\
          ================================================================================\n\
          Geometric Mean Ratio (GMR) : {gmr:.4} ({pct:.2}%)\n\
          Log Difference (Test - Ref) : {log_diff:+.4} (SE: {se:.4})\n\
@@ -196,7 +315,14 @@ pub fn format_bioequivalence_table(summary: &BioequivalenceSummary) -> String {
          TOST p-value                : {p_val:.5e}\n\
          Regulatory Criteria [0.8-1.25]: {be_decision}\n\
          {rsabe_info}\n\
+         --------------------------------------------------------------------------------\n\
+         Conventional Difference-from-Zero (rBA-style)\n\
+         {rba_ci_pct:.0}% Confidence Interval  : [{rba_l:.4}, {rba_u:.4}] ([{rba_l_pct:.2}%, {rba_u_pct:.2}%])\n\
+         Two-sided p-value (H0: no difference): {p_diff:.5e}\n\
+         Significantly Different (alpha={alpha:.3}): {significance}\n\
          ================================================================================",
+        test_trt = summary.test_treatment,
+        ref_trt = summary.reference_treatment,
         gmr = summary.geometric_mean_ratio,
         pct = summary.geometric_mean_ratio * 100.0,
         log_diff = summary.log_difference,
@@ -209,18 +335,28 @@ pub fn format_bioequivalence_table(summary: &BioequivalenceSummary) -> String {
         var = summary.total_error_variance,
         df = summary.degrees_of_freedom,
         p_val = summary.p_value_tost,
+        rba_ci_pct = (1.0 - summary.rba_alpha) * 100.0,
+        rba_l = summary.rba_ci_lower,
+        rba_u = summary.rba_ci_upper,
+        rba_l_pct = summary.rba_ci_lower * 100.0,
+        rba_u_pct = summary.rba_ci_upper * 100.0,
+        p_diff = summary.p_value_difference,
+        alpha = summary.rba_alpha,
+        significance = significance,
     )
 }
 
 /// Formats a list of bioequivalence summaries as CSV text.
 pub fn bioequivalence_summaries_to_csv(summaries: &[BioequivalenceSummary]) -> String {
     let mut out = String::from(
-        "metric,gmr,log_diff,se_log_diff,ci_lower,ci_upper,intra_subject_cv,error_variance,df,p_value_tost,is_be_regulatory,rsabe_applicable,rsabe_passed\n",
+        "metric,reference_treatment,test_treatment,gmr,log_diff,se_log_diff,ci_lower,ci_upper,intra_subject_cv,error_variance,df,p_value_tost,is_be_regulatory,rsabe_applicable,rsabe_passed,rba_alpha,rba_ci_lower,rba_ci_upper,p_value_difference,is_significantly_different\n",
     );
     for s in summaries {
         out.push_str(&format!(
-            "{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
             metric_id::token(s.metric),
+            s.reference_treatment,
+            s.test_treatment,
             s.geometric_mean_ratio,
             s.log_difference,
             s.se_log_difference,
@@ -234,7 +370,12 @@ pub fn bioequivalence_summaries_to_csv(summaries: &[BioequivalenceSummary]) -> S
             s.rsabe_applicable,
             s.rsabe_passed
                 .map(|b| b.to_string())
-                .unwrap_or_else(|| "".into())
+                .unwrap_or_else(|| "".into()),
+            s.rba_alpha,
+            s.rba_ci_lower,
+            s.rba_ci_upper,
+            s.p_value_difference,
+            s.is_significantly_different,
         ));
     }
     out
@@ -331,12 +472,21 @@ impl Default for CrossoverCsvColumns {
     }
 }
 
-/// Reads a crossover PK dataset CSV into [`BatchInput`] and [`CrossoverDesignSpec`].
-pub fn read_crossover_batch(
+/// Raw per-profile crossover columns read from a CSV, before sequence/design resolution.
+struct CrossoverCsvRaw {
+    batch: BatchInput,
+    prof_subject_ids: Vec<String>,
+    prof_periods: Vec<usize>,
+    prof_treatments: Vec<String>,
+    prof_sequences: Option<Vec<String>>,
+}
+
+/// Reads a crossover PK dataset CSV's shared columns (subject/period/treatment/optional
+/// sequence), independent of how the resulting rows get grouped into a design.
+fn read_crossover_csv_raw(
     path: &Path,
     columns: &CrossoverCsvColumns,
-    design_type: CrossoverDesignType,
-) -> Result<(BatchInput, CrossoverDesignSpec), IoError> {
+) -> Result<CrossoverCsvRaw, IoError> {
     let mut reader = csv::Reader::from_path(path).map_err(|source| IoError::Csv {
         path: path.display().to_string(),
         source,
@@ -490,15 +640,156 @@ pub fn read_crossover_batch(
         }
     }
 
+    Ok(CrossoverCsvRaw {
+        batch,
+        prof_subject_ids,
+        prof_periods,
+        prof_treatments,
+        prof_sequences,
+    })
+}
+
+/// Reads a crossover PK dataset CSV into [`BatchInput`] and [`CrossoverDesignSpec`].
+pub fn read_crossover_batch(
+    path: &Path,
+    columns: &CrossoverCsvColumns,
+    design_type: CrossoverDesignType,
+) -> Result<(BatchInput, CrossoverDesignSpec), IoError> {
+    let raw = read_crossover_csv_raw(path, columns)?;
+
     let design_input = CrossoverDesignInput {
         design_type,
-        profile_ids: batch.metadata.profile_ids.clone(),
-        subject_ids: prof_subject_ids,
-        periods: prof_periods,
-        treatments: prof_treatments,
-        sequences: prof_sequences,
+        profile_ids: raw.batch.metadata.profile_ids.clone(),
+        subject_ids: raw.prof_subject_ids,
+        periods: raw.prof_periods,
+        treatments: raw.prof_treatments,
+        sequences: raw.prof_sequences,
     };
 
     let design = build_crossover_design(&design_input)?;
-    Ok((batch, design))
+    Ok((raw.batch, design))
+}
+
+/// Reads a crossover PK dataset CSV into [`BatchInput`] and [`CrossoverDesignSpec`],
+/// validating each subject's realized period-ordered treatment sequence against a
+/// user-declared [`CustomCrossoverDesign`] rather than auto-inferring it.
+pub fn read_custom_crossover_batch(
+    path: &Path,
+    columns: &CrossoverCsvColumns,
+    design: &CustomCrossoverDesign,
+) -> Result<(BatchInput, CrossoverDesignSpec), IoError> {
+    let raw = read_crossover_csv_raw(path, columns)?;
+    let spec = build_custom_crossover_design(
+        &raw.prof_subject_ids,
+        &raw.prof_periods,
+        &raw.prof_treatments,
+        design,
+        &path.display().to_string(),
+    )?;
+    Ok((raw.batch, spec))
+}
+
+/// Builds a [`CrossoverDesignSpec`] for a [`CustomCrossoverDesign`] from already-parsed
+/// per-profile subject/period/treatment columns (shared by [`read_custom_crossover_batch`]
+/// and the R binding, which parses its own columns from R vectors rather than a CSV).
+/// `source_label` names the input in error messages (a file path for the CSV caller, or
+/// any other descriptive string).
+pub fn build_custom_crossover_design(
+    prof_subject_ids: &[String],
+    prof_periods: &[usize],
+    prof_treatments: &[String],
+    design: &CustomCrossoverDesign,
+    source_label: &str,
+) -> Result<CrossoverDesignSpec, IoError> {
+    let n_profiles = prof_subject_ids.len();
+    if prof_periods.len() != n_profiles || prof_treatments.len() != n_profiles {
+        return Err(IoError::InvalidValue {
+            column: "PERIOD/TREATMENT".into(),
+            row: 0,
+            value: format!(
+                "subjects={}, periods={}, treatments={}",
+                n_profiles,
+                prof_periods.len(),
+                prof_treatments.len()
+            ),
+            reason: "row count mismatch between subject IDs, periods, and treatments".into(),
+        });
+    }
+
+    // Map subjects to 0..n_subjects, in first-seen order.
+    let mut unique_subjects: Vec<String> = Vec::new();
+    let mut subj_map: HashMap<String, usize> = HashMap::new();
+    let mut profile_subject = Vec::with_capacity(n_profiles);
+    for s_str in prof_subject_ids {
+        let s_idx = *subj_map.entry(s_str.clone()).or_insert_with(|| {
+            let idx = unique_subjects.len();
+            unique_subjects.push(s_str.clone());
+            idx
+        });
+        profile_subject.push(s_idx);
+    }
+    let n_subjects = unique_subjects.len();
+
+    let min_period = *prof_periods.iter().min().unwrap_or(&0);
+    let profile_period: Vec<usize> = prof_periods
+        .iter()
+        .map(|&p| p.saturating_sub(min_period))
+        .collect();
+    let profile_treatment: Vec<String> = prof_treatments.to_vec();
+
+    for t in &profile_treatment {
+        if !design.treatments.contains(t) {
+            return Err(IoError::InvalidValue {
+                column: "TREATMENT".into(),
+                row: 0,
+                value: t.clone(),
+                reason: format!(
+                    "treatment {t:?} is not declared in design {:?} (declared: {:?})",
+                    design.name, design.treatments
+                ),
+            });
+        }
+    }
+
+    let sequence_names: Vec<String> = design.sequences.iter().map(|s| s.name.clone()).collect();
+    let mut subject_sequence = vec![usize::MAX; n_subjects];
+
+    for s in 0..n_subjects {
+        let mut profs: Vec<usize> = (0..n_profiles)
+            .filter(|&p| profile_subject[p] == s)
+            .collect();
+        profs.sort_by_key(|&p| profile_period[p]);
+        let realized: Vec<String> = profs
+            .iter()
+            .map(|&p| profile_treatment[p].clone())
+            .collect();
+
+        let matched = design
+            .sequences
+            .iter()
+            .position(|seq| seq.treatments == realized);
+
+        match matched {
+            Some(idx) => subject_sequence[s] = idx,
+            None => {
+                return Err(IoError::InvalidDesign {
+                    path: source_label.to_string(),
+                    reason: format!(
+                        "subject {:?} has realized treatment order {realized:?}, which \
+                         matches no declared sequence in design {:?} (declared sequences: {:?})",
+                        unique_subjects[s], design.name, sequence_names
+                    ),
+                });
+            }
+        }
+    }
+
+    Ok(CrossoverDesignSpec {
+        design_type: CrossoverDesignType::Custom,
+        sequences: sequence_names,
+        subject_sequence,
+        profile_period,
+        profile_treatment,
+        profile_subject,
+    })
 }

@@ -492,15 +492,29 @@ point_outlier_rules <- function(zscore = 3.0,
 #' @param sequence Optional column name for subject sequence, e.g. "RT", "TR". Inferred if NULL.
 #' @param subject Optional column name for subject ID when `id` is a composite profile ID.
 #' @param design Crossover study design: `"2x2"`, `"2x4"`, `"parallel"`, or `"williams"`.
+#'   Ignored when `design_file` is given.
+#' @param design_file Optional path to a YAML custom crossover design description (see
+#'   the "Custom Study Designs" section of the bioequivalence guide chapter). Overrides
+#'   `design` and switches to the general fixed-effects crossover ANOVA engine for
+#'   arbitrary sequence/period/treatment layouts.
+#' @param test_treatments Optional character vector of treatment code(s) to compare
+#'   against the design file's reference treatment. Only used with `design_file`;
+#'   defaults to every non-reference treatment declared in the file.
 #' @param metrics Character vector of metrics to evaluate (default `c("auclast", "cmax")`).
-#' @param alpha Significance level for confidence interval (default 0.05 for 90% CI).
+#' @param alpha Significance level for the TOST confidence interval (default 0.05 for 90% CI).
 #' @param lower_limit Lower regulatory bioequivalence limit (default 0.80).
 #' @param upper_limit Upper regulatory bioequivalence limit (default 1.25).
+#' @param rba_alpha Two-sided significance level for the conventional (rBA-style)
+#'   difference-from-zero CI/p-value (default 0.05, giving a 95% two-sided CI) —
+#'   independent of `alpha`'s TOST role.
 #' @param joint Evaluate joint bivariate (AUC and Cmax) bioequivalence (default `FALSE`).
-#' @param bootstrap Run Studentized wild bootstrap-t resampling (default `FALSE`).
+#'   Not supported with `design_file`.
+#' @param bootstrap Run Studentized wild bootstrap-t resampling (default `FALSE`). Not
+#'   supported with `design_file`.
 #' @param bootstrap_replicates Number of bootstrap iterations (default 1000L).
 #' @param bootstrap_seed Random seed for bootstrap (default 20260824).
-#' @param sensitivity Compute decision-level sample sensitivity derivatives and leverage (default `FALSE`).
+#' @param sensitivity Compute decision-level sample sensitivity derivatives and leverage
+#'   (default `FALSE`). Not supported with `design_file`.
 #' @param engine Execution engine: `"tensor"` (default) or `"reference"`.
 #' @return An `opnca_be` object. Use [as.data.frame.opnca_be()] or [summary.opnca_be()] to inspect.
 #' @export
@@ -515,10 +529,13 @@ opnca_bioequivalence <- function(data,
                                  sequence = NULL,
                                  subject = NULL,
                                  design = c("2x2", "2x4", "parallel", "williams"),
+                                 design_file = NULL,
+                                 test_treatments = NULL,
                                  metrics = c("auclast", "cmax"),
                                  alpha = 0.05,
                                  lower_limit = 0.80,
                                  upper_limit = 1.25,
+                                 rba_alpha = 0.05,
                                  joint = FALSE,
                                  bootstrap = FALSE,
                                  bootstrap_replicates = 1000L,
@@ -552,10 +569,13 @@ opnca_bioequivalence <- function(data,
     sequences = seq_vec,
     subjects = if (is.null(subj_vec)) ids_raw else subj_vec,
     design_type = design,
+    design_file = design_file,
+    test_treatments = test_treatments,
     metrics = metrics,
     alpha = as.double(alpha),
     lower_limit = as.double(lower_limit),
     upper_limit = as.double(upper_limit),
+    rba_alpha = as.double(rba_alpha),
     joint = isTRUE(joint),
     bootstrap = isTRUE(bootstrap),
     bootstrap_replicates = as.integer(bootstrap_replicates),
@@ -571,8 +591,8 @@ opnca_bioequivalence <- function(data,
       bootstrap = if (length(raw_res$bootstrap_summary) > 0) as.data.frame(raw_res$bootstrap_summary, stringsAsFactors = FALSE) else NULL,
       sensitivity = if (length(raw_res$sensitivity_report) > 0) as.data.frame(raw_res$sensitivity_report, stringsAsFactors = FALSE) else NULL,
       call_args = list(
-        design = design, engine = engine, metrics = metrics,
-        alpha = alpha, lower_limit = lower_limit, upper_limit = upper_limit
+        design = design, design_file = design_file, engine = engine, metrics = metrics,
+        alpha = alpha, lower_limit = lower_limit, upper_limit = upper_limit, rba_alpha = rba_alpha
       )
     ),
     class = "opnca_be"
@@ -587,7 +607,12 @@ as.data.frame.opnca_be <- function(x, ...) {
 
 #' @export
 print.opnca_be <- function(x, ...) {
-  cat(sprintf("<opnca_be> design=%s engine=%s\n", x$call_args$design, x$call_args$engine))
+  design_label <- if (is.null(x$call_args$design_file)) {
+    x$call_args$design
+  } else {
+    sprintf("custom (%s)", x$call_args$design_file)
+  }
+  cat(sprintf("<opnca_be> design=%s engine=%s\n", design_label, x$call_args$engine))
   print(x$summaries)
   if (!is.null(x$joint)) {
     cat(sprintf(

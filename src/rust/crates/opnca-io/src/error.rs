@@ -28,6 +28,14 @@ pub enum IoError {
         #[source]
         source: toml::de::Error,
     },
+    #[error("yaml design error in {path}: {source}")]
+    Yaml {
+        path: String,
+        #[source]
+        source: serde_yaml::Error,
+    },
+    #[error("invalid design file {path}: {reason}")]
+    InvalidDesign { path: String, reason: String },
     #[error("json error: {0}")]
     Json(#[from] serde_json::Error),
     #[error("unsupported config schema_version {found}, expected {expected}")]

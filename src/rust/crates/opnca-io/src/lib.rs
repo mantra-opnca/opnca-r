@@ -3,6 +3,7 @@
 //! this crate rather than duplicating batch construction or result assembly.
 
 pub mod bundle;
+pub mod design;
 pub mod error;
 pub mod gather;
 pub mod input;
