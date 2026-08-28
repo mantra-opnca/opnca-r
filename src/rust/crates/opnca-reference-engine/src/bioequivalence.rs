@@ -440,6 +440,14 @@ fn student_t_cdf_reference(df: usize, t: f64) -> f64 {
     }
 }
 
+/// Regularized incomplete beta function `I_x(a, b)`, via a standard, full-range Lentz
+/// continued fraction (with the small-argument symmetry swap).
+///
+/// A prior version of this function was a single continued-fraction term, accurate
+/// only extremely close to `x = 0` — wrong by >50% (relative) by `x = 0.05` when
+/// checked against `scipy.special.betainc` (issue #33), which silently corrupted
+/// `student_t_cdf_reference` (and therefore this engine's `p_value_tost`) for ordinary
+/// (small-to-moderate `|t|`) test statistics.
 fn incomplete_beta_reference(a: f64, b: f64, x: f64) -> f64 {
     if x <= 0.0 {
         return 0.0;
@@ -447,9 +455,69 @@ fn incomplete_beta_reference(a: f64, b: f64, x: f64) -> f64 {
     if x >= 1.0 {
         return 1.0;
     }
-    let ln_beta = gamma_ln_reference(a) + gamma_ln_reference(b) - gamma_ln_reference(a + b);
-    let front = (a * x.ln() + b * (1.0 - x).ln() - ln_beta).exp();
-    front * (1.0 / (1.0 + (a + b) * x / (a + 1.0)))
+    let ln_beta_prefix = gamma_ln_reference(a + b) - gamma_ln_reference(a) - gamma_ln_reference(b)
+        + a * x.ln()
+        + b * (1.0 - x).ln();
+    let bt = ln_beta_prefix.exp();
+    if x < (a + 1.0) / (a + b + 2.0) {
+        bt * incomplete_beta_continued_fraction_reference(a, b, x) / a
+    } else {
+        1.0 - bt * incomplete_beta_continued_fraction_reference(b, a, 1.0 - x) / b
+    }
+}
+
+/// Lentz continued-fraction evaluation used by [`incomplete_beta_reference`].
+fn incomplete_beta_continued_fraction_reference(a: f64, b: f64, x: f64) -> f64 {
+    const MAX_ITERATIONS: usize = 200;
+    const EPSILON: f64 = 3e-12;
+    const MIN_POSITIVE: f64 = 1e-30;
+
+    let qab = a + b;
+    let qap = a + 1.0;
+    let qam = a - 1.0;
+
+    let mut c = 1.0;
+    let mut d = 1.0 - qab * x / qap;
+    if d.abs() < MIN_POSITIVE {
+        d = MIN_POSITIVE;
+    }
+    d = 1.0 / d;
+    let mut h = d;
+
+    for m in 1..=MAX_ITERATIONS {
+        let m_f = m as f64;
+        let m2 = 2.0 * m_f;
+
+        let aa_even = m_f * (b - m_f) * x / ((qam + m2) * (a + m2));
+        d = 1.0 + aa_even * d;
+        if d.abs() < MIN_POSITIVE {
+            d = MIN_POSITIVE;
+        }
+        c = 1.0 + aa_even / c;
+        if c.abs() < MIN_POSITIVE {
+            c = MIN_POSITIVE;
+        }
+        d = 1.0 / d;
+        h *= d * c;
+
+        let aa_odd = -(a + m_f) * (qab + m_f) * x / ((a + m2) * (qap + m2));
+        d = 1.0 + aa_odd * d;
+        if d.abs() < MIN_POSITIVE {
+            d = MIN_POSITIVE;
+        }
+        c = 1.0 + aa_odd / c;
+        if c.abs() < MIN_POSITIVE {
+            c = MIN_POSITIVE;
+        }
+        d = 1.0 / d;
+        let delta = d * c;
+        h *= delta;
+
+        if (delta - 1.0).abs() < EPSILON {
+            break;
+        }
+    }
+    h
 }
 
 fn gamma_ln_reference(x: f64) -> f64 {
@@ -475,5 +543,25 @@ fn gamma_ln_reference(x: f64) -> f64 {
         }
         let t = z + 7.5;
         0.5 * (2.0 * std::f64::consts::PI).ln() + (z + 0.5) * t.ln() - t + sum.ln()
+    }
+}
+
+#[cfg(test)]
+mod incomplete_beta_regression_tests {
+    use super::*;
+
+    /// Ground truth from `scipy.stats.t.cdf(t, df)` (issue #33). Prior to the fix,
+    /// `student_t_cdf_reference` used a single-term continued-fraction approximation
+    /// that was badly wrong away from `x = 0`.
+    #[test]
+    fn student_t_cdf_reference_matches_scipy_ground_truth() {
+        let cases = [(20usize, 0.5, 0.6887), (20, 1.0, 0.8354), (20, 2.0, 0.9704)];
+        for (df, t, expected) in cases {
+            let actual = student_t_cdf_reference(df, t);
+            assert!(
+                (actual - expected).abs() < 1e-3,
+                "df={df} t={t}: expected {expected}, got {actual}"
+            );
+        }
     }
 }

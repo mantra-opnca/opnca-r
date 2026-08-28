@@ -162,12 +162,22 @@ pub fn build_crossover_design(
     })
 }
 
-/// Computes the regularized incomplete beta function via a continued-fraction
-/// approximation, used only to derive a two-sided Student-t p-value below. A small,
+/// Computes the regularized incomplete beta function `I_x(a, b)` via a standard,
+/// full-range Lentz continued fraction (with the small-argument symmetry swap), used
+/// to derive a two-sided Student-t p-value/critical-value below. A small,
 /// self-contained numerical helper (independent of the near-identical helper already
-/// private inside `opnca-tensor-engine::bioequivalence`), in the spirit of this
-/// project's convention that low-level numerical helpers may be duplicated rather than
-/// shared across the tensor/reference boundary.
+/// private inside `opnca-tensor-engine::bioequivalence` and
+/// `opnca-reference-engine::bioequivalence`), in the spirit of this project's
+/// convention that low-level numerical helpers may be duplicated rather than shared
+/// across the tensor/reference boundary.
+///
+/// A prior version of this function was a single continued-fraction term, accurate
+/// only extremely close to `x = 0` — wrong by >50% (relative) by `x = 0.05` when
+/// checked against `scipy.special.betainc` (issue #33). Since `two_sided_p_value`'s
+/// argument is driven toward 0 only for large `|t|`, that bug silently corrupted
+/// `p_value_difference` and, via `two_sided_t_critical_value`'s Newton solve on the
+/// same broken CDF, the reported rBA confidence interval width for ordinary
+/// (small-to-moderate `|t|`) cases.
 fn incomplete_beta_regularized(a: f64, b: f64, x: f64) -> f64 {
     if x <= 0.0 {
         return 0.0;
@@ -175,9 +185,68 @@ fn incomplete_beta_regularized(a: f64, b: f64, x: f64) -> f64 {
     if x >= 1.0 {
         return 1.0;
     }
-    let ln_beta = gamma_ln(a) + gamma_ln(b) - gamma_ln(a + b);
-    let front = (a * x.ln() + b * (1.0 - x).ln() - ln_beta).exp();
-    front * (1.0 / (1.0 + (a + b) * x / (a + 1.0)))
+    let ln_beta_prefix =
+        gamma_ln(a + b) - gamma_ln(a) - gamma_ln(b) + a * x.ln() + b * (1.0 - x).ln();
+    let bt = ln_beta_prefix.exp();
+    if x < (a + 1.0) / (a + b + 2.0) {
+        bt * incomplete_beta_continued_fraction(a, b, x) / a
+    } else {
+        1.0 - bt * incomplete_beta_continued_fraction(b, a, 1.0 - x) / b
+    }
+}
+
+/// Lentz continued-fraction evaluation used by [`incomplete_beta_regularized`].
+fn incomplete_beta_continued_fraction(a: f64, b: f64, x: f64) -> f64 {
+    const MAX_ITERATIONS: usize = 200;
+    const EPSILON: f64 = 3e-12;
+    const MIN_POSITIVE: f64 = 1e-30;
+
+    let qab = a + b;
+    let qap = a + 1.0;
+    let qam = a - 1.0;
+
+    let mut c = 1.0;
+    let mut d = 1.0 - qab * x / qap;
+    if d.abs() < MIN_POSITIVE {
+        d = MIN_POSITIVE;
+    }
+    d = 1.0 / d;
+    let mut h = d;
+
+    for m in 1..=MAX_ITERATIONS {
+        let m_f = m as f64;
+        let m2 = 2.0 * m_f;
+
+        let aa_even = m_f * (b - m_f) * x / ((qam + m2) * (a + m2));
+        d = 1.0 + aa_even * d;
+        if d.abs() < MIN_POSITIVE {
+            d = MIN_POSITIVE;
+        }
+        c = 1.0 + aa_even / c;
+        if c.abs() < MIN_POSITIVE {
+            c = MIN_POSITIVE;
+        }
+        d = 1.0 / d;
+        h *= d * c;
+
+        let aa_odd = -(a + m_f) * (qab + m_f) * x / ((a + m2) * (qap + m2));
+        d = 1.0 + aa_odd * d;
+        if d.abs() < MIN_POSITIVE {
+            d = MIN_POSITIVE;
+        }
+        c = 1.0 + aa_odd / c;
+        if c.abs() < MIN_POSITIVE {
+            c = MIN_POSITIVE;
+        }
+        d = 1.0 / d;
+        let delta = d * c;
+        h *= delta;
+
+        if (delta - 1.0).abs() < EPSILON {
+            break;
+        }
+    }
+    h
 }
 
 fn gamma_ln(x: f64) -> f64 {
@@ -792,4 +861,43 @@ pub fn build_custom_crossover_design(
         profile_treatment,
         profile_subject,
     })
+}
+
+#[cfg(test)]
+mod incomplete_beta_regression_tests {
+    use super::*;
+
+    /// Ground truth from `scipy.stats.t.cdf(t, df)` (issue #33), via
+    /// `two_sided_p_value(theta=t, se_theta=1.0, df) == 1 - (cdf(t) - cdf(-t))`, i.e.
+    /// `2 * (1 - cdf(t))` for `t > 0`.
+    #[test]
+    fn two_sided_p_value_matches_scipy_ground_truth() {
+        let cases = [
+            (20usize, 0.5, 2.0 * (1.0 - 0.6887)),
+            (20, 1.0, 2.0 * (1.0 - 0.8354)),
+            (20, 2.0, 2.0 * (1.0 - 0.9704)),
+        ];
+        for (df, t, expected) in cases {
+            let actual = two_sided_p_value(t, 1.0, df);
+            assert!(
+                (actual - expected).abs() < 2e-3,
+                "df={df} t={t}: expected {expected}, got {actual}"
+            );
+        }
+    }
+
+    /// Ground truth from `scipy.stats.t.ppf(0.975, df)` (issue #33). Prior to the fix,
+    /// this Newton solve against a broken CDF was systematically ~5% too wide (e.g.
+    /// 2.2053 instead of 2.0860 at df=20).
+    #[test]
+    fn two_sided_t_critical_value_matches_scipy_ground_truth() {
+        let cases = [(20usize, 2.0860), (28, 2.0484), (46, 2.0129)];
+        for (df, expected) in cases {
+            let actual = two_sided_t_critical_value(df, 0.05);
+            assert!(
+                (actual - expected).abs() < 1e-3,
+                "df={df}: expected {expected}, got {actual}"
+            );
+        }
+    }
 }

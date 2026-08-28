@@ -704,16 +704,15 @@ fn invert_2x2_covariance(s_aa: f64, s_cc: f64, s_ac: f64) -> Result<(f64, f64, f
 /// Upper-tail F-distribution p-value `P(X > x)` for `X ~ F(df1, df2)`, via the standard
 /// incomplete-beta relation `P(X > x) = 1 - I_{df1*x/(df1*x+df2)}(df1/2, df2/2)`.
 ///
-/// This deliberately does **not** reuse this module's existing `incomplete_beta` (used
-/// by `student_t_cdf`): that helper is a single-term continued-fraction approximation
-/// accurate only extremely close to `x = 0` (verified against `scipy.special.betainc`
-/// during development — already >50% relatively wrong by `x = 0.05`), which happens to
-/// be adequate for `student_t_cdf` only because its own argument is always driven
-/// toward 0 for any `|t|` large enough to matter. An F-statistic's incomplete-beta
-/// argument routinely lands in the middle of `[0, 1]` for realistic bioequivalence
-/// sample sizes, so a correct, full-range regularized incomplete beta
-/// ([`regularized_incomplete_beta`], the standard Numerical-Recipes-style Lentz
-/// continued fraction) is used instead.
+/// Uses [`regularized_incomplete_beta`] (the standard Numerical-Recipes-style Lentz
+/// continued fraction), a correct, full-range regularized incomplete beta. This module
+/// previously also had a single-term continued-fraction approximation local to
+/// `student_t_cdf`, accurate only extremely close to `x = 0` (verified against
+/// `scipy.special.betainc` during development — already >50% relatively wrong by
+/// `x = 0.05`); an F-statistic's incomplete-beta argument routinely lands in the middle
+/// of `[0, 1]` for realistic bioequivalence sample sizes, so that approximation was
+/// never adequate here. It turned out not to be adequate for `student_t_cdf` either
+/// (see issue #33) — `student_t_cdf` now also calls `regularized_incomplete_beta`.
 fn f_distribution_upper_tail(df1: f64, df2: f64, x: f64) -> f64 {
     if !x.is_finite() || x <= 0.0 {
         return 1.0;
@@ -1149,32 +1148,21 @@ pub fn student_t_critical_value(df: usize, alpha: f64) -> f64 {
     }
 }
 
-/// Approximation of Student-t cumulative distribution function.
+/// Student-t cumulative distribution function, via the regularized incomplete beta
+/// relation `P(T <= t) = 1 - 0.5*I_x(df/2, 1/2)` for `t > 0` (and its mirror for
+/// `t <= 0`), `x = df/(df+t^2)`. Uses [`regularized_incomplete_beta`] (a correct,
+/// full-range Lentz continued fraction) rather than a single-term approximation —
+/// see that function's own doc comment for why a single-term approximation is unsound
+/// here despite this call's argument being driven toward 0 for large `|t|`.
 fn student_t_cdf(df: usize, t: f64) -> f64 {
     let d = df as f64;
     let x = d / (d + t * t);
-    let ib = incomplete_beta(0.5 * d, 0.5, x);
+    let ib = regularized_incomplete_beta(0.5 * d, 0.5, x);
     if t > 0.0 {
         1.0 - 0.5 * ib
     } else {
         0.5 * ib
     }
-}
-
-fn incomplete_beta(a: f64, b: f64, x: f64) -> f64 {
-    if x <= 0.0 {
-        return 0.0;
-    }
-    if x >= 1.0 {
-        return 1.0;
-    }
-    // Continued fraction expansion approximation
-    let front = x.powf(a) * (1.0 - x).powf(b) / (a * beta_fn(a, b));
-    front * (1.0 / (1.0 + (a + b) * x / (a + 1.0)))
-}
-
-fn beta_fn(a: f64, b: f64) -> f64 {
-    (gamma_ln(a) + gamma_ln(b) - gamma_ln(a + b)).exp()
 }
 
 fn gamma_ln(x: f64) -> f64 {
@@ -1198,5 +1186,25 @@ fn gamma_ln(x: f64) -> f64 {
         }
         let t = z + 7.5;
         0.5 * (2.0 * std::f64::consts::PI).ln() + (z + 0.5) * t.ln() - t + sum.ln()
+    }
+}
+
+#[cfg(test)]
+mod incomplete_beta_regression_tests {
+    use super::*;
+
+    /// Ground truth from `scipy.stats.t.cdf(t, df)` (issue #33). Prior to the fix,
+    /// `student_t_cdf` used a single-term continued-fraction approximation that
+    /// returned e.g. 0.9938 instead of 0.8354 for df=20, t=1.0.
+    #[test]
+    fn student_t_cdf_matches_scipy_ground_truth() {
+        let cases = [(20usize, 0.5, 0.6887), (20, 1.0, 0.8354), (20, 2.0, 0.9704)];
+        for (df, t, expected) in cases {
+            let actual = student_t_cdf(df, t);
+            assert!(
+                (actual - expected).abs() < 1e-3,
+                "df={df} t={t}: expected {expected}, got {actual}"
+            );
+        }
     }
 }
