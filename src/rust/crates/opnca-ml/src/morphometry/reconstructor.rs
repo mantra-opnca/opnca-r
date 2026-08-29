@@ -239,6 +239,18 @@ impl ProfileReconstructor for CohortMorphometryReconstructor {
             }
 
             attribution_reports.push(report);
+            let mut warnings = Vec::new();
+            if mcmc_res.acceptance_rate < 0.10 {
+                warnings.push(format!(
+                    "MCMC posterior acceptance rate {:.1}% is unusually low; posterior draws may be poorly mixed and credible intervals unreliable",
+                    100.0 * mcmc_res.acceptance_rate
+                ));
+            } else if mcmc_res.acceptance_rate > 0.70 {
+                warnings.push(format!(
+                    "MCMC posterior acceptance rate {:.1}% is unusually high; the chain may be under-exploring and credible intervals may be too narrow",
+                    100.0 * mcmc_res.acceptance_rate
+                ));
+            }
             diagnostics.push(ReconstructionDiagnostics {
                 context_points: times.len(),
                 quantifiable_points: concs.iter().filter(|&&c| c > 0.0).count(),
@@ -246,7 +258,7 @@ impl ProfileReconstructor for CohortMorphometryReconstructor {
                 missing_points: obs_mask.iter().filter(|&&o| !o).count(),
                 posterior_latent_sd: Some(self.config.assay_cv),
                 out_of_domain_score: Some((1.0 - mcmc_res.acceptance_rate).max(0.0)),
-                warnings: Vec::new(),
+                warnings,
             });
             mcmc_results.push(mcmc_res);
         }
