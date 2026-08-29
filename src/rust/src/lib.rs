@@ -13,10 +13,6 @@ use opnca_backend_ndarray::NdarrayBackend;
 use opnca_io::input::{self, RawColumns};
 use opnca_io::{gather, metric_id};
 use opnca_likelihood::{CensoredTerminalConfig, LikelihoodCriterion, MultipleImputationConfig};
-use opnca_policy::{
-    BlqPolicy, BlqSubstitution, CompatibilityMode, IntegrationMethod, IntegrationPolicy,
-    MemoryPolicy, MissingnessPolicy, RoutePolicy, TerminalEstimator, TerminalSelectionPolicy,
-};
 use opnca_ml::clean_curve::{reconstruct_clean_curves, CleanCurveConfig};
 use opnca_ml::morphometry::{
     evaluate_feature_attribution, CohortMorphometryConfig, CohortMorphometryReconstructor,
@@ -24,6 +20,10 @@ use opnca_ml::morphometry::{
 };
 use opnca_ml::readout::{model_assisted_nca, ModelAssistedNcaConfig};
 use opnca_ml::reconstruction::{QueryGridPolicy, ReconstructionRequest};
+use opnca_policy::{
+    BlqPolicy, BlqSubstitution, CompatibilityMode, IntegrationMethod, IntegrationPolicy,
+    MemoryPolicy, MissingnessPolicy, RoutePolicy, TerminalEstimator, TerminalSelectionPolicy,
+};
 use opnca_reference_engine::{ReferenceEngine, ReferenceTerminalMode};
 use opnca_tensor_engine::TensorEngine;
 use opnca_types::{Estimand, MetricId, MetricResult, QualityFlag, ResultStatus};
@@ -530,15 +530,9 @@ fn flag_token(f: QualityFlag) -> &'static str {
         QualityFlag::MorphologicalSecondaryExtremumConfirmed => {
             "morphological_secondary_extremum_confirmed"
         }
-        QualityFlag::MorphologicalSpikeRejectedAsNoise => {
-            "morphological_spike_rejected_as_noise"
-        }
-        QualityFlag::MorphologicalInflectionConfirmed => {
-            "morphological_inflection_confirmed"
-        }
-        QualityFlag::MorphologicalVariableLagDetected => {
-            "morphological_variable_lag_detected"
-        }
+        QualityFlag::MorphologicalSpikeRejectedAsNoise => "morphological_spike_rejected_as_noise",
+        QualityFlag::MorphologicalInflectionConfirmed => "morphological_inflection_confirmed",
+        QualityFlag::MorphologicalVariableLagDetected => "morphological_variable_lag_detected",
         QualityFlag::MorphologicalPlateauDetected => "morphological_plateau_detected",
     }
 }
@@ -2067,7 +2061,11 @@ fn rust_morphometry(
         attr_transit_lag.push(attr.diagnostics.absorption.lag_duration);
         attr_plateau.push(attr.diagnostics.has_sustained_plateau);
         attr_inflections.push(attr.diagnostics.log_inflections.len() as i32);
-        attr_spikes_rejected.push(if attr.diagnostics.has_sharp_cusp { 1 } else { 0 });
+        attr_spikes_rejected.push(if attr.diagnostics.has_sharp_cusp {
+            1
+        } else {
+            0
+        });
         attr_second_peaks.push(attr.diagnostics.rebound_humps.len() as i32);
     }
 
@@ -2252,6 +2250,963 @@ fn rust_morphometry(
     )
 }
 
+/// Maps raw (possibly repeated) string subject ids to a stable, first-seen-order
+/// `usize` index -- the `opnca-ml` research modules (C-QTc, dose proportionality,
+/// metabolite/unbound) use a bare `usize` clustering key rather than a string id, the
+/// same simplification `opnca-cli`'s `ml_io` layer makes.
+fn r_subject_index_map(ids: &[String]) -> Vec<usize> {
+    let mut index_of: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    let mut next = 0usize;
+    ids.iter()
+        .map(|id| {
+            *index_of.entry(id.as_str()).or_insert_with(|| {
+                let idx = next;
+                next += 1;
+                idx
+            })
+        })
+        .collect()
+}
+
+/// `opnca_cqt()`'s Rust half: Concentration-QTc (C-QT) modeling (issue #34/CLAUDE.md
+/// "add C-QT ... to the cli and R packages"). `mode` selects the observation schema:
+/// `"observations"` (pre-computed delta_qtc, the base random-intercept/slope model),
+/// `"placebo_pair"` (active+placebo columns subtracted before fitting), or `"joint"`
+/// (pooled active+placebo rows with an explicit `treatment_active` fixed effect).
+#[allow(clippy::too_many_arguments)]
+#[extendr]
+fn rust_cqt(
+    mode: &str,
+    subject_ids: Strings,
+    concentration: Doubles,
+    delta_qtc: Nullable<Doubles>,
+    time: Nullable<Doubles>,
+    treatment_active: Nullable<Logicals>,
+    active_delta_qtc: Nullable<Doubles>,
+    placebo_delta_qtc: Nullable<Doubles>,
+    alpha: f64,
+    target_threshold_ms: f64,
+    random_slope: bool,
+    categorical_time: bool,
+    time_bin_tolerance_hours: f64,
+    therapeutic_cmax: f64,
+    supratherapeutic_cmax: Nullable<f64>,
+    delta_delta_cmax: bool,
+    include_intercept: bool,
+    diagnostics: bool,
+    baseline_qt_ms: Nullable<Doubles>,
+    baseline_rr_ms: Nullable<Doubles>,
+) -> extendr_api::Result<List> {
+    let raw_ids = to_string_vec(&subject_ids);
+    let subject_idx = r_subject_index_map(&raw_ids);
+    let conc = to_f64_vec(&concentration);
+    let time_vec: Option<Vec<f64>> = match &time {
+        Nullable::NotNull(t) => Some(to_f64_vec(t)),
+        Nullable::Null => None,
+    };
+
+    let config = opnca_ml::CqtModelConfig {
+        alpha,
+        target_threshold_ms,
+        random_slope,
+        time_covariate: if categorical_time {
+            opnca_ml::TimeCovariateMode::Categorical {
+                bin_tolerance_hours: time_bin_tolerance_hours,
+            }
+        } else {
+            opnca_ml::TimeCovariateMode::None
+        },
+    };
+
+    let observations: Option<Vec<opnca_ml::CqtObservation>> = match mode {
+        "placebo_pair" => {
+            let active = match &active_delta_qtc {
+                Nullable::NotNull(v) => to_f64_vec(v),
+                Nullable::Null => {
+                    return Err(Error::from(
+                        "active_delta_qtc is required for mode = \"placebo_pair\"",
+                    ))
+                }
+            };
+            let placebo = match &placebo_delta_qtc {
+                Nullable::NotNull(v) => to_f64_vec(v),
+                Nullable::Null => {
+                    return Err(Error::from(
+                        "placebo_delta_qtc is required for mode = \"placebo_pair\"",
+                    ))
+                }
+            };
+            let pairs: Vec<opnca_ml::DeltaDeltaQtcPair> = (0..conc.len())
+                .map(|i| opnca_ml::DeltaDeltaQtcPair {
+                    subject_id: subject_idx[i],
+                    concentration: conc[i],
+                    active_delta_qtc: active[i],
+                    placebo_delta_qtc: placebo[i],
+                    time: time_vec.as_ref().map(|t| t[i]),
+                })
+                .collect();
+            Some(opnca_ml::compute_placebo_corrected_delta_delta(&pairs))
+        }
+        "observations" => {
+            let dqtc = match &delta_qtc {
+                Nullable::NotNull(v) => to_f64_vec(v),
+                Nullable::Null => {
+                    return Err(Error::from(
+                        "delta_qtc is required for mode = \"observations\"",
+                    ))
+                }
+            };
+            Some(
+                (0..conc.len())
+                    .map(|i| opnca_ml::CqtObservation {
+                        subject_id: subject_idx[i],
+                        concentration: conc[i],
+                        delta_qtc: dqtc[i],
+                        time: time_vec.as_ref().map(|t| t[i]),
+                    })
+                    .collect(),
+            )
+        }
+        "joint" => None,
+        other => {
+            return Err(Error::from(format!(
+                "unrecognized mode {other:?} (expected observations, placebo_pair, or joint)"
+            )))
+        }
+    };
+
+    let fit = if mode == "joint" {
+        let dqtc = match &delta_qtc {
+            Nullable::NotNull(v) => to_f64_vec(v),
+            Nullable::Null => {
+                return Err(Error::from("delta_qtc is required for mode = \"joint\""))
+            }
+        };
+        let treat = match &treatment_active {
+            Nullable::NotNull(v) => to_bool_vec(v, "treatment_active")?,
+            Nullable::Null => {
+                return Err(Error::from(
+                    "treatment_active is required for mode = \"joint\"",
+                ))
+            }
+        };
+        let joint_obs: Vec<opnca_ml::CqtJointObservation> = (0..conc.len())
+            .map(|i| opnca_ml::CqtJointObservation {
+                subject_id: subject_idx[i],
+                treatment_active: treat[i],
+                concentration: conc[i],
+                delta_qtc: dqtc[i],
+                time: time_vec.as_ref().map(|t| t[i]),
+            })
+            .collect();
+        opnca_ml::fit_cqt_joint_model(&joint_obs, &config).map_err(Error::from)?
+    } else {
+        opnca_ml::fit_cqt_model(observations.as_ref().expect("built above"), &config)
+            .map_err(Error::from)?
+    };
+
+    let supra_cmax: Option<f64> = nullable_f64(supratherapeutic_cmax);
+    let (therapeutic, supratherapeutic) = if delta_delta_cmax {
+        opnca_ml::evaluate_delta_delta_cmax(
+            &fit,
+            therapeutic_cmax,
+            supra_cmax,
+            &config,
+            include_intercept,
+        )
+    } else {
+        opnca_ml::evaluate_cqt_at_cmax(&fit, therapeutic_cmax, supra_cmax, &config)
+    };
+
+    let diag = if diagnostics && mode != "joint" {
+        let baseline_qtc_vec: Option<Vec<f64>> = match &baseline_qt_ms {
+            Nullable::NotNull(v) => Some(to_f64_vec(v)),
+            Nullable::Null => None,
+        };
+        let baseline_rr_vec: Option<Vec<f64>> = match &baseline_rr_ms {
+            Nullable::NotNull(v) => Some(to_f64_vec(v)),
+            Nullable::Null => None,
+        };
+        Some(
+            opnca_ml::evaluate_cqt_diagnostics(
+                observations.as_ref().expect("built above"),
+                &fit,
+                baseline_qtc_vec.as_deref(),
+                baseline_rr_vec.as_deref(),
+            )
+            .map_err(Error::from)?,
+        )
+    } else {
+        None
+    };
+
+    let fixed_effects_list = List::from_names_and_values(
+        ["name", "estimate"],
+        [
+            Robj::from(fit.fixed_effect_names.clone()),
+            Robj::from(fit.fixed_effect_estimates.clone()),
+        ],
+    )?;
+
+    let mut names = vec![
+        "n_observations",
+        "n_subjects",
+        "intercept",
+        "se_intercept",
+        "slope",
+        "se_slope",
+        "p_value_slope",
+        "sigma_between",
+        "sigma_residual",
+        "r_squared",
+        "residual_df",
+        "random_slope_sd",
+        "random_effect_correlation",
+        "fixed_effects",
+        "therapeutic_concentration",
+        "therapeutic_predicted_delta_qtc",
+        "therapeutic_se",
+        "therapeutic_ci_lower",
+        "therapeutic_ci_upper",
+        "therapeutic_ich_e14_negative",
+    ];
+    let mut values = vec![
+        Robj::from(fit.n_observations as i32),
+        Robj::from(fit.n_subjects as i32),
+        Robj::from(fit.intercept),
+        Robj::from(fit.se_intercept),
+        Robj::from(fit.slope),
+        Robj::from(fit.se_slope),
+        Robj::from(fit.p_value_slope),
+        Robj::from(fit.sigma_between),
+        Robj::from(fit.sigma_residual),
+        Robj::from(fit.r_squared),
+        Robj::from(fit.residual_df as i32),
+        Robj::from(fit.random_slope_sd.unwrap_or(f64::NAN)),
+        Robj::from(fit.random_effect_correlation.unwrap_or(f64::NAN)),
+        Robj::from(fixed_effects_list),
+        Robj::from(therapeutic.concentration),
+        Robj::from(therapeutic.predicted_delta_qtc),
+        Robj::from(therapeutic.se_prediction),
+        Robj::from(therapeutic.ci_lower),
+        Robj::from(therapeutic.ci_upper),
+        Robj::from(therapeutic.ich_e14_negative),
+    ];
+    if let Some(supra) = &supratherapeutic {
+        names.extend([
+            "supratherapeutic_concentration",
+            "supratherapeutic_predicted_delta_qtc",
+            "supratherapeutic_se",
+            "supratherapeutic_ci_lower",
+            "supratherapeutic_ci_upper",
+            "supratherapeutic_ich_e14_negative",
+        ]);
+        values.extend([
+            Robj::from(supra.concentration),
+            Robj::from(supra.predicted_delta_qtc),
+            Robj::from(supra.se_prediction),
+            Robj::from(supra.ci_lower),
+            Robj::from(supra.ci_upper),
+            Robj::from(supra.ich_e14_negative),
+        ]);
+    }
+    if let Some(d) = &diag {
+        names.extend([
+            "linearity_is_linear",
+            "linearity_p_value_curvature",
+            "hysteresis_detected",
+            "hysteresis_p_value",
+            "baseline_adequate_rate_correction",
+            "baseline_p_value",
+        ]);
+        values.extend([
+            Robj::from(d.linearity.is_linear),
+            Robj::from(d.linearity.p_value_curvature),
+            Robj::from(
+                d.hysteresis
+                    .as_ref()
+                    .map(|h| h.hysteresis_detected)
+                    .unwrap_or(false),
+            ),
+            Robj::from(d.hysteresis.as_ref().map(|h| h.p_value).unwrap_or(f64::NAN)),
+            Robj::from(
+                d.baseline_correction
+                    .as_ref()
+                    .map(|b| b.adequate_rate_correction)
+                    .unwrap_or(false),
+            ),
+            Robj::from(
+                d.baseline_correction
+                    .as_ref()
+                    .map(|b| b.p_value)
+                    .unwrap_or(f64::NAN),
+            ),
+        ]);
+    }
+
+    List::from_names_and_values(names, values)
+}
+
+/// `opnca_dose_proportionality()`'s Rust half: the Gough/Smith/Hummel power model,
+/// strict + liberal Hummel decisions, curvature/ANOVA diagnostics, and lack-of-fit
+/// (issue #34/CLAUDE.md "add ... dose-prop ... to the cli and R packages").
+#[allow(clippy::too_many_arguments)]
+#[extendr]
+fn rust_dose_proportionality(
+    subject_ids: Strings,
+    dose: Doubles,
+    metric_value: Doubles,
+    lower_limit: f64,
+    upper_limit: f64,
+    alpha: f64,
+    liberal_lower_limit: f64,
+    liberal_upper_limit: f64,
+    min_dose: Nullable<f64>,
+    max_dose: Nullable<f64>,
+    curvature_tolerance: f64,
+    lack_of_fit_alpha: f64,
+) -> extendr_api::Result<List> {
+    let raw_ids = to_string_vec(&subject_ids);
+    let subject_idx = r_subject_index_map(&raw_ids);
+    let doses = to_f64_vec(&dose);
+    let metrics = to_f64_vec(&metric_value);
+
+    let observations: Vec<opnca_ml::DoseObservation> = (0..doses.len())
+        .map(|i| opnca_ml::DoseObservation {
+            subject_id: subject_idx[i],
+            dose: doses[i],
+            metric_value: metrics[i],
+        })
+        .collect();
+
+    let strict = opnca_ml::HummelCriteria {
+        lower_limit,
+        upper_limit,
+        alpha,
+    };
+    let liberal = opnca_ml::HummelCriteria {
+        lower_limit: liberal_lower_limit,
+        upper_limit: liberal_upper_limit,
+        alpha,
+    };
+    let min_d = nullable_f64(min_dose)
+        .unwrap_or_else(|| doses.iter().cloned().fold(f64::INFINITY, f64::min));
+    let max_d = nullable_f64(max_dose)
+        .unwrap_or_else(|| doses.iter().cloned().fold(f64::NEG_INFINITY, f64::max));
+
+    let summary = opnca_ml::compile_dose_proportionality_csr_summary(
+        &observations,
+        &strict,
+        min_d,
+        max_d,
+        curvature_tolerance,
+        lack_of_fit_alpha,
+    )
+    .map_err(Error::from)?;
+    let liberal_decision =
+        opnca_ml::evaluate_dose_proportionality(&summary.power_model_fit, min_d, max_d, &liberal)
+            .map_err(Error::from)?;
+
+    let fit = &summary.power_model_fit;
+    let decision = &summary.decision;
+
+    let cohorts_list = List::from_names_and_values(
+        [
+            "dose",
+            "n_subjects",
+            "mean_metric",
+            "geometric_mean_metric",
+            "mean_dose_normalized",
+            "sd_dose_normalized",
+            "cv_dose_normalized",
+        ],
+        [
+            Robj::from(
+                summary
+                    .curvature
+                    .cohorts
+                    .iter()
+                    .map(|c| c.dose)
+                    .collect::<Vec<_>>(),
+            ),
+            Robj::from(
+                summary
+                    .curvature
+                    .cohorts
+                    .iter()
+                    .map(|c| c.n_subjects as i32)
+                    .collect::<Vec<_>>(),
+            ),
+            Robj::from(
+                summary
+                    .curvature
+                    .cohorts
+                    .iter()
+                    .map(|c| c.mean_metric)
+                    .collect::<Vec<_>>(),
+            ),
+            Robj::from(
+                summary
+                    .curvature
+                    .cohorts
+                    .iter()
+                    .map(|c| c.geometric_mean_metric)
+                    .collect::<Vec<_>>(),
+            ),
+            Robj::from(
+                summary
+                    .curvature
+                    .cohorts
+                    .iter()
+                    .map(|c| c.mean_dose_normalized)
+                    .collect::<Vec<_>>(),
+            ),
+            Robj::from(
+                summary
+                    .curvature
+                    .cohorts
+                    .iter()
+                    .map(|c| c.sd_dose_normalized)
+                    .collect::<Vec<_>>(),
+            ),
+            Robj::from(
+                summary
+                    .curvature
+                    .cohorts
+                    .iter()
+                    .map(|c| c.cv_dose_normalized)
+                    .collect::<Vec<_>>(),
+            ),
+        ],
+    )?;
+
+    let elasticity_list = List::from_names_and_values(
+        [
+            "dose_start",
+            "dose_end",
+            "dose_ratio",
+            "local_beta",
+            "is_locally_proportional",
+        ],
+        [
+            Robj::from(
+                summary
+                    .curvature
+                    .elasticity_segments
+                    .iter()
+                    .map(|s| s.dose_start)
+                    .collect::<Vec<_>>(),
+            ),
+            Robj::from(
+                summary
+                    .curvature
+                    .elasticity_segments
+                    .iter()
+                    .map(|s| s.dose_end)
+                    .collect::<Vec<_>>(),
+            ),
+            Robj::from(
+                summary
+                    .curvature
+                    .elasticity_segments
+                    .iter()
+                    .map(|s| s.dose_ratio)
+                    .collect::<Vec<_>>(),
+            ),
+            Robj::from(
+                summary
+                    .curvature
+                    .elasticity_segments
+                    .iter()
+                    .map(|s| s.local_beta)
+                    .collect::<Vec<_>>(),
+            ),
+            Robj::from(
+                summary
+                    .curvature
+                    .elasticity_segments
+                    .iter()
+                    .map(|s| s.is_locally_proportional)
+                    .collect::<Vec<_>>(),
+            ),
+        ],
+    )?;
+
+    List::from_names_and_values(
+        [
+            "n_observations",
+            "n_subjects",
+            "se_method",
+            "alpha_intercept",
+            "beta_slope",
+            "se_beta",
+            "ci_beta_lower",
+            "ci_beta_upper",
+            "p_value_slope_one",
+            "r_squared",
+            "sigma_residual",
+            "residual_df",
+            "dose_ratio",
+            "gmr_at_dose_ratio",
+            "gmr_ci_lower",
+            "gmr_ci_upper",
+            "strict_is_dose_proportional",
+            "strict_classification",
+            "liberal_is_dose_proportional",
+            "liberal_classification",
+            "lack_of_fit_f_statistic",
+            "lack_of_fit_p_value",
+            "lack_of_fit_adequate_fit",
+            "curvature_anova_f_stat",
+            "curvature_anova_p_value",
+            "onset_dose_tier",
+            "cohorts",
+            "elasticity_segments",
+        ],
+        [
+            Robj::from(fit.n_observations as i32),
+            Robj::from(fit.n_subjects as i32),
+            Robj::from(format!("{:?}", fit.se_method)),
+            Robj::from(fit.alpha_intercept),
+            Robj::from(fit.beta_slope),
+            Robj::from(fit.se_beta),
+            Robj::from(fit.ci_beta_lower),
+            Robj::from(fit.ci_beta_upper),
+            Robj::from(fit.p_value_slope_one),
+            Robj::from(fit.r_squared),
+            Robj::from(fit.sigma_residual),
+            Robj::from(fit.residual_df as i32),
+            Robj::from(decision.dose_ratio),
+            Robj::from(decision.gmr_at_dose_ratio),
+            Robj::from(decision.gmr_ci_lower),
+            Robj::from(decision.gmr_ci_upper),
+            Robj::from(decision.is_dose_proportional),
+            Robj::from(format!("{:?}", decision.classification)),
+            Robj::from(liberal_decision.is_dose_proportional),
+            Robj::from(format!("{:?}", liberal_decision.classification)),
+            Robj::from(
+                summary
+                    .lack_of_fit
+                    .as_ref()
+                    .map(|l| l.f_statistic)
+                    .unwrap_or(f64::NAN),
+            ),
+            Robj::from(
+                summary
+                    .lack_of_fit
+                    .as_ref()
+                    .map(|l| l.p_value)
+                    .unwrap_or(f64::NAN),
+            ),
+            Robj::from(
+                summary
+                    .lack_of_fit
+                    .as_ref()
+                    .map(|l| l.adequate_fit)
+                    .unwrap_or(false),
+            ),
+            Robj::from(summary.curvature.anova_f_stat),
+            Robj::from(summary.curvature.anova_p_value),
+            Robj::from(summary.curvature.onset_dose_tier.unwrap_or(f64::NAN)),
+            Robj::from(cohorts_list),
+            Robj::from(elasticity_list),
+        ],
+    )
+}
+
+/// `opnca_metabolite()`'s Rust half: metabolite-to-parent MPR + ICH M3(R2)/FDA-MIST
+/// screening, flip-flop kinetics diagnosis, and linear/saturable unbound (fu) exposure
+/// (issue #34/CLAUDE.md "add ... metabolite/unbound ... to the cli and R packages").
+/// `mode` selects which sub-analysis runs: `"ratio"`, `"kinetics"`, `"unbound_linear"`,
+/// or `"unbound_saturable"`.
+#[allow(clippy::too_many_arguments)]
+#[extendr]
+fn rust_metabolite(
+    mode: &str,
+    subject_ids: Strings,
+    parent_auc: Nullable<Doubles>,
+    metabolite_auc: Nullable<Doubles>,
+    parent_cmax: Nullable<Doubles>,
+    metabolite_cmax: Nullable<Doubles>,
+    parent_mw: Nullable<Doubles>,
+    metabolite_mw: Nullable<Doubles>,
+    parent_dose: Nullable<Doubles>,
+    mist: bool,
+    mist_threshold: f64,
+    auc_basis: &str,
+    lambda_z_parent: Nullable<Doubles>,
+    lambda_z_metabolite: Nullable<Doubles>,
+    flip_flop_rel_tol: f64,
+    total_auc: Nullable<Doubles>,
+    total_cmax: Nullable<Doubles>,
+    fu: Nullable<Doubles>,
+    fu_cv_percent: Nullable<Doubles>,
+    fu_n_replicates: Nullable<Doubles>,
+    dose: Nullable<Doubles>,
+    vss: Nullable<Doubles>,
+    time: Nullable<Doubles>,
+    total_concentration: Nullable<Doubles>,
+    kd: Nullable<f64>,
+    bmax: Nullable<f64>,
+    kd_cv_percent: Nullable<f64>,
+    bmax_cv_percent: Nullable<f64>,
+    alpha: f64,
+) -> extendr_api::Result<List> {
+    let raw_ids = to_string_vec(&subject_ids);
+
+    match mode {
+        "ratio" => {
+            let subject_idx = r_subject_index_map(&raw_ids);
+            let p_auc = to_f64_vec(&opnca_nonnull(parent_auc, "parent_auc")?);
+            let m_auc = to_f64_vec(&opnca_nonnull(metabolite_auc, "metabolite_auc")?);
+            let p_cmax = to_f64_vec(&opnca_nonnull(parent_cmax, "parent_cmax")?);
+            let m_cmax = to_f64_vec(&opnca_nonnull(metabolite_cmax, "metabolite_cmax")?);
+            let p_mw = to_f64_vec(&opnca_nonnull(parent_mw, "parent_mw")?);
+            let m_mw = to_f64_vec(&opnca_nonnull(metabolite_mw, "metabolite_mw")?);
+            let p_dose: Option<Vec<f64>> = match &parent_dose {
+                Nullable::NotNull(v) => Some(to_f64_vec(v)),
+                Nullable::Null => None,
+            };
+            let pairs: Vec<opnca_ml::ParentMetabolitePair> = (0..p_auc.len())
+                .map(|i| opnca_ml::ParentMetabolitePair {
+                    subject_id: subject_idx[i],
+                    parent_auc: p_auc[i],
+                    metabolite_auc: m_auc[i],
+                    parent_cmax: p_cmax[i],
+                    metabolite_cmax: m_cmax[i],
+                    parent_mw: p_mw[i],
+                    metabolite_mw: m_mw[i],
+                    parent_dose: p_dose.as_ref().map(|v| v[i]),
+                })
+                .collect();
+            let summary = opnca_ml::compute_metabolite_ratios(&pairs, alpha).map_err(Error::from)?;
+
+            let basis = match auc_basis {
+                "last" => opnca_ml::AucBasis::Last,
+                "inf" => opnca_ml::AucBasis::Inf,
+                _ => opnca_ml::AucBasis::SteadyStateTau,
+            };
+            let mut mist_ids = Vec::new();
+            let mut mist_fractions = Vec::new();
+            let mut mist_flags = Vec::new();
+            let mut cohort_mist: Option<opnca_ml::MistDisproportionateAssessment> = None;
+            if mist {
+                for p in &pairs {
+                    if let Ok(a) = opnca_ml::evaluate_mist_disproportionate_metabolite(
+                        p.parent_auc,
+                        p.metabolite_auc,
+                        mist_threshold,
+                        basis,
+                    ) {
+                        mist_ids.push(raw_ids[p.subject_id.min(raw_ids.len() - 1)].clone());
+                        mist_fractions.push(a.metabolite_fraction_of_total);
+                        mist_flags.push(a.is_disproportionate);
+                    }
+                }
+                let n = pairs.len() as f64;
+                if n > 0.0 {
+                    let mean_p = pairs.iter().map(|p| p.parent_auc).sum::<f64>() / n;
+                    let mean_m = pairs.iter().map(|p| p.metabolite_auc).sum::<f64>() / n;
+                    cohort_mist = opnca_ml::evaluate_mist_disproportionate_metabolite(
+                        mean_p,
+                        mean_m,
+                        mist_threshold,
+                        basis,
+                    )
+                    .ok();
+                }
+            }
+            let mist_list = List::from_names_and_values(
+                ["subject_id", "fraction_of_total", "is_disproportionate"],
+                [
+                    Robj::from(mist_ids),
+                    Robj::from(mist_fractions),
+                    Robj::from(mist_flags),
+                ],
+            )?;
+
+            List::from_names_and_values(
+                [
+                    "n_pairs",
+                    "geometric_mean_mpr_auc",
+                    "mpr_auc_ci_lower",
+                    "mpr_auc_ci_upper",
+                    "geometric_mean_mpr_cmax",
+                    "mpr_cmax_ci_lower",
+                    "mpr_cmax_ci_upper",
+                    "apparent_formation_clearance",
+                    "cohort_mist_fraction_of_total",
+                    "cohort_mist_is_disproportionate",
+                    "per_subject_mist",
+                ],
+                [
+                    Robj::from(summary.n_pairs as i32),
+                    Robj::from(summary.geometric_mean_mpr_auc),
+                    Robj::from(summary.mpr_auc_ci_lower),
+                    Robj::from(summary.mpr_auc_ci_upper),
+                    Robj::from(summary.geometric_mean_mpr_cmax),
+                    Robj::from(summary.mpr_cmax_ci_lower),
+                    Robj::from(summary.mpr_cmax_ci_upper),
+                    Robj::from(summary.apparent_formation_clearance.unwrap_or(f64::NAN)),
+                    Robj::from(
+                        cohort_mist
+                            .as_ref()
+                            .map(|c| c.metabolite_fraction_of_total)
+                            .unwrap_or(f64::NAN),
+                    ),
+                    Robj::from(
+                        cohort_mist
+                            .as_ref()
+                            .map(|c| c.is_disproportionate)
+                            .unwrap_or(false),
+                    ),
+                    Robj::from(mist_list),
+                ],
+            )
+        }
+        "kinetics" => {
+            let lp = to_f64_vec(&opnca_nonnull(lambda_z_parent, "lambda_z_parent")?);
+            let lm = to_f64_vec(&opnca_nonnull(lambda_z_metabolite, "lambda_z_metabolite")?);
+            let mut per_subject_class = Vec::new();
+            let mut per_subject_half_life_p = Vec::new();
+            let mut per_subject_half_life_m = Vec::new();
+            for i in 0..lp.len() {
+                let d = opnca_ml::diagnose_metabolite_kinetics(lp[i], lm[i], flip_flop_rel_tol)
+                    .map_err(Error::from)?;
+                per_subject_class.push(format!("{:?}", d.rate_limiting_kinetics));
+                per_subject_half_life_p.push(d.half_life_parent);
+                per_subject_half_life_m.push(d.half_life_metabolite);
+            }
+            let cohort = opnca_ml::diagnose_cohort_metabolite_kinetics(&lp, &lm, flip_flop_rel_tol).ok();
+
+            List::from_names_and_values(
+                [
+                    "subject_id",
+                    "lambda_z_parent",
+                    "lambda_z_metabolite",
+                    "half_life_parent",
+                    "half_life_metabolite",
+                    "classification",
+                    "mean_lambda_z_parent",
+                    "mean_lambda_z_metabolite",
+                    "paired_t_statistic",
+                    "p_value_equality",
+                    "flip_flop_prevalence",
+                ],
+                [
+                    Robj::from(raw_ids),
+                    Robj::from(lp),
+                    Robj::from(lm),
+                    Robj::from(per_subject_half_life_p),
+                    Robj::from(per_subject_half_life_m),
+                    Robj::from(per_subject_class),
+                    Robj::from(cohort.as_ref().map(|c| c.mean_lambda_z_parent).unwrap_or(f64::NAN)),
+                    Robj::from(
+                        cohort
+                            .as_ref()
+                            .map(|c| c.mean_lambda_z_metabolite)
+                            .unwrap_or(f64::NAN),
+                    ),
+                    Robj::from(cohort.as_ref().map(|c| c.paired_t_statistic).unwrap_or(f64::NAN)),
+                    Robj::from(cohort.as_ref().map(|c| c.p_value_equality).unwrap_or(f64::NAN)),
+                    Robj::from(cohort.as_ref().map(|c| c.flip_flop_prevalence).unwrap_or(f64::NAN)),
+                ],
+            )
+        }
+        "unbound_linear" => {
+            let t_auc = to_f64_vec(&opnca_nonnull(total_auc, "total_auc")?);
+            let t_cmax = to_f64_vec(&opnca_nonnull(total_cmax, "total_cmax")?);
+            let fu_vec = to_f64_vec(&opnca_nonnull(fu, "fu")?);
+            let cv_vec: Option<Vec<f64>> = match &fu_cv_percent {
+                Nullable::NotNull(v) => Some(to_f64_vec(v)),
+                Nullable::Null => None,
+            };
+            let n_vec: Option<Vec<f64>> = match &fu_n_replicates {
+                Nullable::NotNull(v) => Some(to_f64_vec(v)),
+                Nullable::Null => None,
+            };
+            let dose_vec: Option<Vec<f64>> = match &dose {
+                Nullable::NotNull(v) => Some(to_f64_vec(v)),
+                Nullable::Null => None,
+            };
+            let vss_vec: Option<Vec<f64>> = match &vss {
+                Nullable::NotNull(v) => Some(to_f64_vec(v)),
+                Nullable::Null => None,
+            };
+
+            let mut unbound_fraction = Vec::new();
+            let mut unbound_auc = Vec::new();
+            let mut unbound_cmax = Vec::new();
+            let mut ci_lower = Vec::new();
+            let mut ci_upper = Vec::new();
+            for i in 0..t_auc.len() {
+                let d = dose_vec.as_ref().map(|v| v[i]);
+                let v = vss_vec.as_ref().map(|v| v[i]);
+                let has_precision = cv_vec.is_some() && n_vec.is_some();
+                if has_precision {
+                    let fu_measurement = opnca_ml::FuMeasurement {
+                        value: fu_vec[i],
+                        method: opnca_ml::FuAssayMethod::EquilibriumDialysis,
+                        cv_percent: cv_vec.as_ref().map(|v| v[i]),
+                        n_replicates: n_vec.as_ref().map(|v| v[i] as usize),
+                    };
+                    match opnca_ml::compute_constant_unbound_exposure_with_uncertainty(
+                        t_auc[i],
+                        t_cmax[i],
+                        &fu_measurement,
+                        d,
+                        v,
+                        alpha,
+                    ) {
+                        Ok(r) => {
+                            unbound_fraction.push(r.unbound_fraction);
+                            unbound_auc.push(r.unbound_auc);
+                            unbound_cmax.push(r.unbound_cmax);
+                            ci_lower.push(r.unbound_auc_ci_lower);
+                            ci_upper.push(r.unbound_auc_ci_upper);
+                        }
+                        Err(e) => return Err(Error::from(e)),
+                    }
+                } else {
+                    let r = opnca_ml::compute_constant_unbound_exposure(
+                        t_auc[i], t_cmax[i], fu_vec[i], d, v,
+                    )
+                    .map_err(Error::from)?;
+                    unbound_fraction.push(r.unbound_fraction);
+                    unbound_auc.push(r.unbound_auc);
+                    unbound_cmax.push(r.unbound_cmax);
+                    ci_lower.push(f64::NAN);
+                    ci_upper.push(f64::NAN);
+                }
+            }
+
+            List::from_names_and_values(
+                [
+                    "subject_id",
+                    "unbound_fraction",
+                    "unbound_auc",
+                    "unbound_cmax",
+                    "unbound_auc_ci_lower",
+                    "unbound_auc_ci_upper",
+                ],
+                [
+                    Robj::from(raw_ids),
+                    Robj::from(unbound_fraction),
+                    Robj::from(unbound_auc),
+                    Robj::from(unbound_cmax),
+                    Robj::from(ci_lower),
+                    Robj::from(ci_upper),
+                ],
+            )
+        }
+        "unbound_saturable" => {
+            let kd_val = nullable_f64(kd)
+                .ok_or_else(|| Error::from("kd is required for mode = \"unbound_saturable\""))?;
+            let bmax_val = nullable_f64(bmax)
+                .ok_or_else(|| Error::from("bmax is required for mode = \"unbound_saturable\""))?;
+            let params = opnca_ml::LangmuirBindingParameters {
+                kd: kd_val,
+                bmax: bmax_val,
+            };
+            let times = to_f64_vec(&opnca_nonnull(time, "time")?);
+            let concs = to_f64_vec(&opnca_nonnull(total_concentration, "total_concentration")?);
+
+            // Group rows by subject id, preserving first-seen order, mirroring the CLI's ml_io layer.
+            let mut order: Vec<String> = Vec::new();
+            let mut grouped: std::collections::BTreeMap<String, (Vec<f64>, Vec<f64>)> =
+                std::collections::BTreeMap::new();
+            for i in 0..times.len() {
+                let id = raw_ids[i].clone();
+                if !grouped.contains_key(&id) {
+                    order.push(id.clone());
+                }
+                let entry = grouped.entry(id).or_default();
+                entry.0.push(times[i]);
+                entry.1.push(concs[i]);
+            }
+
+            let kd_cv = nullable_f64(kd_cv_percent);
+            let bmax_cv = nullable_f64(bmax_cv_percent);
+
+            let mut out_ids = Vec::new();
+            let mut auc_u = Vec::new();
+            let mut linear_auc_u = Vec::new();
+            let mut bias_pct = Vec::new();
+            let mut cmax_u = Vec::new();
+            let mut d_kd = Vec::new();
+            let mut d_bmax = Vec::new();
+            let mut ci_lower = Vec::new();
+            let mut ci_upper = Vec::new();
+            for id in order {
+                let (t, c) = grouped.get(&id).expect("just inserted");
+                let profile =
+                    opnca_ml::compute_saturable_unbound_profile(t, c, &params).map_err(Error::from)?;
+                let sensitivity = opnca_ml::evaluate_saturable_unbound_sensitivity(t, c, &params)
+                    .map_err(Error::from)?;
+                let uncertainty = match (kd_cv, bmax_cv) {
+                    (Some(kcv), Some(bcv)) => Some(
+                        opnca_ml::propagate_saturable_unbound_uncertainty(
+                            profile.unbound_auc_last,
+                            &sensitivity,
+                            kd_val,
+                            bmax_val,
+                            kcv,
+                            bcv,
+                            alpha,
+                        )
+                        .map_err(Error::from)?,
+                    ),
+                    _ => None,
+                };
+                out_ids.push(id);
+                auc_u.push(profile.unbound_auc_last);
+                linear_auc_u.push(profile.linear_approx_auc);
+                bias_pct.push(profile.saturation_bias_pct);
+                cmax_u.push(profile.unbound_cmax);
+                d_kd.push(sensitivity.d_auc_u_d_kd);
+                d_bmax.push(sensitivity.d_auc_u_d_bmax);
+                ci_lower.push(uncertainty.as_ref().map(|u| u.auc_unbound_ci_lower).unwrap_or(f64::NAN));
+                ci_upper.push(uncertainty.as_ref().map(|u| u.auc_unbound_ci_upper).unwrap_or(f64::NAN));
+            }
+
+            List::from_names_and_values(
+                [
+                    "subject_id",
+                    "unbound_auc_last",
+                    "linear_approx_auc",
+                    "saturation_bias_pct",
+                    "unbound_cmax",
+                    "d_auc_u_d_kd",
+                    "d_auc_u_d_bmax",
+                    "auc_u_ci_lower",
+                    "auc_u_ci_upper",
+                ],
+                [
+                    Robj::from(out_ids),
+                    Robj::from(auc_u),
+                    Robj::from(linear_auc_u),
+                    Robj::from(bias_pct),
+                    Robj::from(cmax_u),
+                    Robj::from(d_kd),
+                    Robj::from(d_bmax),
+                    Robj::from(ci_lower),
+                    Robj::from(ci_upper),
+                ],
+            )
+        }
+        other => Err(Error::from(format!(
+            "unrecognized mode {other:?} (expected ratio, kinetics, unbound_linear, or unbound_saturable)"
+        ))),
+    }
+}
+
+fn opnca_nonnull(x: Nullable<Doubles>, name: &str) -> extendr_api::Result<Doubles> {
+    match x {
+        Nullable::NotNull(v) => Ok(v),
+        Nullable::Null => Err(Error::from(format!("{name} is required for this mode"))),
+    }
+}
+
 // Macro to generate exports.
 // This ensures exported functions are registered with R.
 // See corresponding C code in `entrypoint.c`.
@@ -2264,4 +3219,7 @@ extendr_module! {
     fn rust_bioequivalence;
     fn rust_screen_outliers;
     fn rust_morphometry;
+    fn rust_cqt;
+    fn rust_dose_proportionality;
+    fn rust_metabolite;
 }

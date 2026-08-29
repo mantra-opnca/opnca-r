@@ -40,4 +40,23 @@ rust_screen_outliers <- function(ids, actual_time, concentration, dose, route, z
 
 rust_morphometry <- function(ids, actual_time, nominal_time, concentration, dose, route, infusion_duration, lloq, blq, missing, excluded, base_smoothing_penalty, cohort_feature_relaxation, correlation_length_scale, prior_smoothing_scale, mcmc_step_size, mcmc_draws, assay_cv, spike_z_threshold, cohort_evidence_threshold, blq_penalty_weight, dense_points) .Call(wrap__rust_morphometry, ids, actual_time, nominal_time, concentration, dose, route, infusion_duration, lloq, blq, missing, excluded, base_smoothing_penalty, cohort_feature_relaxation, correlation_length_scale, prior_smoothing_scale, mcmc_step_size, mcmc_draws, assay_cv, spike_z_threshold, cohort_evidence_threshold, blq_penalty_weight, dense_points)
 
+#' `opnca_cqt()`'s Rust half: Concentration-QTc (C-QT) modeling (issue #34/CLAUDE.md
+#' "add C-QT ... to the cli and R packages"). `mode` selects the observation schema:
+#' `"observations"` (pre-computed delta_qtc, the base random-intercept/slope model),
+#' `"placebo_pair"` (active+placebo columns subtracted before fitting), or `"joint"`
+#' (pooled active+placebo rows with an explicit `treatment_active` fixed effect).
+rust_cqt <- function(mode, subject_ids, concentration, delta_qtc, time, treatment_active, active_delta_qtc, placebo_delta_qtc, alpha, target_threshold_ms, random_slope, categorical_time, time_bin_tolerance_hours, therapeutic_cmax, supratherapeutic_cmax, delta_delta_cmax, include_intercept, diagnostics, baseline_qt_ms, baseline_rr_ms) .Call(wrap__rust_cqt, mode, subject_ids, concentration, delta_qtc, time, treatment_active, active_delta_qtc, placebo_delta_qtc, alpha, target_threshold_ms, random_slope, categorical_time, time_bin_tolerance_hours, therapeutic_cmax, supratherapeutic_cmax, delta_delta_cmax, include_intercept, diagnostics, baseline_qt_ms, baseline_rr_ms)
+
+#' `opnca_dose_proportionality()`'s Rust half: the Gough/Smith/Hummel power model,
+#' strict + liberal Hummel decisions, curvature/ANOVA diagnostics, and lack-of-fit
+#' (issue #34/CLAUDE.md "add ... dose-prop ... to the cli and R packages").
+rust_dose_proportionality <- function(subject_ids, dose, metric_value, lower_limit, upper_limit, alpha, liberal_lower_limit, liberal_upper_limit, min_dose, max_dose, curvature_tolerance, lack_of_fit_alpha) .Call(wrap__rust_dose_proportionality, subject_ids, dose, metric_value, lower_limit, upper_limit, alpha, liberal_lower_limit, liberal_upper_limit, min_dose, max_dose, curvature_tolerance, lack_of_fit_alpha)
+
+#' `opnca_metabolite()`'s Rust half: metabolite-to-parent MPR + ICH M3(R2)/FDA-MIST
+#' screening, flip-flop kinetics diagnosis, and linear/saturable unbound (fu) exposure
+#' (issue #34/CLAUDE.md "add ... metabolite/unbound ... to the cli and R packages").
+#' `mode` selects which sub-analysis runs: `"ratio"`, `"kinetics"`, `"unbound_linear"`,
+#' or `"unbound_saturable"`.
+rust_metabolite <- function(mode, subject_ids, parent_auc, metabolite_auc, parent_cmax, metabolite_cmax, parent_mw, metabolite_mw, parent_dose, mist, mist_threshold, auc_basis, lambda_z_parent, lambda_z_metabolite, flip_flop_rel_tol, total_auc, total_cmax, fu, fu_cv_percent, fu_n_replicates, dose, vss, time, total_concentration, kd, bmax, kd_cv_percent, bmax_cv_percent, alpha) .Call(wrap__rust_metabolite, mode, subject_ids, parent_auc, metabolite_auc, parent_cmax, metabolite_cmax, parent_mw, metabolite_mw, parent_dose, mist, mist_threshold, auc_basis, lambda_z_parent, lambda_z_metabolite, flip_flop_rel_tol, total_auc, total_cmax, fu, fu_cv_percent, fu_n_replicates, dose, vss, time, total_concentration, kd, bmax, kd_cv_percent, bmax_cv_percent, alpha)
+
 # nolint end

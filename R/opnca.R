@@ -850,4 +850,407 @@ print.opnca_morphometry <- function(x, ...) {
   invisible(x)
 }
 
+#' Concentration-QTc (C-QT) Modeling
+#'
+#' Fits the regulatory-standard Garnett et al. (2018) white-paper linear
+#' mixed-effects concentration-QTc model (random intercept, optional random
+#' slope, optional categorical nominal-time covariate), evaluates the ICH E14
+#' decision at therapeutic and optional supratherapeutic Cmax, and (by default)
+#' runs linearity/hysteresis/baseline-rate-correction diagnostics.
+#'
+#' `mode = "observations"` (default) expects one row per concentration/QTc
+#' observation with a pre-computed `delta_qtc` (baseline-adjusted change from
+#' baseline, or placebo-corrected double-delta). `mode = "placebo_pair"` instead
+#' expects separate active and placebo columns, time-matched and subtracted
+#' before fitting. `mode = "joint"` fits the alternative pooled active+placebo
+#' model with an explicit `treatment_active` fixed effect (the non-concentration
+#' -mediated "placebo-shift" test) instead of pairwise subtraction; the two are
+#' not numerically equivalent in general. See
+#' `docs/guide/15_regulatory_research_modules.md` for the full comparison and
+#' `opnca cqt --mode raw-qt` / `--mode assay-sensitivity` (CLI-only for now) for
+#' rate-correction-method sensitivity and positive-control assay sensitivity.
+#'
+#' @param data A data frame of concentration-QTc observations.
+#' @param subject Subject identifier column name (default `"SUBJECT_ID"`).
+#' @param concentration Plasma concentration column name (default `"CONCENTRATION"`).
+#' @param delta_qtc Baseline-adjusted (or placebo-corrected) delta-QTc column
+#'   name in ms, used by `mode = "observations"`/`"joint"` (default `"DELTA_QTC"`).
+#' @param time Optional nominal/actual sampling time column name in hours
+#'   (default `"TIME"`); required when `categorical_time = TRUE`.
+#' @param treatment_active Logical treatment-arm column name, used by
+#'   `mode = "joint"` (default `"TREATMENT_ACTIVE"`).
+#' @param active_delta_qtc,placebo_delta_qtc Paired active/placebo delta-QTc
+#'   column names, used by `mode = "placebo_pair"` (defaults
+#'   `"ACTIVE_DELTA_QTC"`/`"PLACEBO_DELTA_QTC"`).
+#' @param mode `"observations"` (default), `"placebo_pair"`, or `"joint"`.
+#' @param alpha Significance level for confidence intervals (default 0.05,
+#'   giving a 90% two-sided CI / 95% one-sided upper bound).
+#' @param target_threshold_ms Regulatory threshold of clinical concern, ms
+#'   (default 10.0 per ICH E14).
+#' @param random_slope Fit a random-intercept-and-slope model via EM instead of
+#'   the base random-intercept-only model (default `FALSE`). Not supported in
+#'   combination with `categorical_time = TRUE`.
+#' @param categorical_time Add categorical nominal-time dummy fixed effects
+#'   (default `FALSE`); the 2018 IQ-CSRC white paper's recommended way to absorb
+#'   diurnal QTc rhythm without biasing the concentration slope.
+#' @param time_bin_tolerance_hours Maximum time gap (hours) for two
+#'   observations to be treated as the same nominal timepoint (default 0.5).
+#' @param therapeutic_cmax Therapeutic geometric-mean Cmax to evaluate the
+#'   fitted model at.
+#' @param supratherapeutic_cmax Optional supratherapeutic Cmax.
+#' @param delta_delta_cmax Evaluate placebo-corrected delta-delta-QTc(C) =
+#'   slope * C instead of the plain fitted line (default `FALSE`).
+#' @param include_intercept When `delta_delta_cmax = TRUE`, include the
+#'   intercept in the prediction (default `FALSE`; `TRUE` is for pre-computed
+#'   delta-delta-QTc data or an active-vs-placebo baseline test).
+#' @param diagnostics Run linearity/hysteresis/baseline-correction diagnostics
+#'   (default `TRUE`; ignored for `mode = "joint"`, whose pooled design isn't
+#'   representable as plain per-observation diagnostics).
+#' @param baseline_qt_ms,baseline_rr_ms Optional baseline QT/RR (or already
+#'   rate-corrected QTc/RR) numeric vectors for the baseline-rate-correction
+#'   adequacy diagnostic.
+#' @return An `opnca_cqt` object: a named list with the fitted model
+#'   (`intercept`, `slope`, `sigma_between`, `sigma_residual`,
+#'   `fixed_effects` data frame, ...), the therapeutic/supratherapeutic
+#'   `CqtPrediction` fields (including `ich_e14_negative`), and diagnostics
+#'   fields when requested.
+#' @export
+opnca_cqt <- function(data,
+                       subject = "SUBJECT_ID",
+                       concentration = "CONCENTRATION",
+                       delta_qtc = "DELTA_QTC",
+                       time = "TIME",
+                       treatment_active = "TREATMENT_ACTIVE",
+                       active_delta_qtc = "ACTIVE_DELTA_QTC",
+                       placebo_delta_qtc = "PLACEBO_DELTA_QTC",
+                       mode = c("observations", "placebo_pair", "joint"),
+                       alpha = 0.05,
+                       target_threshold_ms = 10.0,
+                       random_slope = FALSE,
+                       categorical_time = FALSE,
+                       time_bin_tolerance_hours = 0.5,
+                       therapeutic_cmax,
+                       supratherapeutic_cmax = NULL,
+                       delta_delta_cmax = FALSE,
+                       include_intercept = FALSE,
+                       diagnostics = TRUE,
+                       baseline_qt_ms = NULL,
+                       baseline_rr_ms = NULL) {
+  mode <- match.arg(mode)
+
+  time_vec <- if (!is.null(time) && time %in% names(data)) as.double(data[[time]]) else NULL
+
+  raw_res <- rust_cqt(
+    mode = mode,
+    subject_ids = as.character(data[[subject]]),
+    concentration = as.double(data[[concentration]]),
+    delta_qtc = if (mode %in% c("observations", "joint") && delta_qtc %in% names(data)) as.double(data[[delta_qtc]]) else NULL,
+    time = time_vec,
+    treatment_active = if (mode == "joint") as.logical(data[[treatment_active]]) else NULL,
+    active_delta_qtc = if (mode == "placebo_pair") as.double(data[[active_delta_qtc]]) else NULL,
+    placebo_delta_qtc = if (mode == "placebo_pair") as.double(data[[placebo_delta_qtc]]) else NULL,
+    alpha = as.double(alpha),
+    target_threshold_ms = as.double(target_threshold_ms),
+    random_slope = isTRUE(random_slope),
+    categorical_time = isTRUE(categorical_time),
+    time_bin_tolerance_hours = as.double(time_bin_tolerance_hours),
+    therapeutic_cmax = as.double(therapeutic_cmax),
+    supratherapeutic_cmax = if (is.null(supratherapeutic_cmax)) NULL else as.double(supratherapeutic_cmax),
+    delta_delta_cmax = isTRUE(delta_delta_cmax),
+    include_intercept = isTRUE(include_intercept),
+    diagnostics = isTRUE(diagnostics),
+    baseline_qt_ms = if (is.null(baseline_qt_ms)) NULL else as.double(baseline_qt_ms),
+    baseline_rr_ms = if (is.null(baseline_rr_ms)) NULL else as.double(baseline_rr_ms)
+  )
+  raw_res$fixed_effects <- as.data.frame(raw_res$fixed_effects, stringsAsFactors = FALSE)
+
+  structure(
+    c(raw_res, list(call_args = list(mode = mode, alpha = alpha, target_threshold_ms = target_threshold_ms))),
+    class = "opnca_cqt"
+  )
+}
+
+#' @export
+print.opnca_cqt <- function(x, ...) {
+  cat(sprintf(
+    "<opnca_cqt> mode=%s n=%d (%d subjects)\n",
+    x$call_args$mode, x$n_observations, x$n_subjects
+  ))
+  cat(sprintf(
+    "  slope = %.4f ms/unit (SE %.4f), p = %.4e\n",
+    x$slope, x$se_slope, x$p_value_slope
+  ))
+  cat(sprintf(
+    "  At Cmax=%.4f: predicted %.4f ms, 90%% CI [%.4f, %.4f], ICH E14 negative: %s\n",
+    x$therapeutic_concentration, x$therapeutic_predicted_delta_qtc,
+    x$therapeutic_ci_lower, x$therapeutic_ci_upper,
+    if (isTRUE(x$therapeutic_ich_e14_negative)) "YES" else "NO"
+  ))
+  if (!is.null(x$supratherapeutic_concentration)) {
+    cat(sprintf(
+      "  At Cmax=%.4f: predicted %.4f ms, 90%% CI [%.4f, %.4f], ICH E14 negative: %s\n",
+      x$supratherapeutic_concentration, x$supratherapeutic_predicted_delta_qtc,
+      x$supratherapeutic_ci_lower, x$supratherapeutic_ci_upper,
+      if (isTRUE(x$supratherapeutic_ich_e14_negative)) "YES" else "NO"
+    ))
+  }
+  invisible(x)
+}
+
+#' Dose Proportionality Analysis
+#'
+#' Fits the Gough/Smith/Hummel power model `ln(Y) = alpha + beta * ln(Dose)`,
+#' evaluates both the strict (dose-ratio-dependent) and liberal (Hummel et al.
+#' 2009 exploratory Phase 1, fixed 0.5-2.0) acceptance-region decisions, local
+#' elasticity / non-proportionality-onset curvature diagnostics with a
+#' dose-normalized-exposure ANOVA, and a pure-error lack-of-fit test on the
+#' power model's log-log linearity assumption.
+#'
+#' @param data A data frame with one row per subject x dose observation.
+#' @param subject Subject identifier column name (default `"SUBJECT_ID"`).
+#' @param dose Administered dose column name (default `"DOSE"`).
+#' @param metric_value Exposure metric column name (default `"METRIC_VALUE"`) --
+#'   whatever metric was chosen (Cmax, AUClast, AUCinf); the underlying model is
+#'   metric-agnostic.
+#' @param lower_limit,upper_limit Strict (default Hummel dose-ratio-dependent)
+#'   equivalence bounds (defaults 0.80/1.25).
+#' @param alpha Significance level for the strict decision's confidence
+#'   interval (default 0.05, giving a 90% CI).
+#' @param liberal_lower_limit,liberal_upper_limit Liberal (Hummel et al. 2009
+#'   exploratory Phase 1) fixed acceptance bounds (defaults 0.5/2.0).
+#' @param min_dose,max_dose Dose span the regulatory decision is evaluated over
+#'   (default: observed min/max).
+#' @param curvature_tolerance Local-elasticity "is this segment proportional"
+#'   tolerance, `|beta_k - 1.0|` (default 0.08).
+#' @param lack_of_fit_alpha Lack-of-fit F-test significance level, independent
+#'   of `alpha`'s TOST-style role (default 0.05).
+#' @return An `opnca_dose_proportionality` object: a named list with the power
+#'   model fit (`beta_slope`, `ci_beta_lower`/`ci_beta_upper`, ...), the strict
+#'   and liberal PASS/FAIL decisions (`strict_is_dose_proportional`,
+#'   `liberal_is_dose_proportional`, `gmr_at_dose_ratio`, ...), the lack-of-fit
+#'   test, and `cohorts`/`elasticity_segments` data frames.
+#' @export
+opnca_dose_proportionality <- function(data,
+                                        subject = "SUBJECT_ID",
+                                        dose = "DOSE",
+                                        metric_value = "METRIC_VALUE",
+                                        lower_limit = 0.80,
+                                        upper_limit = 1.25,
+                                        alpha = 0.05,
+                                        liberal_lower_limit = 0.5,
+                                        liberal_upper_limit = 2.0,
+                                        min_dose = NULL,
+                                        max_dose = NULL,
+                                        curvature_tolerance = 0.08,
+                                        lack_of_fit_alpha = 0.05) {
+  raw_res <- rust_dose_proportionality(
+    subject_ids = as.character(data[[subject]]),
+    dose = as.double(data[[dose]]),
+    metric_value = as.double(data[[metric_value]]),
+    lower_limit = as.double(lower_limit),
+    upper_limit = as.double(upper_limit),
+    alpha = as.double(alpha),
+    liberal_lower_limit = as.double(liberal_lower_limit),
+    liberal_upper_limit = as.double(liberal_upper_limit),
+    min_dose = if (is.null(min_dose)) NULL else as.double(min_dose),
+    max_dose = if (is.null(max_dose)) NULL else as.double(max_dose),
+    curvature_tolerance = as.double(curvature_tolerance),
+    lack_of_fit_alpha = as.double(lack_of_fit_alpha)
+  )
+  raw_res$cohorts <- as.data.frame(raw_res$cohorts, stringsAsFactors = FALSE)
+  raw_res$elasticity_segments <- as.data.frame(raw_res$elasticity_segments, stringsAsFactors = FALSE)
+
+  structure(raw_res, class = "opnca_dose_proportionality")
+}
+
+#' @export
+print.opnca_dose_proportionality <- function(x, ...) {
+  cat(sprintf(
+    "<opnca_dose_proportionality> n=%d (%d subjects)\n",
+    x$n_observations, x$n_subjects
+  ))
+  cat(sprintf(
+    "  beta = %.4f (SE %.4f), 90%% CI [%.4f, %.4f], p(beta=1) = %.4e\n",
+    x$beta_slope, x$se_beta, x$ci_beta_lower, x$ci_beta_upper, x$p_value_slope_one
+  ))
+  cat(sprintf(
+    "  Strict (Hummel): %s (%s)   Liberal (0.5-2.0): %s (%s)\n",
+    if (isTRUE(x$strict_is_dose_proportional)) "PASS" else "FAIL", x$strict_classification,
+    if (isTRUE(x$liberal_is_dose_proportional)) "PASS" else "FAIL", x$liberal_classification
+  ))
+  if (!is.na(x$lack_of_fit_f_statistic)) {
+    cat(sprintf(
+      "  Lack-of-fit: F = %.4f, p = %.4e, adequate_fit = %s\n",
+      x$lack_of_fit_f_statistic, x$lack_of_fit_p_value,
+      if (isTRUE(x$lack_of_fit_adequate_fit)) "TRUE" else "FALSE"
+    ))
+  }
+  invisible(x)
+}
+
+#' Metabolite-to-Parent Ratio, MIST Screening, Kinetics, and Unbound Exposure
+#'
+#' Surfaces the full `opnca-ml` metabolite/unbound module: molecular-weight
+#' adjusted metabolite-to-parent exposure ratios (MPR) and apparent formation
+#' clearance (`mode = "ratio"`, with an ICH M3(R2)/FDA-MIST disproportionate
+#' -metabolite screen folded in), flip-flop / rate-limiting kinetics diagnosis
+#' from parent and metabolite terminal rate constants (`mode = "kinetics"`),
+#' linear (constant `fu`) unbound exposure with `fu`-measurement-uncertainty
+#' propagation (`mode = "unbound_linear"`), and saturable (Langmuir 1-site)
+#' time-resolved unbound exposure from a concentration-time profile
+#' (`mode = "unbound_saturable"`).
+#'
+#' @param data A data frame; required columns depend on `mode` (see the
+#'   per-argument descriptions below and
+#'   `docs/guide/15_regulatory_research_modules.md`).
+#' @param subject Subject identifier column name (default `"SUBJECT_ID"`).
+#' @param mode `"ratio"` (default), `"kinetics"`, `"unbound_linear"`, or
+#'   `"unbound_saturable"`.
+#' @param parent_auc,metabolite_auc,parent_cmax,metabolite_cmax,parent_mw,metabolite_mw,parent_dose
+#'   Column names for `mode = "ratio"` (defaults `"PARENT_AUC"`,
+#'   `"METABOLITE_AUC"`, `"PARENT_CMAX"`, `"METABOLITE_CMAX"`, `"PARENT_MW"`,
+#'   `"METABOLITE_MW"`, `"PARENT_DOSE"`; `parent_dose` is optional -- omit it or
+#'   leave the column absent to skip apparent-formation-clearance estimation).
+#' @param mist Also run the ICH M3(R2)/FDA-MIST >10%-of-total-exposure
+#'   disproportionate-metabolite screen, per subject and on cohort mean exposure
+#'   (default `TRUE`).
+#' @param mist_threshold MIST threshold fraction (default 0.10).
+#' @param auc_basis `"steady_state_tau"` (default, the regulatory-defined
+#'   basis), `"last"`, or `"inf"`.
+#' @param lambda_z_parent,lambda_z_metabolite Column names for `mode =
+#'   "kinetics"` (defaults `"LAMBDA_Z_PARENT"`/`"LAMBDA_Z_METABOLITE"`).
+#' @param flip_flop_rel_tol Relative rate-constant difference tolerance below
+#'   which kinetics are classified formation-rate-limited ("flip-flop")
+#'   (default 0.10).
+#' @param total_auc,total_cmax,fu,fu_cv_percent,fu_n_replicates,dose,vss Column
+#'   names for `mode = "unbound_linear"` (defaults `"TOTAL_AUC"`,
+#'   `"TOTAL_CMAX"`, `"FU"`, `"FU_CV_PERCENT"`, `"FU_N_REPLICATES"`, `"DOSE"`,
+#'   `"VSS"`; `fu_cv_percent`/`fu_n_replicates` are optional -- when both are
+#'   present, the unbound-AUC/Cmax 90% CI from `fu` measurement uncertainty is
+#'   also returned).
+#' @param time,total_concentration Column names for `mode =
+#'   "unbound_saturable"` (defaults `"TIME"`/`"TOTAL_CONCENTRATION"`), one
+#'   concentration-time profile per `subject` value.
+#' @param kd,bmax Langmuir 1-site binding parameters (dissociation constant,
+#'   binding capacity), required for `mode = "unbound_saturable"`.
+#' @param kd_cv_percent,bmax_cv_percent Optional Kd/Bmax measurement-precision
+#'   coefficients of variation; when both are given, a delta-method 90% CI for
+#'   saturable unbound AUC is also returned.
+#' @param alpha Significance level for confidence intervals (default 0.05,
+#'   giving 90% CIs).
+#' @return An `opnca_metabolite` object: a named list (or, for
+#'   `mode = "kinetics"`/`"unbound_linear"`/`"unbound_saturable"`, one with
+#'   per-subject vector fields suitable for `as.data.frame()`) with fields
+#'   documented above and in the guide chapter. Regulatory-relevant fields
+#'   (`is_disproportionate`, `classification`, ICH E14/MIST decisions) are
+#'   always included, never silently dropped.
+#' @export
+opnca_metabolite <- function(data,
+                              subject = "SUBJECT_ID",
+                              mode = c("ratio", "kinetics", "unbound_linear", "unbound_saturable"),
+                              parent_auc = "PARENT_AUC",
+                              metabolite_auc = "METABOLITE_AUC",
+                              parent_cmax = "PARENT_CMAX",
+                              metabolite_cmax = "METABOLITE_CMAX",
+                              parent_mw = "PARENT_MW",
+                              metabolite_mw = "METABOLITE_MW",
+                              parent_dose = "PARENT_DOSE",
+                              mist = TRUE,
+                              mist_threshold = 0.10,
+                              auc_basis = c("steady_state_tau", "last", "inf"),
+                              lambda_z_parent = "LAMBDA_Z_PARENT",
+                              lambda_z_metabolite = "LAMBDA_Z_METABOLITE",
+                              flip_flop_rel_tol = 0.10,
+                              total_auc = "TOTAL_AUC",
+                              total_cmax = "TOTAL_CMAX",
+                              fu = "FU",
+                              fu_cv_percent = "FU_CV_PERCENT",
+                              fu_n_replicates = "FU_N_REPLICATES",
+                              dose = "DOSE",
+                              vss = "VSS",
+                              time = "TIME",
+                              total_concentration = "TOTAL_CONCENTRATION",
+                              kd = NULL,
+                              bmax = NULL,
+                              kd_cv_percent = NULL,
+                              bmax_cv_percent = NULL,
+                              alpha = 0.05) {
+  mode <- match.arg(mode)
+  auc_basis <- match.arg(auc_basis)
+  col <- function(name) if (!is.null(name) && name %in% names(data)) as.double(data[[name]]) else NULL
+
+  raw_res <- rust_metabolite(
+    mode = mode,
+    subject_ids = as.character(data[[subject]]),
+    parent_auc = col(parent_auc),
+    metabolite_auc = col(metabolite_auc),
+    parent_cmax = col(parent_cmax),
+    metabolite_cmax = col(metabolite_cmax),
+    parent_mw = col(parent_mw),
+    metabolite_mw = col(metabolite_mw),
+    parent_dose = col(parent_dose),
+    mist = isTRUE(mist),
+    mist_threshold = as.double(mist_threshold),
+    auc_basis = auc_basis,
+    lambda_z_parent = col(lambda_z_parent),
+    lambda_z_metabolite = col(lambda_z_metabolite),
+    flip_flop_rel_tol = as.double(flip_flop_rel_tol),
+    total_auc = col(total_auc),
+    total_cmax = col(total_cmax),
+    fu = col(fu),
+    fu_cv_percent = col(fu_cv_percent),
+    fu_n_replicates = col(fu_n_replicates),
+    dose = col(dose),
+    vss = col(vss),
+    time = col(time),
+    total_concentration = col(total_concentration),
+    kd = if (is.null(kd)) NULL else as.double(kd),
+    bmax = if (is.null(bmax)) NULL else as.double(bmax),
+    kd_cv_percent = if (is.null(kd_cv_percent)) NULL else as.double(kd_cv_percent),
+    bmax_cv_percent = if (is.null(bmax_cv_percent)) NULL else as.double(bmax_cv_percent),
+    alpha = as.double(alpha)
+  )
+  if (mode == "ratio" && !is.null(raw_res$per_subject_mist)) {
+    raw_res$per_subject_mist <- as.data.frame(raw_res$per_subject_mist, stringsAsFactors = FALSE)
+  }
+
+  structure(c(raw_res, list(call_args = list(mode = mode))), class = "opnca_metabolite")
+}
+
+#' @export
+#' @method as.data.frame opnca_metabolite
+as.data.frame.opnca_metabolite <- function(x, ...) {
+  if (x$call_args$mode == "ratio") {
+    x$per_subject_mist
+  } else {
+    as.data.frame(x[setdiff(names(x), "call_args")], stringsAsFactors = FALSE)
+  }
+}
+
+#' @export
+print.opnca_metabolite <- function(x, ...) {
+  mode <- x$call_args$mode
+  cat(sprintf("<opnca_metabolite> mode=%s\n", mode))
+  if (mode == "ratio") {
+    cat(sprintf(
+      "  Geometric mean MPR_AUC = %.4f [%.4f, %.4f]   MPR_Cmax = %.4f [%.4f, %.4f]\n",
+      x$geometric_mean_mpr_auc, x$mpr_auc_ci_lower, x$mpr_auc_ci_upper,
+      x$geometric_mean_mpr_cmax, x$mpr_cmax_ci_lower, x$mpr_cmax_ci_upper
+    ))
+    if (!is.na(x$apparent_formation_clearance)) {
+      cat(sprintf("  Apparent formation clearance = %.4f\n", x$apparent_formation_clearance))
+    }
+    if (!is.na(x$cohort_mist_fraction_of_total)) {
+      cat(sprintf(
+        "  MIST: metabolite = %.1f%% of total exposure, disproportionate = %s\n",
+        x$cohort_mist_fraction_of_total * 100,
+        if (isTRUE(x$cohort_mist_is_disproportionate)) "YES" else "no"
+      ))
+    }
+  } else {
+    print(as.data.frame(x))
+  }
+  invisible(x)
+}
+
 
