@@ -78,11 +78,21 @@ pub use evaluation::{
 };
 pub use geometry::{
     alpha_geodesic_mean, alpha_geodesic_mean_derivatives, compute_natural_gradient,
+    compute_symmetric_eigenvalues, default_candidate_pool, default_fim_calibration_scenarios,
     evaluate_alpha_auc_and_sensitivity, evaluate_bates_watts_curvature,
-    evaluate_fisher_information_matrix, invert_symmetric_metric,
-    optimize_sampling_design_diffeomorphic, optimize_sampling_design_riemannian,
-    AlphaConnectionConfig, BatesWattsDiagnostics, PkManifoldModel, ResidualErrorStructure,
-    SamplingSimplexManifold,
+    evaluate_corpus_fim_analysis, evaluate_fim_diagnostics, evaluate_fisher_information_matrix,
+    extract_nca_anchors, fit_model_natural_gradient, format_cohort_parameter_blocks,
+    format_nlmixr2_block, format_parameter_block, identify_base_model, identify_cohort_base_model,
+    invert_symmetric_metric, optimize_sampling_design_diffeomorphic,
+    optimize_sampling_design_riemannian, provide_robust_initial_estimates, run_fim_calibration,
+    Administration, AdministrationRoute, AlphaConnectionConfig, BaseModelIdentificationReport,
+    BatesWattsDiagnostics, CandidateFitFailure, CohortBaseModelReport, CohortCandidateSupport,
+    CohortParameterSummary, CorpusFimEvaluationReport, DispositionStructure, EhrStructure,
+    EliminationStructure, FimCalibrationAssessment, FimCalibrationConfig, FimCalibrationReport,
+    FimCalibrationScenario, FimDiagnostics, FimProfile, IdentifiabilityStatus, MacroConstants,
+    MechanismSelectionSummary, ModelFitResult, ModelSearchConfig, ModelStructure, NcaAnchors,
+    OralAbsorptionStructure, ParameterTransform, PkManifoldModel, PooledTransitScreening,
+    ResidualErrorStructure, RobustInitialEstimateReport, SamplingDensity, SamplingSimplexManifold,
 };
 pub use metabolite::{
     compute_constant_unbound_exposure, compute_constant_unbound_exposure_with_uncertainty,

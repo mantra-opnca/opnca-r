@@ -255,14 +255,26 @@ fn generate_sphere_grid(dim: usize) -> Vec<Vec<f64>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geometry::natural_gradient::{
+        AdministrationRoute, DispositionStructure, EhrStructure, EliminationStructure,
+        ModelStructure,
+    };
 
     #[test]
     fn linear_clearance_model_has_low_intrinsic_curvature() {
-        let model = PkManifoldModel::OneCompIvBolus {
-            dose: 100.0,
-            cl: 5.0,
-            vc: 20.0,
-        };
+        let model = PkManifoldModel::new(
+            ModelStructure {
+                route: AdministrationRoute::IvBolus,
+                absorption: None,
+                disposition: DispositionStructure::OneCompartment,
+                elimination: EliminationStructure::Linear,
+                ehr: EhrStructure::None,
+            },
+            100.0,
+            None,
+            vec![5.0, 20.0],
+        )
+        .unwrap();
         let times = vec![0.5, 1.0, 2.0, 4.0, 8.0, 12.0, 24.0];
         let diag = evaluate_bates_watts_curvature(&model, &times, 0.05).unwrap();
 
@@ -273,12 +285,19 @@ mod tests {
 
     #[test]
     fn saturable_elimination_exhibits_higher_intrinsic_curvature() {
-        let model = PkManifoldModel::MichaelisMentenElimination {
-            dose: 200.0,
-            vm: 20.0,
-            km: 1.0,
-            vc: 10.0,
-        };
+        let model = PkManifoldModel::new(
+            ModelStructure {
+                route: AdministrationRoute::IvBolus,
+                absorption: None,
+                disposition: DispositionStructure::OneCompartment,
+                elimination: EliminationStructure::MichaelisMenten,
+                ehr: EhrStructure::None,
+            },
+            200.0,
+            None,
+            vec![20.0, 1.0, 10.0],
+        )
+        .unwrap();
         let times = vec![0.25, 0.5, 1.0, 2.0, 4.0, 8.0];
         let diag = evaluate_bates_watts_curvature(&model, &times, 0.2).unwrap();
 

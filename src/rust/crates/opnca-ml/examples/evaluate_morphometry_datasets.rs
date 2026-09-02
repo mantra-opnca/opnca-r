@@ -57,8 +57,18 @@ pub struct DatasetMorphometryReport {
     pub cohort_auc_last_ratio: Option<f64>,
     pub cohort_auc_inf_ratio: Option<f64>,
     pub cohort_log_rmse: f64,
+    /// `CohortMorphometryConfig.base_smoothing_penalty` used for `full_profile_curve`
+    /// (the config default — the "current" reconstruction end users get out of the
+    /// box).
+    pub base_smoothing_penalty: f64,
+    /// A second, more heavily smoothed reconstruction at `smoother_base_smoothing_penalty`
+    /// (3x the default), so end users can see what a smoother curve looks like and
+    /// which knob (`--base-smoothing-penalty`) produces it.
+    pub smoother_base_smoothing_penalty: f64,
+    pub smoother_cohort_log_rmse: f64,
     pub exposures: Vec<ProfileExposureRow>,
     pub full_profile_curve: Vec<FullProfileCurvePoint>,
+    pub smoother_full_profile_curve: Vec<FullProfileCurvePoint>,
     pub feature_attributions: Vec<FeatureAttributionReport>,
 }
 
@@ -107,6 +117,94 @@ fn nca_policy_config() -> ModelAssistedNcaConfig {
     }
 }
 
+/// Reconstructs a dense continuous clean curve (100 uniform points + observed sample
+/// times per profile) at the given `base_smoothing_penalty`, returning the assembled
+/// curve points and the observed-vs-reconstructed log-RMSE. Used to produce two
+/// smoothness levels side by side: the config default (what end users get out of the
+/// box) and a visibly smoother alternative, so a plot can show what tuning
+/// `--base-smoothing-penalty` up actually looks like.
+fn reconstruct_dense_curve(
+    batch: &BatchInput,
+    raw_profiles: &[(Vec<f64>, Vec<f64>)],
+    base_smoothing_penalty: f64,
+) -> Result<(Vec<FullProfileCurvePoint>, f64), Box<dyn std::error::Error>> {
+    let reconstructor = CohortMorphometryReconstructor::new(CohortMorphometryConfig {
+        grid_size: 48,
+        max_eigenmodes: 4,
+        mcmc_draws: 1000,
+        base_smoothing_penalty,
+        ..Default::default()
+    });
+
+    let n_profiles = batch.concentration.dim().0;
+    let mut dense_grids = Vec::with_capacity(n_profiles);
+    for (sample_times, _) in raw_profiles {
+        let t_min = sample_times.first().copied().unwrap_or(0.0);
+        let t_max = sample_times.last().copied().unwrap_or(24.0);
+        let mut grid_p = Vec::new();
+        let n_steps = 100;
+        for i in 0..=n_steps {
+            let t = t_min + (t_max - t_min) * (i as f64) / (n_steps as f64);
+            grid_p.push(t);
+        }
+        for &st in sample_times {
+            if !grid_p.iter().any(|&gt| (gt - st).abs() < 1e-6) {
+                grid_p.push(st);
+            }
+        }
+        grid_p.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        grid_p.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        dense_grids.push(grid_p);
+    }
+    let dense_q_policy = QueryGridPolicy::ExplicitPerProfile { times: dense_grids };
+    let dense_req = ReconstructionRequest::from_batch(batch, &dense_q_policy, 1000, 100, 20260827);
+
+    let clean_config = CleanCurveConfig {
+        draws: 1000,
+        draw_tile_size: 100,
+        seed: 20260827,
+        interval_probability: 0.95,
+    };
+    let clean_output = reconstruct_clean_curves(&reconstructor, &dense_req, &clean_config)?;
+
+    let mut full_profile_curve = Vec::new();
+    let mut log_sq_errs = Vec::new();
+
+    for p in 0..n_profiles {
+        let subject_id = batch.metadata.profile_ids[p].0.clone();
+        let curve = &clean_output.curves[p];
+
+        for pt in &curve.points {
+            if let Some(obs) = pt.observed_concentration {
+                if obs > 0.0 && pt.clean_median > 0.0 {
+                    let diff = obs.ln() - pt.clean_median.ln();
+                    log_sq_errs.push(diff * diff);
+                }
+            }
+
+            full_profile_curve.push(FullProfileCurvePoint {
+                subject: subject_id.clone(),
+                actual_time: pt.actual_time,
+                observed_concentration: pt.observed_concentration,
+                reconstructed_mean: pt.clean_median,
+                reconstructed_interval_lower: pt.clean_lower,
+                reconstructed_interval_upper: pt.clean_upper,
+                contamination_probability: pt.contamination_probability,
+                reliability_weight: pt.reliability_weight,
+                log_residual: pt.log_residual,
+            });
+        }
+    }
+
+    let cohort_log_rmse = if !log_sq_errs.is_empty() {
+        (log_sq_errs.iter().sum::<f64>() / log_sq_errs.len() as f64).sqrt()
+    } else {
+        0.0
+    };
+
+    Ok((full_profile_curve, cohort_log_rmse))
+}
+
 pub fn evaluate_dataset(
     dataset_name: &str,
     batch: &BatchInput,
@@ -145,37 +243,6 @@ pub fn evaluate_dataset(
         let attr = evaluate_feature_attribution(times, concs, &dict, &proj);
         feature_attributions.push(attr);
     }
-
-    // 3. Build dense continuous query grid (100 uniform points + observed sample times)
-    let mut dense_grids = Vec::with_capacity(n_profiles);
-    for (sample_times, _) in &raw_profiles {
-        let t_min = sample_times.first().copied().unwrap_or(0.0);
-        let t_max = sample_times.last().copied().unwrap_or(24.0);
-        let mut grid_p = Vec::new();
-        let n_steps = 100;
-        for i in 0..=n_steps {
-            let t = t_min + (t_max - t_min) * (i as f64) / (n_steps as f64);
-            grid_p.push(t);
-        }
-        for &st in sample_times {
-            if !grid_p.iter().any(|&gt| (gt - st).abs() < 1e-6) {
-                grid_p.push(st);
-            }
-        }
-        grid_p.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        grid_p.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
-        dense_grids.push(grid_p);
-    }
-    let dense_q_policy = QueryGridPolicy::ExplicitPerProfile { times: dense_grids };
-    let dense_req = ReconstructionRequest::from_batch(batch, &dense_q_policy, 1000, 100, 20260827);
-
-    let clean_config = CleanCurveConfig {
-        draws: 1000,
-        draw_tile_size: 100,
-        seed: 20260827,
-        interval_probability: 0.95,
-    };
-    let clean_output = reconstruct_clean_curves(&reconstructor, &dense_req, &clean_config)?;
 
     // 4. Assemble profile exposure rows and compute cohort ratios
     let mut exposures = Vec::new();
@@ -238,41 +305,32 @@ pub fn evaluate_dataset(
         None
     };
 
-    // 5. Assemble full profile curve points and compute log-RMSE
-    let mut full_profile_curve = Vec::new();
-    let mut log_sq_errs = Vec::new();
+    // 5. Assemble full profile curve points at two smoothness levels: the config
+    // default (what end users get out of the box) and a visibly smoother alternative,
+    // so the plots can show both side by side and make the tuning knob explicit.
+    //
+    // 10x the default base_smoothing_penalty was chosen empirically (not derived):
+    // 3x produced a barely-visible difference (the likelihood at the default 10%
+    // assay CV still dominates), while 30x started producing overshoot artifacts
+    // (an exaggerated, shifted peak in some profiles, rather than a rounder one) --
+    // 10x gave a clearly visible, undistorted rounding in most datasets. Raising
+    // assay_cv instead (tried up to 5x) was also considered, since it weakens the
+    // likelihood's pull more sharply than base_smoothing_penalty raises the prior --
+    // but past roughly 3x it produced wide, noisy per-point-median ribbons with
+    // spurious secondary bumps (an artifact of summarizing less-constrained,
+    // higher-variance individual draws pointwise), not a cleanly smoother curve, so
+    // it was not used here. Note the effect size still varies a lot by dataset: on
+    // the small cohorts (Theophylline, Cefamandole, Indomethacin) it's clearly
+    // visible; on Mavoglurant (N=198) it stays subtle even at 10x, because its dense
+    // cohort evidence coverage keeps the confirmation gate saturated near 1.0 almost
+    // everywhere, capping how much the smoothing penalty change can move the curve.
+    let default_base_smoothing_penalty = CohortMorphometryConfig::default().base_smoothing_penalty;
+    let smoother_base_smoothing_penalty = default_base_smoothing_penalty * 10.0;
 
-    for p in 0..n_profiles {
-        let subject_id = batch.metadata.profile_ids[p].0.clone();
-        let curve = &clean_output.curves[p];
-
-        for pt in &curve.points {
-            if let Some(obs) = pt.observed_concentration {
-                if obs > 0.0 && pt.clean_median > 0.0 {
-                    let diff = obs.ln() - pt.clean_median.ln();
-                    log_sq_errs.push(diff * diff);
-                }
-            }
-
-            full_profile_curve.push(FullProfileCurvePoint {
-                subject: subject_id.clone(),
-                actual_time: pt.actual_time,
-                observed_concentration: pt.observed_concentration,
-                reconstructed_mean: pt.clean_median,
-                reconstructed_interval_lower: pt.clean_lower,
-                reconstructed_interval_upper: pt.clean_upper,
-                contamination_probability: pt.contamination_probability,
-                reliability_weight: pt.reliability_weight,
-                log_residual: pt.log_residual,
-            });
-        }
-    }
-
-    let cohort_log_rmse = if !log_sq_errs.is_empty() {
-        (log_sq_errs.iter().sum::<f64>() / log_sq_errs.len() as f64).sqrt()
-    } else {
-        0.0
-    };
+    let (full_profile_curve, cohort_log_rmse) =
+        reconstruct_dense_curve(batch, &raw_profiles, default_base_smoothing_penalty)?;
+    let (smoother_full_profile_curve, smoother_cohort_log_rmse) =
+        reconstruct_dense_curve(batch, &raw_profiles, smoother_base_smoothing_penalty)?;
 
     let report = DatasetMorphometryReport {
         dataset_name: dataset_name.to_string(),
@@ -282,8 +340,12 @@ pub fn evaluate_dataset(
         cohort_auc_last_ratio,
         cohort_auc_inf_ratio,
         cohort_log_rmse,
+        base_smoothing_penalty: default_base_smoothing_penalty,
+        smoother_base_smoothing_penalty,
+        smoother_cohort_log_rmse,
         exposures,
         full_profile_curve,
+        smoother_full_profile_curve,
         feature_attributions,
     };
 
@@ -324,7 +386,13 @@ pub fn evaluate_dataset(
     println!("  Cmax Ratio: {:?}", cohort_cmax_ratio);
     println!("  AUC_last Ratio: {:?}", cohort_auc_last_ratio);
     println!("  AUC_inf Ratio: {:?}", cohort_auc_inf_ratio);
-    println!("  Log-RMSE: {:.4}", cohort_log_rmse);
+    println!(
+        "  Log-RMSE: {:.4} (default base_smoothing_penalty={:.1}); smoother variant {:.4} (base_smoothing_penalty={:.1})",
+        cohort_log_rmse,
+        default_base_smoothing_penalty,
+        smoother_cohort_log_rmse,
+        smoother_base_smoothing_penalty
+    );
     println!("  Artifacts written to: {}", output_dir.display());
 
     Ok(report)

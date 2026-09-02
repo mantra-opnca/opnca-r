@@ -1253,4 +1253,201 @@ print.opnca_metabolite <- function(x, ...) {
   invisible(x)
 }
 
+#' Information-Geometric FIM Diagnostics, Compositional Base Model Identification & IIV Screening
+#'
+#' Evaluates candidate compartmental pharmacokinetic model structures across an information-geometric
+#' Riemannian parameter manifold, ranks candidates via Geometric Information Criterion (GIC), and
+#' performs cohort-level structural synthesis and Cochran's Q / I^2 Inter-Individual Variability (IIV)
+#' screening with initial estimate export (NONMEM, Monolix, Pumas, nlmixr2).
+#'
+#' @param data A data frame containing concentration-time observations.
+#' @param id Column name for subject identifier (default `"USUBJID"`).
+#' @param time Column name for elapsed actual sampling time (default `"ACTUAL_TIME"`).
+#' @param concentration Column name for observed concentration (default `"CONC"`).
+#' @param dose Column name for administered dose (default `"DOSE"`), or a single numeric scalar.
+#' @param route Column name for administration route (`"oral"`, `"iv_bolus"`, `"infusion"`), or a single character string. Default `"ROUTE"`.
+#' @param infusion_duration Column name for fixed IV infusion duration in hours, or a single numeric scalar.
+#' @param lloq Column name for Lower Limit of Quantification (LLOQ), or a single numeric scalar.
+#' @param mode Analysis mode: `"cohort"` (default, whole-cohort structural synthesis and IIV screen), `"profile"` (individual candidate ranking), or `"initial_estimates"` (NCA-anchored initial estimates).
+#' @param error_model Residual error structure: `"lognormal"` (default, lognormal with left-censoring for BLQ/zero), `"additive"`, `"proportional"`, or `"combined"`.
+#' @param sigma Residual standard deviation for lognormal model (default 0.10).
+#' @param sigma_add Additive residual standard deviation (for additive/combined models, default 0.0).
+#' @param sigma_prop Proportional residual standard deviation (for proportional/combined models, default 0.0).
+#' @param target_model Specific candidate model structure filter (e.g. `"1-comp-oral"`, `"2-comp-iv"`, `"1-comp-lag"`, `"savic"`).
+#' @param max_iterations Maximum natural gradient iterations per candidate fit (default 25).
+#' @param tolerance Convergence tolerance for natural gradient flow (default 1e-4).
+#' @param min_coverage Minimum cohort coverage fraction required for a model to be selected (default 0.80).
+#' @param delta_gic Delta-GIC margin for alternative model consideration (default 2.0).
+#' @param iiv_min_subjects Minimum subjects with successful fits for IIV recommendation (default 6).
+#' @param iiv_alpha Cochran's Q test significance level (default 0.05).
+#' @param iiv_min_i_squared Minimum I-squared percentage for IIV recommendation (default 25.0).
+#' @param iiv_min_variability Minimum practical between-subject CV percentage for IIV recommendation (default 10.0).
+#' @param export_ie Whether to generate copy-paste-ready NONMEM, Monolix, Pumas, and nlmixr2 initial estimate blocks (default TRUE).
+#'
+#' @return An object of class `opnca_fim` containing:
+#'   \itemize{
+#'     \item \code{recommended_structure}: Winning cohort or profile model structure.
+#'     \item \code{candidate_support}: Data frame of candidate support across the cohort.
+#'     \item \code{cohort_parameters}: Data frame of population parameter typical values and IIV screening recommendations.
+#'     \item \code{subject_winners}: Data frame of per-subject winning model structures and diagnostics.
+#'     \item \code{initial_estimates}: List containing NONMEM `$THETA`, Monolix `[POPULATION]`, Pumas `@init`, and nlmixr2 `ini({})` syntax blocks.
+#'   }
+#' @export
+opnca_fim <- function(
+    data,
+    id = "USUBJID",
+    time = "ACTUAL_TIME",
+    concentration = "CONC",
+    dose = "DOSE",
+    route = "ROUTE",
+    infusion_duration = NULL,
+    lloq = NULL,
+    mode = c("cohort", "profile", "initial_estimates"),
+    error_model = c("lognormal", "additive", "proportional", "combined"),
+    sigma = 0.10,
+    sigma_add = 0.0,
+    sigma_prop = 0.0,
+    target_model = NULL,
+    max_iterations = 25L,
+    tolerance = 1e-4,
+    min_coverage = 0.80,
+    delta_gic = 2.0,
+    iiv_min_subjects = 6L,
+    iiv_alpha = 0.05,
+    iiv_min_i_squared = 25.0,
+    iiv_min_variability = 10.0,
+    export_ie = TRUE
+) {
+  if (!is.data.frame(data)) {
+    stop("`data` must be a data frame", call. = FALSE)
+  }
+  mode <- match.arg(mode)
+  error_model <- match.arg(error_model)
+
+  n <- nrow(data)
+  col_vec <- function(name_or_val, default_val = NULL, is_num = TRUE) {
+    if (is.null(name_or_val)) {
+      if (is.null(default_val)) return(NULL)
+      name_or_val <- default_val
+    }
+    if (length(name_or_val) == 1L && is.character(name_or_val) && name_or_val %in% names(data)) {
+      data[[name_or_val]]
+    } else if (length(name_or_val) == 1L) {
+      rep(name_or_val, n)
+    } else if (length(name_or_val) == n) {
+      name_or_val
+    } else {
+      stop(sprintf("column or value for %s has invalid length", deparse(substitute(name_or_val))), call. = FALSE)
+    }
+  }
+
+  id_vec <- as.character(col_vec(id, "USUBJID", is_num = FALSE))
+  time_vec <- as.double(col_vec(time, "ACTUAL_TIME", is_num = TRUE))
+  conc_vec <- as.double(col_vec(concentration, "CONC", is_num = TRUE))
+  dose_vec <- as.double(col_vec(dose, "DOSE", is_num = TRUE))
+  route_vec <- as.character(col_vec(route, "ROUTE", is_num = FALSE))
+  
+  tinf_vec <- if (!is.null(infusion_duration)) as.double(col_vec(infusion_duration, is_num = TRUE)) else NULL
+  lloq_vec <- if (!is.null(lloq)) as.double(col_vec(lloq, is_num = TRUE)) else NULL
+
+  raw_res <- rust_fim(
+    ids = id_vec,
+    actual_time = time_vec,
+    concentration = conc_vec,
+    dose = dose_vec,
+    route = route_vec,
+    infusion_duration = tinf_vec,
+    lloq = lloq_vec,
+    mode = mode,
+    error_model = error_model,
+    sigma = as.double(sigma),
+    sigma_add = as.double(sigma_add),
+    sigma_prop = as.double(sigma_prop),
+    target_model = target_model,
+    max_iterations = as.integer(max_iterations),
+    tolerance = as.double(tolerance),
+    min_coverage = as.double(min_coverage),
+    delta_gic = as.double(delta_gic),
+    iiv_min_subjects = as.integer(iiv_min_subjects),
+    iiv_alpha = as.double(iiv_alpha),
+    iiv_min_i_squared = as.double(iiv_min_i_squared),
+    iiv_min_variability = as.double(iiv_min_variability),
+    export_ie = isTRUE(export_ie)
+  )
+
+  if (mode == "cohort") {
+    raw_res$candidate_support <- as.data.frame(raw_res$candidate_support, stringsAsFactors = FALSE)
+    raw_res$cohort_parameters <- as.data.frame(raw_res$cohort_parameters, stringsAsFactors = FALSE)
+    raw_res$subject_winners <- as.data.frame(raw_res$subject_winners, stringsAsFactors = FALSE)
+  } else if (mode == "profile") {
+    raw_res$ranked_candidates <- as.data.frame(raw_res$ranked_candidates, stringsAsFactors = FALSE)
+    raw_res$parameter_estimates <- as.data.frame(raw_res$parameter_estimates, stringsAsFactors = FALSE)
+  } else {
+    raw_res$refined_parameters <- as.data.frame(raw_res$refined_parameters, stringsAsFactors = FALSE)
+  }
+
+  structure(raw_res, class = c("opnca_fim", "list"))
+}
+
+#' @export
+print.opnca_fim <- function(x, ...) {
+  mode <- x$mode
+  cat("========================================================================================\n")
+  if (mode == "cohort") {
+    cat("          FIM COMPOSITIONAL BASE MODEL IDENTIFICATION & COHORT IIV SCREENING\n")
+    cat("========================================================================================\n\n")
+    cat(sprintf("  Subjects in Cohort : %d\n", x$subject_count))
+    cat(sprintf("  Administration     : %s\n", x$route))
+    cat(sprintf("  Recommended Model  : %s\n\n", x$recommended_structure))
+
+    cat("  CANDIDATE MODEL SUPPORT (Top Candidates):\n")
+    supp <- head(x$candidate_support, 10)
+    print(supp, row.names = FALSE)
+    cat("\n")
+
+    cat("  COHORT POPULATION PARAMETERS & IIV RECOMMENDATIONS:\n")
+    params <- x$cohort_parameters[, c("parameter", "typical_value", "ci_lower", "ci_upper", "bsv_pct", "cochran_q", "i_squared_pct", "iiv_recommended")]
+    print(params, row.names = FALSE)
+    cat("\n")
+
+    if (!is.null(x$initial_estimates$nonmem) && nzchar(x$initial_estimates$nonmem)) {
+      cat("  INITIAL ESTIMATE SYNTAX (Cohort Typical Values):\n")
+      cat("  --- nlmixr2 ini Block ---\n")
+      cat(x$initial_estimates$nlmixr2, "\n\n")
+      cat("  --- NONMEM $THETA Block ---\n")
+      cat(x$initial_estimates$nonmem, "\n\n")
+    }
+  } else if (mode == "profile") {
+    cat("              FIM COMPOSITIONAL BASE MODEL IDENTIFICATION (PROFILE)\n")
+    cat("========================================================================================\n\n")
+    cat(sprintf("  Profile ID         : %s\n", x$profile_id))
+    cat(sprintf("  Route              : %s\n", x$route))
+    cat(sprintf("  Dose               : %.2f\n", x$dose))
+    cat(sprintf("  Recommended Model  : %s\n", x$recommended_structure))
+    cat(sprintf("  Rationale          : %s\n\n", x$selection_rationale))
+
+    cat("  RANKED CANDIDATES (Top 5):\n")
+    print(head(x$ranked_candidates, 5), row.names = FALSE)
+    cat("\n")
+
+    cat("  PARAMETER ESTIMATES:\n")
+    print(x$parameter_estimates, row.names = FALSE)
+    cat("\n")
+  } else {
+    cat("           ROBUST INITIAL ESTIMATES & NCA-ANCHORED NATURAL GRADIENT\n")
+    cat("========================================================================================\n\n")
+    cat(sprintf("  Target Structure   : %s\n\n", x$target_structure))
+    cat("  REFINED PARAMETERS:\n")
+    print(x$refined_parameters, row.names = FALSE)
+    cat("\n")
+    cat("  --- nlmixr2 ini Block ---\n")
+    cat(x$nlmixr2_block, "\n\n")
+    cat("  --- NONMEM $THETA Block ---\n")
+    cat(x$nonmem_theta_block, "\n\n")
+  }
+  cat("========================================================================================\n")
+  invisible(x)
+}
+
+
 

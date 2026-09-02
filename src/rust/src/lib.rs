@@ -3200,6 +3200,728 @@ fn rust_metabolite(
     }
 }
 
+fn parse_route_str_r(s: &str) -> Option<opnca_ml::AdministrationRoute> {
+    let lower = s.to_lowercase();
+    if lower.contains("oral")
+        || lower.contains("extravascular")
+        || lower == "po"
+        || lower == "p.o."
+        || lower.contains("tablet")
+        || lower.contains("capsule")
+        || lower.contains("solution")
+    {
+        Some(opnca_ml::AdministrationRoute::Oral)
+    } else if lower.contains("bolus") || lower == "iv" || lower == "i.v." || lower == "iv_bolus" {
+        Some(opnca_ml::AdministrationRoute::IvBolus)
+    } else if lower.contains("infusion") || lower == "iv_infusion" {
+        Some(opnca_ml::AdministrationRoute::Infusion)
+    } else {
+        None
+    }
+}
+
+fn parse_model_structure_r(
+    spec: &str,
+    default_route: opnca_ml::AdministrationRoute,
+) -> extendr_api::Result<opnca_ml::ModelStructure> {
+    let raw = spec.trim().to_lowercase().replace('_', "-");
+    let route = if raw.contains("iv-bolus") || raw.contains("ivbolus") || raw.contains("-iv") {
+        opnca_ml::AdministrationRoute::IvBolus
+    } else if raw.contains("infusion") {
+        opnca_ml::AdministrationRoute::Infusion
+    } else if raw.contains("oral") || raw.contains("extravascular") || raw.contains("-po") {
+        opnca_ml::AdministrationRoute::Oral
+    } else {
+        default_route
+    };
+
+    let disposition = if raw.contains("3-comp") || raw.contains("3c") || raw.contains("three-comp")
+    {
+        opnca_ml::DispositionStructure::ThreeCompartment
+    } else if raw.contains("2-comp") || raw.contains("2c") || raw.contains("two-comp") {
+        opnca_ml::DispositionStructure::TwoCompartment
+    } else {
+        opnca_ml::DispositionStructure::OneCompartment
+    };
+
+    let elimination =
+        if raw.contains("michaelis") || raw.contains("mm") || raw.contains("saturable-elim") {
+            opnca_ml::EliminationStructure::MichaelisMenten
+        } else {
+            opnca_ml::EliminationStructure::Linear
+        };
+
+    let ehr = if raw.contains("ehr") || raw.contains("biliary") || raw.contains("recirc") {
+        opnca_ml::EhrStructure::MassBalancedReservoir
+    } else {
+        opnca_ml::EhrStructure::None
+    };
+
+    let absorption = if route == opnca_ml::AdministrationRoute::Oral {
+        if raw.contains("lag") {
+            Some(opnca_ml::OralAbsorptionStructure::LaggedFirstOrder)
+        } else if raw.contains("parallel") {
+            Some(opnca_ml::OralAbsorptionStructure::ParallelFirstOrder)
+        } else if raw.contains("saturable-abs") || raw.contains("saturable-absorption") {
+            Some(opnca_ml::OralAbsorptionStructure::Saturable)
+        } else if raw.contains("double-peak") || raw.contains("doublepeak") {
+            Some(opnca_ml::OralAbsorptionStructure::DoublePeak)
+        } else if raw.contains("zero-order") || raw.contains("zo") {
+            Some(opnca_ml::OralAbsorptionStructure::ZeroOrder)
+        } else if raw.contains("mixed") {
+            Some(opnca_ml::OralAbsorptionStructure::MixedZeroFirstOrder)
+        } else if raw.contains("transit-1") || raw.contains("1-transit") {
+            Some(opnca_ml::OralAbsorptionStructure::Transit { stages: 1 })
+        } else if raw.contains("transit-2") || raw.contains("2-transit") {
+            Some(opnca_ml::OralAbsorptionStructure::Transit { stages: 2 })
+        } else if raw.contains("transit-3") || raw.contains("3-transit") {
+            Some(opnca_ml::OralAbsorptionStructure::Transit { stages: 3 })
+        } else if raw.contains("transit-4") || raw.contains("4-transit") {
+            Some(opnca_ml::OralAbsorptionStructure::Transit { stages: 4 })
+        } else if raw.contains("savic") || raw.contains("gamma-transit") || raw.contains("gamma") {
+            Some(opnca_ml::OralAbsorptionStructure::SavicGammaTransit)
+        } else {
+            Some(opnca_ml::OralAbsorptionStructure::FirstOrder)
+        }
+    } else {
+        None
+    };
+
+    let structure = opnca_ml::ModelStructure {
+        route,
+        absorption,
+        disposition,
+        elimination,
+        ehr,
+    };
+    structure
+        .validate()
+        .map_err(|e| Error::from(format!("invalid model structure {spec:?}: {e}")))
+}
+
+/// `opnca_fim()`'s Rust half: information-geometric FIM diagnostics,
+/// compositional base model identification, and cohort IIV screening.
+#[allow(clippy::too_many_arguments)]
+#[extendr]
+fn rust_fim(
+    ids: Strings,
+    actual_time: Doubles,
+    concentration: Doubles,
+    dose: Doubles,
+    route: Strings,
+    infusion_duration: Nullable<Doubles>,
+    lloq: Nullable<Doubles>,
+    mode: &str,
+    error_model: &str,
+    sigma: f64,
+    sigma_add: f64,
+    sigma_prop: f64,
+    target_model: Nullable<&str>,
+    max_iterations: i32,
+    tolerance: f64,
+    min_coverage: f64,
+    delta_gic: f64,
+    iiv_min_subjects: i32,
+    iiv_alpha: f64,
+    iiv_min_i_squared: f64,
+    iiv_min_variability: f64,
+    export_ie: bool,
+) -> extendr_api::Result<List> {
+    let ids_vec = to_string_vec(&ids);
+    let times_vec = to_f64_vec(&actual_time);
+    let concs_vec = to_f64_vec(&concentration);
+    let dose_vec = to_f64_vec(&dose);
+    let route_vec = to_string_vec(&route);
+    let tinf_vec = match infusion_duration {
+        Nullable::NotNull(d) => Some(to_f64_vec(&d)),
+        Nullable::Null => None,
+    };
+    let lloq_opt = match lloq {
+        Nullable::NotNull(d) => d.iter().next().map(|v| v.0),
+        Nullable::Null => None,
+    };
+
+    if ids_vec.is_empty() {
+        return Err(Error::from("input dataset is empty"));
+    }
+
+    // Group observations into profiles
+    let mut grouped: std::collections::BTreeMap<
+        String,
+        (
+            Vec<f64>,
+            Vec<f64>,
+            f64,
+            opnca_ml::AdministrationRoute,
+            Option<f64>,
+        ),
+    > = std::collections::BTreeMap::new();
+    let mut subject_order: Vec<String> = Vec::new();
+
+    for i in 0..ids_vec.len() {
+        let id = ids_vec[i].clone();
+        let t = times_vec[i];
+        let c = concs_vec[i];
+        let d = dose_vec[i];
+        let r = parse_route_str_r(&route_vec[i]).unwrap_or(opnca_ml::AdministrationRoute::Oral);
+        let tinf = tinf_vec.as_ref().and_then(|v| v.get(i).copied());
+
+        if !grouped.contains_key(&id) {
+            subject_order.push(id.clone());
+            grouped.insert(id.clone(), (Vec::new(), Vec::new(), d, r, tinf));
+        }
+        let entry = grouped.get_mut(&id).unwrap();
+        entry.0.push(t);
+        entry.1.push(c);
+        if d > 0.0 {
+            entry.2 = d;
+        }
+        if tinf.is_some() && tinf.unwrap() > 0.0 {
+            entry.4 = tinf;
+        }
+    }
+
+    let mut profiles = Vec::with_capacity(subject_order.len());
+    for id in subject_order {
+        let (times, concs, d, r, tinf) = grouped.remove(&id).unwrap();
+        if times.is_empty() {
+            continue;
+        }
+        let mut pairs: Vec<(f64, f64)> = times.into_iter().zip(concs).collect();
+        pairs.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let sorted_times: Vec<f64> = pairs.iter().map(|p| p.0).collect();
+        let sorted_concs: Vec<f64> = pairs.iter().map(|p| p.1).collect();
+
+        let administration = match r {
+            opnca_ml::AdministrationRoute::IvBolus => opnca_ml::Administration::iv_bolus(),
+            opnca_ml::AdministrationRoute::Oral => opnca_ml::Administration::oral(),
+            opnca_ml::AdministrationRoute::Infusion => {
+                let dur = tinf.unwrap_or(1.0);
+                opnca_ml::Administration::infusion(dur).map_err(|e| Error::from(e.to_string()))?
+            }
+        };
+
+        let p = opnca_ml::FimProfile {
+            profile_id: id,
+            times: sorted_times,
+            concentrations: sorted_concs,
+            dose: d,
+            administration,
+        };
+        p.validate().map_err(|e| Error::from(e.to_string()))?;
+        profiles.push(p);
+    }
+
+    if profiles.is_empty() {
+        return Err(Error::from("no valid profiles in dataset"));
+    }
+
+    let default_route = profiles[0].administration.route;
+
+    let error_structure = match error_model.to_lowercase().as_str() {
+        "additive" => opnca_ml::ResidualErrorStructure::Additive { sigma_add },
+        "proportional" => opnca_ml::ResidualErrorStructure::Proportional { sigma_prop },
+        "combined" => opnca_ml::ResidualErrorStructure::Combined {
+            sigma_add,
+            sigma_prop,
+        },
+        _ => opnca_ml::ResidualErrorStructure::LogNormal {
+            sigma_log: sigma,
+            lloq: lloq_opt,
+        },
+    };
+
+    let target_spec = match target_model {
+        Nullable::NotNull(s) if !s.trim().is_empty() => Some(s.trim()),
+        _ => None,
+    };
+
+    let candidate_pool = if let Some(spec) = target_spec {
+        let s = parse_model_structure_r(spec, default_route)?;
+        Some(vec![s])
+    } else {
+        None
+    };
+
+    let search_config = opnca_ml::ModelSearchConfig {
+        error_structure,
+        candidate_pool,
+        max_iterations: max_iterations.max(1) as usize,
+        tolerance,
+        minimum_cohort_coverage: min_coverage,
+        alternative_delta_gic: delta_gic,
+        iiv_minimum_subjects: iiv_min_subjects.max(2) as usize,
+        iiv_heterogeneity_alpha: iiv_alpha,
+        iiv_minimum_i_squared_pct: iiv_min_i_squared,
+        iiv_minimum_practical_variability_pct: iiv_min_variability,
+    };
+
+    match mode {
+        "cohort" => {
+            let report = opnca_ml::identify_cohort_base_model(&profiles, &search_config)
+                .map_err(|e| Error::from(e.to_string()))?;
+
+            let cand_structures: Vec<String> = report
+                .candidate_support
+                .iter()
+                .map(|c| c.structure.to_string())
+                .collect();
+            let cand_eligible: Vec<i32> = report
+                .candidate_support
+                .iter()
+                .map(|c| c.eligible_subjects as i32)
+                .collect();
+            let cand_successful: Vec<i32> = report
+                .candidate_support
+                .iter()
+                .map(|c| c.successful_subjects as i32)
+                .collect();
+            let cand_coverage: Vec<f64> = report
+                .candidate_support
+                .iter()
+                .map(|c| c.coverage)
+                .collect();
+            let cand_mean_dgic: Vec<f64> = report
+                .candidate_support
+                .iter()
+                .map(|c| c.mean_delta_gic)
+                .collect();
+            let cand_med_dgic: Vec<f64> = report
+                .candidate_support
+                .iter()
+                .map(|c| c.median_delta_gic)
+                .collect();
+            let cand_winners: Vec<i32> = report
+                .candidate_support
+                .iter()
+                .map(|c| c.individual_winner_count as i32)
+                .collect();
+
+            let candidate_support_list = List::from_names_and_values(
+                [
+                    "structure",
+                    "eligible_subjects",
+                    "successful_subjects",
+                    "coverage",
+                    "mean_delta_gic",
+                    "median_delta_gic",
+                    "winner_count",
+                ],
+                [
+                    Robj::from(cand_structures),
+                    Robj::from(cand_eligible),
+                    Robj::from(cand_successful),
+                    Robj::from(cand_coverage),
+                    Robj::from(cand_mean_dgic),
+                    Robj::from(cand_med_dgic),
+                    Robj::from(cand_winners),
+                ],
+            );
+
+            let param_names: Vec<String> = report
+                .cohort_parameters
+                .iter()
+                .map(|p| p.name.clone())
+                .collect();
+            let param_transforms: Vec<String> = report
+                .cohort_parameters
+                .iter()
+                .map(|p| p.transform.clone())
+                .collect();
+            let param_typical: Vec<f64> = report
+                .cohort_parameters
+                .iter()
+                .map(|p| p.typical_value)
+                .collect();
+            let param_ci_low: Vec<f64> = report
+                .cohort_parameters
+                .iter()
+                .map(|p| p.confidence_interval_lower)
+                .collect();
+            let param_ci_upp: Vec<f64> = report
+                .cohort_parameters
+                .iter()
+                .map(|p| p.confidence_interval_upper)
+                .collect();
+            let param_bsv: Vec<f64> = report
+                .cohort_parameters
+                .iter()
+                .map(|p| p.iiv_cv_or_relative_spread_pct)
+                .collect();
+            let param_cochran_q: Vec<f64> = report
+                .cohort_parameters
+                .iter()
+                .map(|p| p.cochran_q)
+                .collect();
+            let param_p_val: Vec<f64> = report
+                .cohort_parameters
+                .iter()
+                .map(|p| p.heterogeneity_p_value)
+                .collect();
+            let param_i2: Vec<f64> = report
+                .cohort_parameters
+                .iter()
+                .map(|p| p.i_squared_pct)
+                .collect();
+            let param_iiv_rec: Vec<bool> = report
+                .cohort_parameters
+                .iter()
+                .map(|p| p.iiv_recommended)
+                .collect();
+            let param_reasons: Vec<String> = report
+                .cohort_parameters
+                .iter()
+                .map(|p| p.recommendation_reason.clone())
+                .collect();
+
+            let cohort_parameters_list = List::from_names_and_values(
+                [
+                    "parameter",
+                    "transform",
+                    "typical_value",
+                    "ci_lower",
+                    "ci_upper",
+                    "bsv_pct",
+                    "cochran_q",
+                    "p_value",
+                    "i_squared_pct",
+                    "iiv_recommended",
+                    "recommendation_reason",
+                ],
+                [
+                    Robj::from(param_names),
+                    Robj::from(param_transforms),
+                    Robj::from(param_typical),
+                    Robj::from(param_ci_low),
+                    Robj::from(param_ci_upp),
+                    Robj::from(param_bsv),
+                    Robj::from(param_cochran_q),
+                    Robj::from(param_p_val),
+                    Robj::from(param_i2),
+                    Robj::from(param_iiv_rec),
+                    Robj::from(param_reasons),
+                ],
+            );
+
+            let sub_ids: Vec<String> = report
+                .subject_reports
+                .iter()
+                .map(|s| s.profile_id.clone())
+                .collect();
+            let sub_models: Vec<String> = report
+                .subject_reports
+                .iter()
+                .map(|s| s.recommended_structure.to_string())
+                .collect();
+            let sub_loglik: Vec<f64> = report
+                .subject_reports
+                .iter()
+                .map(|s| s.recommended_fit.log_likelihood)
+                .collect();
+            let sub_aic: Vec<f64> = report
+                .subject_reports
+                .iter()
+                .map(|s| s.recommended_fit.aic)
+                .collect();
+            let sub_bic: Vec<f64> = report
+                .subject_reports
+                .iter()
+                .map(|s| s.recommended_fit.bic)
+                .collect();
+            let sub_gic: Vec<f64> = report
+                .subject_reports
+                .iter()
+                .map(|s| s.recommended_fit.gic)
+                .collect();
+            let sub_cond: Vec<f64> = report
+                .subject_reports
+                .iter()
+                .map(|s| s.recommended_fit.fim_diagnostics.condition_number)
+                .collect();
+            let sub_rse: Vec<f64> = report
+                .subject_reports
+                .iter()
+                .map(|s| s.recommended_fit.fim_diagnostics.max_rse_pct)
+                .collect();
+            let sub_status: Vec<String> = report
+                .subject_reports
+                .iter()
+                .map(|s| {
+                    format!(
+                        "{:?}",
+                        s.recommended_fit.fim_diagnostics.identifiability_status
+                    )
+                })
+                .collect();
+            let sub_conv: Vec<bool> = report
+                .subject_reports
+                .iter()
+                .map(|s| s.recommended_fit.converged)
+                .collect();
+
+            let subject_winners_list = List::from_names_and_values(
+                [
+                    "profile_id",
+                    "recommended_model",
+                    "log_likelihood",
+                    "aic",
+                    "bic",
+                    "gic",
+                    "condition_number",
+                    "max_rse_pct",
+                    "identifiability_status",
+                    "converged",
+                ],
+                [
+                    Robj::from(sub_ids),
+                    Robj::from(sub_models),
+                    Robj::from(sub_loglik),
+                    Robj::from(sub_aic),
+                    Robj::from(sub_bic),
+                    Robj::from(sub_gic),
+                    Robj::from(sub_cond),
+                    Robj::from(sub_rse),
+                    Robj::from(sub_status),
+                    Robj::from(sub_conv),
+                ],
+            );
+
+            let (nonmem, monolix, pumas, nlmixr2) = if export_ie {
+                opnca_ml::format_cohort_parameter_blocks(&report.cohort_parameters)
+            } else {
+                (String::new(), String::new(), String::new(), String::new())
+            };
+
+            let ie_list = List::from_names_and_values(
+                ["nonmem", "monolix", "pumas", "nlmixr2"],
+                [
+                    Robj::from(nonmem),
+                    Robj::from(monolix),
+                    Robj::from(pumas),
+                    Robj::from(nlmixr2),
+                ],
+            );
+
+            List::from_names_and_values(
+                [
+                    "mode",
+                    "recommended_structure",
+                    "route",
+                    "subject_count",
+                    "candidate_support",
+                    "cohort_parameters",
+                    "subject_winners",
+                    "initial_estimates",
+                    "disclaimer",
+                ],
+                [
+                    Robj::from("cohort"),
+                    Robj::from(report.cohort_recommended_structure.to_string()),
+                    Robj::from(report.route.to_string()),
+                    Robj::from(report.subject_count as i32),
+                    candidate_support_list.into_robj(),
+                    cohort_parameters_list.into_robj(),
+                    subject_winners_list.into_robj(),
+                    ie_list.into_robj(),
+                    Robj::from(report.screening_disclaimer),
+                ],
+            )
+        }
+        "profile" => {
+            let report = opnca_ml::identify_base_model(&profiles[0], &search_config)
+                .map_err(|e| Error::from(e.to_string()))?;
+
+            let ranks: Vec<i32> = (1..=report.ranked_candidates.len() as i32).collect();
+            let structures: Vec<String> = report
+                .ranked_candidates
+                .iter()
+                .map(|f| f.structure.to_string())
+                .collect();
+            let deviances: Vec<f64> = report
+                .ranked_candidates
+                .iter()
+                .map(|f| f.objective_deviance)
+                .collect();
+            let residual_ses: Vec<f64> = report
+                .ranked_candidates
+                .iter()
+                .map(|f| f.residual_se)
+                .collect();
+            let log_liks: Vec<f64> = report
+                .ranked_candidates
+                .iter()
+                .map(|f| f.log_likelihood)
+                .collect();
+            let aics: Vec<f64> = report.ranked_candidates.iter().map(|f| f.aic).collect();
+            let bics: Vec<f64> = report.ranked_candidates.iter().map(|f| f.bic).collect();
+            let gics: Vec<f64> = report.ranked_candidates.iter().map(|f| f.gic).collect();
+            let cond_nos: Vec<f64> = report
+                .ranked_candidates
+                .iter()
+                .map(|f| f.fim_diagnostics.condition_number)
+                .collect();
+            let max_rses: Vec<f64> = report
+                .ranked_candidates
+                .iter()
+                .map(|f| f.fim_diagnostics.max_rse_pct)
+                .collect();
+            let statuses: Vec<String> = report
+                .ranked_candidates
+                .iter()
+                .map(|f| format!("{:?}", f.fim_diagnostics.identifiability_status))
+                .collect();
+            let convs: Vec<bool> = report
+                .ranked_candidates
+                .iter()
+                .map(|f| f.converged)
+                .collect();
+
+            let ranked_list = List::from_names_and_values(
+                [
+                    "rank",
+                    "structure",
+                    "deviance",
+                    "residual_se",
+                    "log_likelihood",
+                    "aic",
+                    "bic",
+                    "gic",
+                    "condition_number",
+                    "max_rse_pct",
+                    "identifiability_status",
+                    "converged",
+                ],
+                [
+                    Robj::from(ranks),
+                    Robj::from(structures),
+                    Robj::from(deviances),
+                    Robj::from(residual_ses),
+                    Robj::from(log_liks),
+                    Robj::from(aics),
+                    Robj::from(bics),
+                    Robj::from(gics),
+                    Robj::from(cond_nos),
+                    Robj::from(max_rses),
+                    Robj::from(statuses),
+                    Robj::from(convs),
+                ],
+            );
+
+            let win = &report.recommended_fit;
+            let p_names = win.parameter_names.clone();
+            let p_ests = win.parameter_estimates.clone();
+            let p_ses = win.fim_diagnostics.standard_errors.clone();
+            let p_rses = win.fim_diagnostics.relative_standard_errors_pct.clone();
+
+            let param_list = List::from_names_and_values(
+                ["parameter", "estimate", "standard_error", "rse_pct"],
+                [
+                    Robj::from(p_names),
+                    Robj::from(p_ests),
+                    Robj::from(p_ses),
+                    Robj::from(p_rses),
+                ],
+            );
+
+            List::from_names_and_values(
+                [
+                    "mode",
+                    "profile_id",
+                    "route",
+                    "dose",
+                    "sample_count",
+                    "recommended_structure",
+                    "selection_rationale",
+                    "ranked_candidates",
+                    "parameter_estimates",
+                ],
+                [
+                    Robj::from("profile"),
+                    Robj::from(report.profile_id),
+                    Robj::from(report.administration.route.to_string()),
+                    Robj::from(report.dose),
+                    Robj::from(report.sample_count as i32),
+                    Robj::from(report.recommended_structure.to_string()),
+                    Robj::from(report.selection_rationale),
+                    ranked_list.into_robj(),
+                    param_list.into_robj(),
+                ],
+            )
+        }
+        "initial_estimates" | "initial-estimates" | "ie" => {
+            let target_structure = if let Some(spec) = target_spec {
+                parse_model_structure_r(spec, default_route)?
+            } else {
+                let ident = opnca_ml::identify_base_model(&profiles[0], &search_config)
+                    .map_err(|e| Error::from(e.to_string()))?;
+                ident.recommended_structure
+            };
+
+            let report = opnca_ml::provide_robust_initial_estimates(
+                &profiles[0],
+                target_structure,
+                &search_config,
+            )
+            .map_err(|e| Error::from(e.to_string()))?;
+
+            let anchors_list = List::from_names_and_values(
+                [
+                    "cmax",
+                    "tmax",
+                    "auc_last",
+                    "auc_inf",
+                    "lambda_z",
+                    "cl_anchor",
+                    "vz_anchor",
+                ],
+                [
+                    Robj::from(report.nca_anchors.cmax),
+                    Robj::from(report.nca_anchors.tmax),
+                    Robj::from(report.nca_anchors.auc_last),
+                    Robj::from(report.nca_anchors.auc_inf),
+                    Robj::from(report.nca_anchors.lambda_z),
+                    Robj::from(report.nca_anchors.cl_anchor),
+                    Robj::from(report.nca_anchors.vz_anchor),
+                ],
+            );
+
+            let params_list = List::from_names_and_values(
+                ["parameter", "estimate"],
+                [
+                    Robj::from(report.refined_fit.parameter_names),
+                    Robj::from(report.refined_fit.parameter_estimates),
+                ],
+            );
+
+            List::from_names_and_values(
+                [
+                    "mode",
+                    "target_structure",
+                    "nca_anchors",
+                    "refined_parameters",
+                    "nonmem_theta_block",
+                    "monolix_block",
+                    "pumas_block",
+                    "nlmixr2_block",
+                ],
+                [
+                    Robj::from("initial_estimates"),
+                    Robj::from(report.target_structure.to_string()),
+                    anchors_list.into_robj(),
+                    params_list.into_robj(),
+                    Robj::from(report.nonmem_theta_block),
+                    Robj::from(report.monolix_block),
+                    Robj::from(report.pumas_block),
+                    Robj::from(report.nlmixr2_block),
+                ],
+            )
+        }
+        other => Err(Error::from(format!(
+            "unrecognized mode {other:?} (expected cohort, profile, or initial_estimates)"
+        ))),
+    }
+}
+
 fn opnca_nonnull(x: Nullable<Doubles>, name: &str) -> extendr_api::Result<Doubles> {
     match x {
         Nullable::NotNull(v) => Ok(v),
@@ -3222,4 +3944,5 @@ extendr_module! {
     fn rust_cqt;
     fn rust_dose_proportionality;
     fn rust_metabolite;
+    fn rust_fim;
 }

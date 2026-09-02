@@ -59,4 +59,8 @@ rust_dose_proportionality <- function(subject_ids, dose, metric_value, lower_lim
 #' or `"unbound_saturable"`.
 rust_metabolite <- function(mode, subject_ids, parent_auc, metabolite_auc, parent_cmax, metabolite_cmax, parent_mw, metabolite_mw, parent_dose, mist, mist_threshold, auc_basis, lambda_z_parent, lambda_z_metabolite, flip_flop_rel_tol, total_auc, total_cmax, fu, fu_cv_percent, fu_n_replicates, dose, vss, time, total_concentration, kd, bmax, kd_cv_percent, bmax_cv_percent, alpha) .Call(wrap__rust_metabolite, mode, subject_ids, parent_auc, metabolite_auc, parent_cmax, metabolite_cmax, parent_mw, metabolite_mw, parent_dose, mist, mist_threshold, auc_basis, lambda_z_parent, lambda_z_metabolite, flip_flop_rel_tol, total_auc, total_cmax, fu, fu_cv_percent, fu_n_replicates, dose, vss, time, total_concentration, kd, bmax, kd_cv_percent, bmax_cv_percent, alpha)
 
+#' `opnca_fim()`'s Rust half: information-geometric FIM diagnostics,
+#' compositional base model identification, and cohort IIV screening.
+rust_fim <- function(ids, actual_time, concentration, dose, route, infusion_duration, lloq, mode, error_model, sigma, sigma_add, sigma_prop, target_model, max_iterations, tolerance, min_coverage, delta_gic, iiv_min_subjects, iiv_alpha, iiv_min_i_squared, iiv_min_variability, export_ie) .Call(wrap__rust_fim, ids, actual_time, concentration, dose, route, infusion_duration, lloq, mode, error_model, sigma, sigma_add, sigma_prop, target_model, max_iterations, tolerance, min_coverage, delta_gic, iiv_min_subjects, iiv_alpha, iiv_min_i_squared, iiv_min_variability, export_ie)
+
 # nolint end

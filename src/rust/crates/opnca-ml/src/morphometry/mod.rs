@@ -29,6 +29,7 @@
 //!    preventing artificial boundary artifacts common in unconstrained splines.
 
 pub mod attribution;
+pub mod calibration;
 pub mod features;
 pub mod manifold;
 pub mod mcmc;
@@ -36,6 +37,11 @@ pub mod reconstructor;
 pub mod srvf;
 
 pub use attribution::{evaluate_feature_attribution, FeatureAttributionReport};
+pub use calibration::{
+    run_morphometry_calibration, ExposureCoverageAssessment, MorphometryCalibrationConfig,
+    MorphometryCalibrationReport, MorphometryScenario, MorphometryScenarioAssessment,
+    PointCoverageAssessment,
+};
 pub use features::{
     extract_morphological_features, AbsorptionGeometry, ExtremumFeature, LogSlopeInflection,
     MorphologicalDiagnostics, MorphologicalSpline, PeakSamplePlacement, ReboundHumpFeature,
