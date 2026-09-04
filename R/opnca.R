@@ -633,8 +633,10 @@ print.opnca_be <- function(x, ...) {
 #' Multi-tiered Outlier Screening
 #'
 #' Evaluates observation-level point rules (ZScore, MAD, IQR, Dixon Q, Grubbs, Curvature),
-#' trajectory-level regularized Mahalanobis distance, scalar metric outliers, and
-#' Leave-One-Timepoint-Out (LOTO) leverage.
+#' trajectory-level regularized Mahalanobis distance, scalar metric outliers,
+#' Leave-One-Timepoint-Out (LOTO) leverage, and design-independent cohort bias
+#' sensitivity (how much each observation moves the reported cohort geometric or
+#' arithmetic mean, requiring no crossover design or treatment contrast).
 #'
 #' @param data A data frame of pharmacokinetic observations.
 #' @param id Profile ID column name (default `"USUBJID"`).
@@ -642,10 +644,21 @@ print.opnca_be <- function(x, ...) {
 #' @param concentration Drug concentration column name (default `"CONC"`).
 #' @param dose Administered dose column name (default `"DOSE"`).
 #' @param route Administration route column name (default `"ROUTE"`).
+#' @param lloq_col Optional lower limit of quantification column name.
+#' @param blq_col Optional below-limit-of-quantification logical column name.
+#' @param missing_col Optional missing-observation logical column name.
+#' @param excluded_col Optional analytical-exclusion logical column name.
+#' @param scale Scale for Tier 1/2/3 screening statistics: `"identity"` (default) or
+#'   `"log"`. Under `"log"`, a non-positive (true zero or BLQ) point is excluded from
+#'   that run's fence-fitting rather than logged, and never flagged.
 #' @param rules An [point_outlier_rules()] object configuring statistical thresholds.
 #' @param trajectory_quantile Quantile threshold for trajectory Mahalanobis outlier detection (default 0.90).
 #' @param metrics Character vector of scalar metrics to screen (default `c("auclast", "cmax")`).
 #' @param loto_sensitivity Compute Leave-One-Timepoint-Out (LOTO) sensitivity and derivatives (default `TRUE`).
+#' @param bias_sensitivity Compute design-independent cohort geometric/arithmetic mean
+#'   bias-sensitivity per metric (default `TRUE`). Unlike
+#'   [evaluate_bioequivalence()]'s GMR decision sensitivity, this requires no crossover
+#'   design and works on any batch, including a single-arm cohort.
 #' @param engine Execution engine: `"tensor"` (default) or `"reference"`.
 #' @return An `opnca_outliers` object. Use [as.data.frame.opnca_outliers()] or [summary.opnca_outliers()] to inspect.
 #' @export
@@ -655,12 +668,19 @@ screen_outliers <- function(data,
                             concentration = "CONC",
                             dose = "DOSE",
                             route = "ROUTE",
+                            lloq_col = NULL,
+                            blq_col = NULL,
+                            missing_col = NULL,
+                            excluded_col = NULL,
+                            scale = c("identity", "log"),
                             rules = point_outlier_rules(),
                             trajectory_quantile = 0.90,
                             metrics = c("auclast", "cmax"),
                             loto_sensitivity = TRUE,
+                            bias_sensitivity = TRUE,
                             engine = c("tensor", "reference")) {
   engine <- match.arg(engine)
+  scale <- match.arg(scale)
   if (!inherits(rules, "opnca_outlier_rules")) {
     stop("rules must be constructed with point_outlier_rules()", call. = FALSE)
   }
@@ -671,6 +691,11 @@ screen_outliers <- function(data,
     concentration = as.double(data[[concentration]]),
     dose = as.double(data[[dose]]),
     route = as.character(data[[route]]),
+    lloq = if (is.null(lloq_col)) NULL else as.double(data[[lloq_col]]),
+    blq = if (is.null(blq_col)) NULL else as.logical(data[[blq_col]]),
+    missing = if (is.null(missing_col)) NULL else as.logical(data[[missing_col]]),
+    excluded = if (is.null(excluded_col)) NULL else as.logical(data[[excluded_col]]),
+    scale = scale,
     zscore_threshold = rules$zscore,
     mad_threshold = rules$mad,
     iqr_multiplier = rules$iqr,
@@ -680,6 +705,7 @@ screen_outliers <- function(data,
     trajectory_quantile = as.double(trajectory_quantile),
     metrics = metrics,
     loto_sensitivity = isTRUE(loto_sensitivity),
+    bias_sensitivity = isTRUE(bias_sensitivity),
     engine = engine
   )
 
@@ -689,8 +715,9 @@ screen_outliers <- function(data,
       trajectory_outliers = as.data.frame(raw_res$trajectory_outliers, stringsAsFactors = FALSE),
       metric_outliers = as.data.frame(raw_res$metric_outliers, stringsAsFactors = FALSE),
       sensitivity_leverage = if (length(raw_res$sensitivity_leverage) > 0) as.data.frame(raw_res$sensitivity_leverage, stringsAsFactors = FALSE) else NULL,
+      bias_sensitivity = if (length(raw_res$bias_sensitivity) > 0) as.data.frame(raw_res$bias_sensitivity, stringsAsFactors = FALSE) else NULL,
       call_args = list(
-        engine = engine, trajectory_quantile = trajectory_quantile, metrics = metrics
+        engine = engine, scale = scale, trajectory_quantile = trajectory_quantile, metrics = metrics
       )
     ),
     class = "opnca_outliers"

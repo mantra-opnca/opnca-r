@@ -8,18 +8,37 @@
 
 use ndarray::{Array1, Array2};
 use opnca_types::{
-    BatchInput, CrossoverDeltaOutlierReport, CrossoverDesignSpec, MetricId, MetricOutlierReport,
-    MetricOutlierTrigger, MetricSensitivityReport, ObservationOutlierReport, PointOutlierRule,
-    PointRuleTrigger, ProfileId, TrajectoryOutlierReport,
+    default_mean_kind_for_metric, BatchInput, CohortMeanSensitivityReport,
+    CrossoverDeltaOutlierReport, CrossoverDesignSpec, MeanKind, MetricId, MetricOutlierReport,
+    MetricOutlierTrigger, MetricSensitivityReport, ObservationOutlierReport, OutlierScale,
+    PointOutlierRule, PointRuleTrigger, ProfileId, SampleInfluenceEntry, TrajectoryOutlierReport,
 };
 
 use crate::usable_mask;
+
+/// Transforms a raw concentration/metric value for outlier screening under `scale`.
+/// Returns `None` under `Log` scale for a non-positive value (true zero, or a BLQ point not
+/// already excluded upstream) — such a point cannot be logged and is excluded from that
+/// screening run's fence-fitting rather than corrupting the statistics with `-inf`/`NaN`.
+fn screening_value(raw: f64, scale: OutlierScale) -> Option<f64> {
+    match scale {
+        OutlierScale::Identity => Some(raw),
+        OutlierScale::Log => {
+            if raw > 0.0 {
+                Some(raw.ln())
+            } else {
+                None
+            }
+        }
+    }
+}
 
 /// Screens individual observations across the batch tensor using configured rules.
 #[allow(clippy::manual_range_contains)]
 pub fn screen_observation_outliers(
     batch: &BatchInput,
     rules: &[PointOutlierRule],
+    scale: OutlierScale,
 ) -> Result<ObservationOutlierReport, String> {
     let (n_profiles, n_time) = batch.concentration.dim();
     let usable = usable_mask(batch);
@@ -36,8 +55,10 @@ pub fn screen_observation_outliers(
                     let mut idxs = Vec::new();
                     for p in 0..n_profiles {
                         if usable[[p, t]] {
-                            vals.push(batch.concentration[[p, t]]);
-                            idxs.push(p);
+                            if let Some(v) = screening_value(batch.concentration[[p, t]], scale) {
+                                vals.push(v);
+                                idxs.push(p);
+                            }
                         }
                     }
                     let k = vals.len();
@@ -61,7 +82,7 @@ pub fn screen_observation_outliers(
                                 profile_id: batch.metadata.profile_ids[p].clone(),
                                 time_index: t,
                                 actual_time: batch.actual_time[[p, t]],
-                                concentration: val,
+                                concentration: batch.concentration[[p, t]],
                                 rule: format!("ZScore(threshold={threshold})"),
                                 test_statistic: z,
                                 threshold,
@@ -76,8 +97,10 @@ pub fn screen_observation_outliers(
                     let mut idxs = Vec::new();
                     for p in 0..n_profiles {
                         if usable[[p, t]] {
-                            vals.push(batch.concentration[[p, t]]);
-                            idxs.push(p);
+                            if let Some(v) = screening_value(batch.concentration[[p, t]], scale) {
+                                vals.push(v);
+                                idxs.push(p);
+                            }
                         }
                     }
                     let k = vals.len();
@@ -90,12 +113,12 @@ pub fn screen_observation_outliers(
                     let mut abs_devs: Vec<f64> = sorted.iter().map(|&x| (x - med).abs()).collect();
                     abs_devs.sort_by(|a, b| a.partial_cmp(b).unwrap());
                     let mad = median_slice(&abs_devs);
-                    let scale = 1.4826 * mad;
-                    if scale <= 1e-12 {
+                    let mad_scale = 1.4826 * mad;
+                    if mad_scale <= 1e-12 {
                         continue;
                     }
                     for (&p, &val) in idxs.iter().zip(vals.iter()) {
-                        let z = (val - med).abs() / scale;
+                        let z = (val - med).abs() / mad_scale;
                         test_statistics[[p, t]] = test_statistics[[p, t]].max(z);
                         if z > threshold {
                             flagged_mask[[p, t]] = true;
@@ -104,7 +127,7 @@ pub fn screen_observation_outliers(
                                 profile_id: batch.metadata.profile_ids[p].clone(),
                                 time_index: t,
                                 actual_time: batch.actual_time[[p, t]],
-                                concentration: val,
+                                concentration: batch.concentration[[p, t]],
                                 rule: format!("RobustMad(threshold={threshold})"),
                                 test_statistic: z,
                                 threshold,
@@ -119,8 +142,10 @@ pub fn screen_observation_outliers(
                     let mut idxs = Vec::new();
                     for p in 0..n_profiles {
                         if usable[[p, t]] {
-                            vals.push(batch.concentration[[p, t]]);
-                            idxs.push(p);
+                            if let Some(v) = screening_value(batch.concentration[[p, t]], scale) {
+                                vals.push(v);
+                                idxs.push(p);
+                            }
                         }
                     }
                     let k = vals.len();
@@ -153,7 +178,7 @@ pub fn screen_observation_outliers(
                                 profile_id: batch.metadata.profile_ids[p].clone(),
                                 time_index: t,
                                 actual_time: batch.actual_time[[p, t]],
-                                concentration: val,
+                                concentration: batch.concentration[[p, t]],
                                 rule: format!("TukeyIqr(multiplier={multiplier})"),
                                 test_statistic: dev,
                                 threshold: multiplier,
@@ -164,26 +189,30 @@ pub fn screen_observation_outliers(
             }
             PointOutlierRule::DixonsQ { alpha } => {
                 for t in 0..n_time {
-                    let mut pairs: Vec<(usize, f64)> = Vec::new();
+                    // (profile_index, raw_concentration, screening_value)
+                    let mut pairs: Vec<(usize, f64, f64)> = Vec::new();
                     for p in 0..n_profiles {
                         if usable[[p, t]] {
-                            pairs.push((p, batch.concentration[[p, t]]));
+                            let raw = batch.concentration[[p, t]];
+                            if let Some(v) = screening_value(raw, scale) {
+                                pairs.push((p, raw, v));
+                            }
                         }
                     }
                     let k = pairs.len();
                     if k < 3 || k > 30 {
                         continue;
                     }
-                    pairs.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
-                    let range = pairs[k - 1].1 - pairs[0].1;
+                    pairs.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());
+                    let range = pairs[k - 1].2 - pairs[0].2;
                     if range <= 1e-12 {
                         continue;
                     }
                     let q_crit = dixon_q_critical_value(k, alpha);
 
                     // Check upper endpoint
-                    let q_high = (pairs[k - 1].1 - pairs[k - 2].1) / range;
-                    let (p_high, val_high) = pairs[k - 1];
+                    let q_high = (pairs[k - 1].2 - pairs[k - 2].2) / range;
+                    let (p_high, raw_high, _) = pairs[k - 1];
                     test_statistics[[p_high, t]] = test_statistics[[p_high, t]].max(q_high);
                     if q_high > q_crit {
                         flagged_mask[[p_high, t]] = true;
@@ -192,7 +221,7 @@ pub fn screen_observation_outliers(
                             profile_id: batch.metadata.profile_ids[p_high].clone(),
                             time_index: t,
                             actual_time: batch.actual_time[[p_high, t]],
-                            concentration: val_high,
+                            concentration: raw_high,
                             rule: format!("DixonsQ(alpha={alpha})"),
                             test_statistic: q_high,
                             threshold: q_crit,
@@ -200,8 +229,8 @@ pub fn screen_observation_outliers(
                     }
 
                     // Check lower endpoint
-                    let q_low = (pairs[1].1 - pairs[0].1) / range;
-                    let (p_low, val_low) = pairs[0];
+                    let q_low = (pairs[1].2 - pairs[0].2) / range;
+                    let (p_low, raw_low, _) = pairs[0];
                     test_statistics[[p_low, t]] = test_statistics[[p_low, t]].max(q_low);
                     if q_low > q_crit {
                         flagged_mask[[p_low, t]] = true;
@@ -210,7 +239,7 @@ pub fn screen_observation_outliers(
                             profile_id: batch.metadata.profile_ids[p_low].clone(),
                             time_index: t,
                             actual_time: batch.actual_time[[p_low, t]],
-                            concentration: val_low,
+                            concentration: raw_low,
                             rule: format!("DixonsQ(alpha={alpha})"),
                             test_statistic: q_low,
                             threshold: q_crit,
@@ -224,8 +253,10 @@ pub fn screen_observation_outliers(
                     let mut idxs = Vec::new();
                     for p in 0..n_profiles {
                         if usable[[p, t]] {
-                            vals.push(batch.concentration[[p, t]]);
-                            idxs.push(p);
+                            if let Some(v) = screening_value(batch.concentration[[p, t]], scale) {
+                                vals.push(v);
+                                idxs.push(p);
+                            }
                         }
                     }
                     let k = vals.len();
@@ -250,7 +281,7 @@ pub fn screen_observation_outliers(
                                 profile_id: batch.metadata.profile_ids[p].clone(),
                                 time_index: t,
                                 actual_time: batch.actual_time[[p, t]],
-                                concentration: val,
+                                concentration: batch.concentration[[p, t]],
                                 rule: format!("Grubbs(alpha={alpha})"),
                                 test_statistic: g,
                                 threshold: g_crit,
@@ -267,27 +298,32 @@ pub fn screen_observation_outliers(
                             let t_curr = batch.actual_time[[p, t]];
                             let t_next = batch.actual_time[[p, t + 1]];
                             let dt = t_next - t_prev;
-                            if dt > 1e-6 {
-                                let c_prev = batch.concentration[[p, t - 1]];
-                                let c_curr = batch.concentration[[p, t]];
-                                let c_next = batch.concentration[[p, t + 1]];
-                                let second_diff = (c_next - 2.0 * c_curr + c_prev).abs();
-                                let curvature = second_diff / (0.5 * dt).powi(2);
-                                test_statistics[[p, t]] = test_statistics[[p, t]].max(curvature);
-                                if curvature > max_curvature {
-                                    flagged_mask[[p, t]] = true;
-                                    triggers.push(PointRuleTrigger {
-                                        profile_index: p,
-                                        profile_id: batch.metadata.profile_ids[p].clone(),
-                                        time_index: t,
-                                        actual_time: t_curr,
-                                        concentration: c_curr,
-                                        rule: format!(
-                                            "KineticCurvature(max_curvature={max_curvature})"
-                                        ),
-                                        test_statistic: curvature,
-                                        threshold: max_curvature,
-                                    });
+                            let sv_prev = screening_value(batch.concentration[[p, t - 1]], scale);
+                            let sv_curr = screening_value(batch.concentration[[p, t]], scale);
+                            let sv_next = screening_value(batch.concentration[[p, t + 1]], scale);
+                            if let (Some(c_prev), Some(c_curr), Some(c_next)) =
+                                (sv_prev, sv_curr, sv_next)
+                            {
+                                if dt > 1e-6 {
+                                    let second_diff = (c_next - 2.0 * c_curr + c_prev).abs();
+                                    let curvature = second_diff / (0.5 * dt).powi(2);
+                                    test_statistics[[p, t]] =
+                                        test_statistics[[p, t]].max(curvature);
+                                    if curvature > max_curvature {
+                                        flagged_mask[[p, t]] = true;
+                                        triggers.push(PointRuleTrigger {
+                                            profile_index: p,
+                                            profile_id: batch.metadata.profile_ids[p].clone(),
+                                            time_index: t,
+                                            actual_time: t_curr,
+                                            concentration: batch.concentration[[p, t]],
+                                            rule: format!(
+                                                "KineticCurvature(max_curvature={max_curvature})"
+                                            ),
+                                            test_statistic: curvature,
+                                            threshold: max_curvature,
+                                        });
+                                    }
                                 }
                             }
                         }
@@ -313,12 +349,30 @@ pub fn screen_observation_outliers(
 pub fn detect_trajectory_outliers(
     batch: &BatchInput,
     threshold_quantile: f64,
+    scale: OutlierScale,
 ) -> Result<TrajectoryOutlierReport, String> {
     let (n_profiles, n_time) = batch.concentration.dim();
     if n_profiles < 3 {
         return Err("trajectory outlier detection requires at least 3 profiles".into());
     }
-    let usable = usable_mask(batch);
+    let base_usable = usable_mask(batch);
+
+    // Points that pass `usable_mask` but can't be transformed under `scale` (a true zero
+    // under Log) are excluded here too: `screened[[p,t]] = 0.0` and `usable[[p,t]] = false`,
+    // so they contribute no deviation to the trajectory mean/covariance, matching how an
+    // ordinarily-unusable point is already treated.
+    let mut usable = Array2::<bool>::from_elem((n_profiles, n_time), false);
+    let mut screened = Array2::<f64>::zeros((n_profiles, n_time));
+    for p in 0..n_profiles {
+        for t in 0..n_time {
+            if base_usable[[p, t]] {
+                if let Some(v) = screening_value(batch.concentration[[p, t]], scale) {
+                    usable[[p, t]] = true;
+                    screened[[p, t]] = v;
+                }
+            }
+        }
+    }
 
     // Compute mean trajectory
     let mut mean_traj = Array1::<f64>::zeros(n_time);
@@ -326,7 +380,7 @@ pub fn detect_trajectory_outliers(
     for p in 0..n_profiles {
         for t in 0..n_time {
             if usable[[p, t]] {
-                mean_traj[t] += batch.concentration[[p, t]];
+                mean_traj[t] += screened[[p, t]];
                 count_traj[t] += 1.0;
             }
         }
@@ -346,12 +400,12 @@ pub fn detect_trajectory_outliers(
             if !usable[[p, t1]] {
                 continue;
             }
-            let dev1 = batch.concentration[[p, t1]] - mean_traj[t1];
+            let dev1 = screened[[p, t1]] - mean_traj[t1];
             for t2 in 0..n_time {
                 if !usable[[p, t2]] {
                     continue;
                 }
-                let dev2 = batch.concentration[[p, t2]] - mean_traj[t2];
+                let dev2 = screened[[p, t2]] - mean_traj[t2];
                 cov[[t1, t2]] += dev1 * dev2;
                 pair_counts[[t1, t2]] += 1.0;
             }
@@ -381,7 +435,7 @@ pub fn detect_trajectory_outliers(
         let mut dev = Array1::<f64>::zeros(n_time);
         for t in 0..n_time {
             if usable[[p, t]] {
-                dev[t] = batch.concentration[[p, t]] - mean_traj[t];
+                dev[t] = screened[[p, t]] - mean_traj[t];
             }
         }
         let mut d2 = 0.0;
@@ -634,33 +688,50 @@ fn invert_matrix(mat: &Array2<f64>) -> Result<Array2<f64>, String> {
 }
 
 /// Screens scalar metric values across subjects for statistical outliers.
+///
+/// Under [`OutlierScale::Log`], `clean_mean`/`clean_sd` are computed on `ln(value)` (so
+/// `clean_mean.exp()` recovers the geometric mean); a non-positive metric value (e.g. an
+/// all-BLQ subject's AUC of `0.0`) cannot be logged and is excluded from fence-fitting for
+/// that run, never flagged.
 pub fn screen_metric_outliers(
     metric_values: &[f64],
     profile_ids: &[ProfileId],
     metric: MetricId,
     rules: &[PointOutlierRule],
+    scale: OutlierScale,
 ) -> Result<MetricOutlierReport, String> {
-    let n = metric_values.len();
-    if n == 0 {
+    if metric_values.is_empty() {
         return Err("metric_values slice cannot be empty".into());
     }
+
+    // orig_idx[k] maps the k-th screened (transformed) value back to its position in
+    // `metric_values`/`profile_ids`, so triggers can report the raw metric value.
+    let mut orig_idx: Vec<usize> = Vec::new();
+    let mut vals: Vec<f64> = Vec::new();
+    for (i, &raw) in metric_values.iter().enumerate() {
+        if let Some(v) = screening_value(raw, scale) {
+            orig_idx.push(i);
+            vals.push(v);
+        }
+    }
+    let n = vals.len();
 
     let mut outlier_set = std::collections::BTreeSet::new();
     let mut triggers = Vec::new();
 
-    let mean = metric_values.iter().sum::<f64>() / n as f64;
+    let mean = if n > 0 {
+        vals.iter().sum::<f64>() / n as f64
+    } else {
+        0.0
+    };
     let var = if n > 1 {
-        metric_values
-            .iter()
-            .map(|&x| (x - mean).powi(2))
-            .sum::<f64>()
-            / (n - 1) as f64
+        vals.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1) as f64
     } else {
         0.0
     };
     let sd = var.sqrt();
 
-    let mut sorted = metric_values.to_vec();
+    let mut sorted = vals.clone();
     sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
 
     let med = median_slice(&sorted);
@@ -678,7 +749,8 @@ pub fn screen_metric_outliers(
         match rule {
             PointOutlierRule::ZScore { threshold } => {
                 if sd > 1e-12 {
-                    for (i, &val) in metric_values.iter().enumerate() {
+                    for (k, &val) in vals.iter().enumerate() {
+                        let i = orig_idx[k];
                         let z = (val - mean).abs() / sd;
                         if z > threshold {
                             outlier_set.insert(i);
@@ -689,7 +761,7 @@ pub fn screen_metric_outliers(
                                     .cloned()
                                     .unwrap_or_else(|| ProfileId(format!("P{i}"))),
                                 metric,
-                                value: val,
+                                value: metric_values[i],
                                 rule: format!("ZScore(threshold={threshold})"),
                                 test_statistic: z,
                                 threshold,
@@ -700,7 +772,8 @@ pub fn screen_metric_outliers(
             }
             PointOutlierRule::RobustMad { threshold } => {
                 if scale_mad > 1e-12 {
-                    for (i, &val) in metric_values.iter().enumerate() {
+                    for (k, &val) in vals.iter().enumerate() {
+                        let i = orig_idx[k];
                         let z = (val - med).abs() / scale_mad;
                         if z > threshold {
                             outlier_set.insert(i);
@@ -711,7 +784,7 @@ pub fn screen_metric_outliers(
                                     .cloned()
                                     .unwrap_or_else(|| ProfileId(format!("P{i}"))),
                                 metric,
-                                value: val,
+                                value: metric_values[i],
                                 rule: format!("RobustMad(threshold={threshold})"),
                                 test_statistic: z,
                                 threshold,
@@ -724,7 +797,8 @@ pub fn screen_metric_outliers(
                 if iqr > 1e-12 {
                     let fence_low = q1 - multiplier * iqr;
                     let fence_high = q3 + multiplier * iqr;
-                    for (i, &val) in metric_values.iter().enumerate() {
+                    for (k, &val) in vals.iter().enumerate() {
+                        let i = orig_idx[k];
                         if val < fence_low || val > fence_high {
                             let stat = if val < fence_low {
                                 (fence_low - val) / iqr
@@ -739,7 +813,7 @@ pub fn screen_metric_outliers(
                                     .cloned()
                                     .unwrap_or_else(|| ProfileId(format!("P{i}"))),
                                 metric,
-                                value: val,
+                                value: metric_values[i],
                                 rule: format!("TukeyIqr(multiplier={multiplier})"),
                                 test_statistic: stat,
                                 threshold: multiplier,
@@ -758,10 +832,10 @@ pub fn screen_metric_outliers(
 
                         if q_low > q_crit {
                             let outlier_val = sorted[0];
-                            if let Some(i) = metric_values
-                                .iter()
-                                .position(|&x| (x - outlier_val).abs() < 1e-12)
+                            if let Some(k) =
+                                vals.iter().position(|&x| (x - outlier_val).abs() < 1e-12)
                             {
+                                let i = orig_idx[k];
                                 outlier_set.insert(i);
                                 triggers.push(MetricOutlierTrigger {
                                     profile_index: i,
@@ -770,7 +844,7 @@ pub fn screen_metric_outliers(
                                         .cloned()
                                         .unwrap_or_else(|| ProfileId(format!("P{i}"))),
                                     metric,
-                                    value: outlier_val,
+                                    value: metric_values[i],
                                     rule: format!("DixonsQ(alpha={alpha})"),
                                     test_statistic: q_low,
                                     threshold: q_crit,
@@ -779,10 +853,10 @@ pub fn screen_metric_outliers(
                         }
                         if q_high > q_crit {
                             let outlier_val = sorted[n - 1];
-                            if let Some(i) = metric_values
-                                .iter()
-                                .position(|&x| (x - outlier_val).abs() < 1e-12)
+                            if let Some(k) =
+                                vals.iter().position(|&x| (x - outlier_val).abs() < 1e-12)
                             {
+                                let i = orig_idx[k];
                                 outlier_set.insert(i);
                                 triggers.push(MetricOutlierTrigger {
                                     profile_index: i,
@@ -791,7 +865,7 @@ pub fn screen_metric_outliers(
                                         .cloned()
                                         .unwrap_or_else(|| ProfileId(format!("P{i}"))),
                                     metric,
-                                    value: outlier_val,
+                                    value: metric_values[i],
                                     rule: format!("DixonsQ(alpha={alpha})"),
                                     test_statistic: q_high,
                                     threshold: q_crit,
@@ -804,7 +878,8 @@ pub fn screen_metric_outliers(
             PointOutlierRule::Grubbs { alpha } => {
                 if n >= 3 && sd > 1e-12 {
                     let g_crit = grubbs_critical_value(n, alpha);
-                    for (i, &val) in metric_values.iter().enumerate() {
+                    for (k, &val) in vals.iter().enumerate() {
+                        let i = orig_idx[k];
                         let g = (val - mean).abs() / sd;
                         if g > g_crit {
                             outlier_set.insert(i);
@@ -815,7 +890,7 @@ pub fn screen_metric_outliers(
                                     .cloned()
                                     .unwrap_or_else(|| ProfileId(format!("P{i}"))),
                                 metric,
-                                value: val,
+                                value: metric_values[i],
                                 rule: format!("Grubbs(alpha={alpha})"),
                                 test_statistic: g,
                                 threshold: g_crit,
@@ -926,7 +1001,15 @@ pub fn screen_crossover_delta_outliers(
         .map(|s| ProfileId(format!("Subject_{s}")))
         .collect();
 
-    let res_report = screen_metric_outliers(&residuals, &pseudo_profile_ids, metric, rules)?;
+    // Residuals are already log-scale crossover contrasts (0.5 * (ln Y1 - ln Y0)); screen
+    // them directly rather than logging a second time.
+    let res_report = screen_metric_outliers(
+        &residuals,
+        &pseudo_profile_ids,
+        metric,
+        rules,
+        OutlierScale::Identity,
+    )?;
 
     Ok(CrossoverDeltaOutlierReport {
         metric,
@@ -985,6 +1068,22 @@ pub fn compute_metric_sensitivity_and_loto(
                         }
                     }
                     loto_delta_impacts[[p, t]] = max_val - sub_max;
+                }
+                max_leverage_time_indices.push(max_idx);
+            }
+            MetricId::Tmax => {
+                // Tmax is a selection (argmax time), not a smooth function of every
+                // concentration: per-point derivatives and LOTO deltas stay at their
+                // zero default (they're not well-defined the way Cmax/AUC's are). The
+                // argmax index is still reported for reference.
+                let mut max_val = -1.0;
+                let mut max_idx = active_indices[0];
+                for &t in &active_indices {
+                    let c = batch.concentration[[p, t]];
+                    if c > max_val {
+                        max_val = c;
+                        max_idx = t;
+                    }
                 }
                 max_leverage_time_indices.push(max_idx);
             }
@@ -1059,5 +1158,133 @@ pub fn compute_metric_sensitivity_and_loto(
         point_derivatives,
         loto_delta_impacts,
         max_leverage_time_indices,
+    })
+}
+
+/// Per-profile scalar metric value used by [`compute_cohort_mean_sensitivity`], mirroring
+/// the Cmax/Tmax/AUC cases `compute_metric_sensitivity_and_loto` already derives point
+/// derivatives for.
+fn cohort_profile_metric_values(batch: &BatchInput, metric: MetricId) -> Vec<f64> {
+    let (n_profiles, n_time) = batch.concentration.dim();
+    let usable = usable_mask(batch);
+    let mut vals = vec![0.0f64; n_profiles];
+    for (p, val) in vals.iter_mut().enumerate() {
+        match metric {
+            MetricId::Cmax => {
+                let mut max_c = 0.0f64;
+                for t in 0..n_time {
+                    if usable[[p, t]] {
+                        max_c = max_c.max(batch.concentration[[p, t]]);
+                    }
+                }
+                *val = max_c;
+            }
+            MetricId::Tmax => {
+                let mut max_c = -1.0f64;
+                let mut tmax = 0.0f64;
+                for t in 0..n_time {
+                    if usable[[p, t]] {
+                        let c = batch.concentration[[p, t]];
+                        if c > max_c {
+                            max_c = c;
+                            tmax = batch.actual_time[[p, t]];
+                        }
+                    }
+                }
+                *val = tmax;
+            }
+            _ => {
+                let mut auc = 0.0f64;
+                let mut prev: Option<(f64, f64)> = None;
+                for t in 0..n_time {
+                    if usable[[p, t]] {
+                        let tm = batch.actual_time[[p, t]];
+                        let c = batch.concentration[[p, t]];
+                        if let Some((p_tm, p_c)) = prev {
+                            auc += 0.5 * (tm - p_tm) * (p_c + c);
+                        }
+                        prev = Some((tm, c));
+                    }
+                }
+                *val = auc;
+            }
+        }
+    }
+    vals
+}
+
+/// Computes design-independent cohort bias-sensitivity: how much each individual observation
+/// moves the reported cohort summary (geometric mean for most metrics, arithmetic mean for
+/// Tmax — see [`default_mean_kind_for_metric`]). Unlike
+/// [`crate::bioequivalence::compute_decision_sensitivity`], this requires no crossover design
+/// or treatment contrast: it directly generalizes that function's
+/// `d_gmr = GMR * subj_weight * d_log_m_d_c` by replacing the crossover-contrast weight
+/// `subj_weight` (`±0.5/n_seq`) with the design-independent `1/N`.
+pub fn compute_cohort_mean_sensitivity(
+    batch: &BatchInput,
+    metric: MetricId,
+) -> Result<CohortMeanSensitivityReport, String> {
+    let (n_profiles, n_time) = batch.concentration.dim();
+    if n_profiles < 2 {
+        return Err("cohort mean sensitivity requires at least 2 profiles".into());
+    }
+    let mean_kind = default_mean_kind_for_metric(metric);
+    let sens = compute_metric_sensitivity_and_loto(batch, metric)?;
+    let profile_vals = cohort_profile_metric_values(batch, metric);
+
+    if mean_kind == MeanKind::Geometric && profile_vals.iter().any(|&v| v <= 0.0 || !v.is_finite())
+    {
+        return Err(
+            "all profiles must have strictly positive quantifiable exposure for geometric-mean sensitivity"
+                .into(),
+        );
+    }
+
+    let n = n_profiles as f64;
+    let cohort_mean = match mean_kind {
+        MeanKind::Geometric => {
+            let mean_log = profile_vals.iter().map(|&v| v.ln()).sum::<f64>() / n;
+            mean_log.exp()
+        }
+        MeanKind::Arithmetic => profile_vals.iter().sum::<f64>() / n,
+    };
+
+    let mut d_mean_d_conc = Array2::<f64>::zeros((n_profiles, n_time));
+    let mut entries = Vec::new();
+    for p in 0..n_profiles {
+        for t in 0..n_time {
+            let d_metric_d_c = sens.point_derivatives[[p, t]];
+            if d_metric_d_c == 0.0 {
+                continue;
+            }
+            let d = match mean_kind {
+                MeanKind::Geometric => {
+                    cohort_mean * (1.0 / n) * (1.0 / profile_vals[p]) * d_metric_d_c
+                }
+                MeanKind::Arithmetic => (1.0 / n) * d_metric_d_c,
+            };
+            d_mean_d_conc[[p, t]] = d;
+            entries.push(SampleInfluenceEntry {
+                profile_index: p,
+                profile_id: batch.metadata.profile_ids[p].clone(),
+                time_index: t,
+                actual_time: batch.actual_time[[p, t]],
+                concentration: batch.concentration[[p, t]],
+                d_gmr_d_conc: d,
+                d_ci_width_d_conc: 0.0,
+                leverage_score: d.abs(),
+            });
+        }
+    }
+
+    entries.sort_by(|a, b| b.leverage_score.partial_cmp(&a.leverage_score).unwrap());
+    entries.truncate(20);
+
+    Ok(CohortMeanSensitivityReport {
+        metric,
+        mean_kind,
+        cohort_mean,
+        d_mean_d_conc,
+        top_influential_samples: entries,
     })
 }

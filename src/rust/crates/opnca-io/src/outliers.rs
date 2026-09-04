@@ -5,8 +5,8 @@
 //! scalar metric outliers, crossover delta screening, and LOTO leverage.
 
 use opnca_types::{
-    BatchInput, CrossoverDeltaOutlierReport, MetricOutlierReport, MetricSensitivityReport,
-    ObservationOutlierReport, PointOutlierRule, TrajectoryOutlierReport,
+    BatchInput, CohortMeanSensitivityReport, CrossoverDeltaOutlierReport, MetricOutlierReport,
+    MetricSensitivityReport, ObservationOutlierReport, PointOutlierRule, TrajectoryOutlierReport,
 };
 
 use crate::metric_id;
@@ -185,6 +185,42 @@ pub fn crossover_delta_report_to_csv(report: &CrossoverDeltaOutlierReport) -> St
             .unwrap_or_else(|| "".into());
         let flg = report.flagged_subjects.contains(&s);
         out.push_str(&format!("{},{},{},{},{},{}\n", m, s, d, seq_mean, bmd, flg));
+    }
+    out
+}
+
+/// Formats a design-independent cohort bias-sensitivity report (Tier 5) as CSV text.
+///
+/// `metric`/`mean_kind`/`cohort_mean` are always emitted at least once, even when
+/// `top_influential_samples` is empty (e.g. Tmax, whose per-point derivative is always
+/// zero) — a prior version only emitted rows per sample, silently dropping the cohort mean
+/// entirely for a metric with no influential samples.
+pub fn cohort_mean_sensitivity_to_csv(report: &CohortMeanSensitivityReport) -> String {
+    let mut out = String::from(
+        "metric,mean_kind,cohort_mean,profile_id,profile_index,time_index,actual_time,concentration,d_mean_d_conc,leverage_score\n",
+    );
+    let m = metric_id::token(report.metric);
+    if report.top_influential_samples.is_empty() {
+        out.push_str(&format!(
+            "{},{:?},{},,,,,,,\n",
+            m, report.mean_kind, report.cohort_mean
+        ));
+        return out;
+    }
+    for s in &report.top_influential_samples {
+        out.push_str(&format!(
+            "{},{:?},{},{},{},{},{},{},{},{}\n",
+            m,
+            report.mean_kind,
+            report.cohort_mean,
+            s.profile_id.0,
+            s.profile_index,
+            s.time_index,
+            s.actual_time,
+            s.concentration,
+            s.d_gmr_d_conc,
+            s.leverage_score
+        ));
     }
     out
 }

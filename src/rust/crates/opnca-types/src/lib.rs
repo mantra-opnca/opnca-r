@@ -320,6 +320,40 @@ pub struct MetricResult {
     pub provenance: MetricProvenance,
 }
 
+/// Scale on which outlier screening statistics (Tiers 1-3) are computed. A run-level
+/// setting, not a per-rule one: every active `PointOutlierRule` is evaluated on whichever
+/// scale is selected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum OutlierScale {
+    /// Screen raw concentration/metric values directly.
+    #[default]
+    Identity,
+    /// Screen `ln(value)`. A non-positive value (true zero, or a BLQ point not already
+    /// excluded upstream) cannot be logged and is therefore excluded from that screening
+    /// run's fence-fitting and can never be flagged by it, rather than corrupting the
+    /// log-scale statistics.
+    Log,
+}
+
+/// Classifies whether a metric's cohort summary/bias-sensitivity is conventionally computed
+/// as a geometric mean (log scale, most exposure metrics) or an arithmetic mean (linear
+/// scale, e.g. Tmax).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MeanKind {
+    Geometric,
+    Arithmetic,
+}
+
+/// Standard NCA/BE convention: exposure metrics (AUC, Cmax, lambda_z, Clast, ...) are
+/// summarized geometrically; Tmax is summarized arithmetically (it is conventionally
+/// reported non-parametrically/arithmetically rather than log-transformed).
+pub fn default_mean_kind_for_metric(metric: MetricId) -> MeanKind {
+    match metric {
+        MetricId::Tmax => MeanKind::Arithmetic,
+        _ => MeanKind::Geometric,
+    }
+}
+
 /// Point-level statistical outlier detection rules evaluated per timepoint / occasion.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum PointOutlierRule {
@@ -417,6 +451,23 @@ pub struct MetricSensitivityReport {
     pub loto_delta_impacts: TensorF64,
     /// Time index with maximum absolute leverage per profile: `[profile]`.
     pub max_leverage_time_indices: Vec<usize>,
+}
+
+/// Design-independent cohort bias-sensitivity report: how much each individual observation
+/// moves the reported cohort summary (geometric or arithmetic mean, per [`MeanKind`]) of a
+/// metric. Unlike [`DecisionSensitivityReport`], this requires no crossover design or
+/// treatment contrast and applies to any batch, including a single-arm cohort.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CohortMeanSensitivityReport {
+    pub metric: MetricId,
+    pub mean_kind: MeanKind,
+    /// Cohort geometric or arithmetic mean of the metric, per `mean_kind`.
+    pub cohort_mean: f64,
+    /// d(cohort mean)/d(C_{p,t}): `[profile, time]`.
+    pub d_mean_d_conc: TensorF64,
+    /// Top influential observations by `|d_mean_d_conc|`. `d_ci_width_d_conc` on each entry
+    /// is always `0.0` here — there is no paired contrast/SE without a study design.
+    pub top_influential_samples: Vec<SampleInfluenceEntry>,
 }
 
 /// Standard clinical bioequivalence / comparative bioavailability study designs.

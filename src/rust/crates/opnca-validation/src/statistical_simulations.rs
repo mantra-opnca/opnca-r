@@ -16,7 +16,8 @@ use opnca_tensor_engine::bioequivalence::{
 use opnca_tensor_engine::outliers::{detect_trajectory_outliers, screen_observation_outliers};
 use opnca_types::{
     AxisLayout, BatchInput, BatchMetadata, BioequivalenceCriteria, CrossoverDesignSpec,
-    CrossoverDesignType, MetricId, PointOutlierRule, ProfileId, Route, UnitSpecification,
+    CrossoverDesignType, MetricId, OutlierScale, PointOutlierRule, ProfileId, Route,
+    UnitSpecification,
 };
 use serde::{Deserialize, Serialize};
 
@@ -261,7 +262,9 @@ pub fn run_statistical_simulation_grid(
             }
 
             // Robust evaluation: apply point-level outlier screening to exclude anomalous points
-            if let Ok(outlier_rep) = screen_observation_outliers(&batch_contam, &rules) {
+            if let Ok(outlier_rep) =
+                screen_observation_outliers(&batch_contam, &rules, OutlierScale::Identity)
+            {
                 batch_contam.excluded = outlier_rep.flagged_mask;
                 if let Ok(be_robust) =
                     evaluate_bioequivalence(&batch_contam, &design, &criteria, MetricId::AucLast)
@@ -329,7 +332,9 @@ pub fn run_statistical_simulation_grid(
                     count_125_contam_naive += 1;
                 }
             }
-            if let Ok(outlier_rep) = screen_observation_outliers(&batch_t1_125_contam, &rules) {
+            if let Ok(outlier_rep) =
+                screen_observation_outliers(&batch_t1_125_contam, &rules, OutlierScale::Identity)
+            {
                 batch_t1_125_contam.excluded = outlier_rep.flagged_mask;
                 if let Ok(be_125_rob) = evaluate_bioequivalence(
                     &batch_t1_125_contam,
@@ -400,7 +405,9 @@ pub fn run_statistical_simulation_grid(
                     count_128_contam_naive += 1;
                 }
             }
-            if let Ok(outlier_rep) = screen_observation_outliers(&batch_t1_128_contam, &rules) {
+            if let Ok(outlier_rep) =
+                screen_observation_outliers(&batch_t1_128_contam, &rules, OutlierScale::Identity)
+            {
                 batch_t1_128_contam.excluded = outlier_rep.flagged_mask;
                 if let Ok(be_128_rob) = evaluate_bioequivalence(
                     &batch_t1_128_contam,
@@ -510,7 +517,7 @@ pub fn generate_decision_concordance_report(
         .map(|s| s.bootstrap_passed)
         .unwrap_or(false);
 
-        if let Ok(rep) = screen_observation_outliers(&batch, &rules) {
+        if let Ok(rep) = screen_observation_outliers(&batch, &rules, OutlierScale::Identity) {
             batch.excluded = rep.flagged_mask;
         }
         let pass_rob = evaluate_bioequivalence(&batch, &design, &criteria, MetricId::AucLast)
@@ -629,10 +636,11 @@ pub fn generate_outlier_comparison_dataset() -> Result<OutlierComparisonDataset,
         },
         PointOutlierRule::DixonsQ { alpha: 0.05 },
     ];
-    let tensor_point_rep = screen_observation_outliers(&test_batch, &tensor_rules)?;
+    let tensor_point_rep =
+        screen_observation_outliers(&test_batch, &tensor_rules, OutlierScale::Identity)?;
 
     // 2. Tensor trajectory Mahalanobis
-    let tensor_traj_rep = detect_trajectory_outliers(&test_batch, 0.85)?;
+    let tensor_traj_rep = detect_trajectory_outliers(&test_batch, 0.85, OutlierScale::Identity)?;
 
     // 3. Decision sensitivity derivatives
     let sens_rep = compute_decision_sensitivity(&test_batch, &design, MetricId::AucLast)?;

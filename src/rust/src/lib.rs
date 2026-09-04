@@ -1133,28 +1133,48 @@ fn rust_benchmark_opnca(
     )
 }
 
+/// `usable` mirrors the engines' own `usable_mask` (`observed && !structural && !blq &&
+/// !missing && !excluded`) — a prior version of this function checked only `!structural &&
+/// !excluded`, which would have silently let BLQ/missing points back into Cmax/AucLast.
 fn compute_profile_metric_values_r(batch: &opnca_types::BatchInput, metric: MetricId) -> Vec<f64> {
     let (n_profiles, n_time) = batch.concentration.dim();
+    let usable = |p: usize, t: usize| {
+        batch.observed[[p, t]]
+            && !batch.structural[[p, t]]
+            && !batch.blq[[p, t]]
+            && !batch.missing[[p, t]]
+            && !batch.excluded[[p, t]]
+    };
     let mut values = vec![0.0f64; n_profiles];
     for p in 0..n_profiles {
         match metric {
             MetricId::Cmax => {
                 let mut max_c = 0.0f64;
                 for t in 0..n_time {
-                    if !batch.structural[[p, t]] && !batch.excluded[[p, t]] {
+                    if usable(p, t) {
                         max_c = max_c.max(batch.concentration[[p, t]]);
                     }
                 }
                 values[p] = max_c;
             }
+            MetricId::Tmax => {
+                let mut max_c = -1.0f64;
+                let mut tmax = 0.0f64;
+                for t in 0..n_time {
+                    if usable(p, t) {
+                        let c = batch.concentration[[p, t]];
+                        if c > max_c {
+                            max_c = c;
+                            tmax = batch.actual_time[[p, t]];
+                        }
+                    }
+                }
+                values[p] = tmax;
+            }
             MetricId::Clast => {
                 let mut clast = 0.0f64;
                 for t in 0..n_time {
-                    if !batch.structural[[p, t]]
-                        && !batch.excluded[[p, t]]
-                        && !batch.blq[[p, t]]
-                        && batch.concentration[[p, t]] > 0.0
-                    {
+                    if usable(p, t) && batch.concentration[[p, t]] > 0.0 {
                         clast = batch.concentration[[p, t]];
                     }
                 }
@@ -1164,7 +1184,7 @@ fn compute_profile_metric_values_r(batch: &opnca_types::BatchInput, metric: Metr
                 let mut auc = 0.0f64;
                 let mut prev: Option<(f64, f64)> = None;
                 for t in 0..n_time {
-                    if !batch.structural[[p, t]] && !batch.excluded[[p, t]] {
+                    if usable(p, t) {
                         let tm = batch.actual_time[[p, t]];
                         let c = batch.concentration[[p, t]];
                         if let Some((p_tm, p_c)) = prev {
@@ -1632,7 +1652,8 @@ fn rust_bioequivalence(
     )
 }
 
-/// `screen_outliers()`'s Rust half: multi-tiered observation, trajectory, metric, and LOTO screening.
+/// `screen_outliers()`'s Rust half: multi-tiered observation, trajectory, metric, LOTO, and
+/// design-independent cohort bias-sensitivity screening.
 #[extendr]
 #[allow(clippy::too_many_arguments)]
 fn rust_screen_outliers(
@@ -1641,6 +1662,11 @@ fn rust_screen_outliers(
     concentration: Doubles,
     dose: Doubles,
     route: Strings,
+    lloq: Nullable<Doubles>,
+    blq: Nullable<Logicals>,
+    missing: Nullable<Logicals>,
+    excluded: Nullable<Logicals>,
+    scale: &str,
     zscore_threshold: Nullable<f64>,
     mad_threshold: Nullable<f64>,
     iqr_multiplier: Nullable<f64>,
@@ -1650,6 +1676,7 @@ fn rust_screen_outliers(
     trajectory_quantile: f64,
     metrics: Strings,
     loto_sensitivity: bool,
+    bias_sensitivity: bool,
     engine: &str,
 ) -> extendr_api::Result<List> {
     let batch = build_batch(
@@ -1659,12 +1686,17 @@ fn rust_screen_outliers(
         &dose,
         &route,
         Nullable::Null,
+        lloq,
         Nullable::Null,
-        Nullable::Null,
-        Nullable::Null,
-        Nullable::Null,
-        Nullable::Null,
+        blq,
+        missing,
+        excluded,
     )?;
+
+    let outlier_scale = match scale {
+        "log" => opnca_types::OutlierScale::Log,
+        _ => opnca_types::OutlierScale::Identity,
+    };
 
     let rule_config = opnca_io::outliers::PointRuleConfig {
         zscore_threshold: zscore_threshold.into(),
@@ -1678,11 +1710,17 @@ fn rust_screen_outliers(
 
     // 1. Observation outliers
     let obs_rep = match engine {
-        "reference" => {
-            opnca_reference_engine::outliers::screen_observation_outliers_reference(&batch, &rules)
-        }
-        _ => opnca_tensor_engine::outliers::screen_observation_outliers(&batch, &rules)
-            .map_err(|e| Error::from(e.to_string()))?,
+        "reference" => opnca_reference_engine::outliers::screen_observation_outliers_reference(
+            &batch,
+            &rules,
+            outlier_scale,
+        ),
+        _ => opnca_tensor_engine::outliers::screen_observation_outliers(
+            &batch,
+            &rules,
+            outlier_scale,
+        )
+        .map_err(|e| Error::from(e.to_string()))?,
     };
 
     let mut trg_pid = Vec::new();
@@ -1725,10 +1763,15 @@ fn rust_screen_outliers(
         "reference" => opnca_reference_engine::outliers::detect_trajectory_outliers_reference(
             &batch,
             trajectory_quantile,
+            outlier_scale,
         )
         .map_err(|e| Error::from(e.to_string()))?,
-        _ => opnca_tensor_engine::outliers::detect_trajectory_outliers(&batch, trajectory_quantile)
-            .map_err(|e| Error::from(e.to_string()))?,
+        _ => opnca_tensor_engine::outliers::detect_trajectory_outliers(
+            &batch,
+            trajectory_quantile,
+            outlier_scale,
+        )
+        .map_err(|e| Error::from(e.to_string()))?,
     };
 
     let mut traj_pid = Vec::new();
@@ -1775,6 +1818,7 @@ fn rust_screen_outliers(
                 &batch.metadata.profile_ids,
                 m,
                 &rules,
+                outlier_scale,
             )
             .map_err(|e| Error::from(e.to_string()))?,
             _ => opnca_tensor_engine::outliers::screen_metric_outliers(
@@ -1782,6 +1826,7 @@ fn rust_screen_outliers(
                 &batch.metadata.profile_ids,
                 m,
                 &rules,
+                outlier_scale,
             )
             .map_err(|e| Error::from(e.to_string()))?,
         };
@@ -1881,18 +1926,99 @@ fn rust_screen_outliers(
         List::new(0)
     };
 
+    // 5. Design-independent cohort bias sensitivity (Tier 6; requires >= 2 profiles)
+    let bias_list = if bias_sensitivity && batch.metadata.profile_ids.len() >= 2 {
+        let mut b_metric = Vec::new();
+        let mut b_mean_kind = Vec::new();
+        let mut b_cohort_mean = Vec::new();
+        let mut b_pid = Vec::new();
+        let mut b_time = Vec::new();
+        let mut b_conc = Vec::new();
+        let mut b_deriv = Vec::new();
+        let mut b_leverage = Vec::new();
+
+        for &m in &parsed_metrics {
+            let rep = match engine {
+                "reference" => {
+                    opnca_reference_engine::outliers::compute_cohort_mean_sensitivity_reference(
+                        &batch, m,
+                    )
+                    .map_err(|e| Error::from(e.to_string()))?
+                }
+                _ => opnca_tensor_engine::outliers::compute_cohort_mean_sensitivity(&batch, m)
+                    .map_err(|e| Error::from(e.to_string()))?,
+            };
+            let m_str = metric_id::token(rep.metric).to_string();
+            let mean_kind_str = match rep.mean_kind {
+                opnca_types::MeanKind::Geometric => "geometric",
+                opnca_types::MeanKind::Arithmetic => "arithmetic",
+            };
+            if rep.top_influential_samples.is_empty() {
+                // A metric with no nonzero-derivative points (e.g. Tmax, a selection
+                // rather than a smooth function of any single concentration) would
+                // otherwise silently drop its cohort_mean/mean_kind entirely — emit one
+                // placeholder row instead, mirroring `cohort_mean_sensitivity_to_csv`.
+                b_metric.push(m_str.clone());
+                b_mean_kind.push(mean_kind_str.to_string());
+                b_cohort_mean.push(rep.cohort_mean);
+                b_pid.push(String::new());
+                b_time.push(f64::NAN);
+                b_conc.push(f64::NAN);
+                b_deriv.push(f64::NAN);
+                b_leverage.push(f64::NAN);
+            }
+            for s in &rep.top_influential_samples {
+                b_metric.push(m_str.clone());
+                b_mean_kind.push(mean_kind_str.to_string());
+                b_cohort_mean.push(rep.cohort_mean);
+                b_pid.push(s.profile_id.0.clone());
+                b_time.push(s.actual_time);
+                b_conc.push(s.concentration);
+                b_deriv.push(s.d_gmr_d_conc);
+                b_leverage.push(s.leverage_score);
+            }
+        }
+
+        List::from_names_and_values(
+            [
+                "metric",
+                "mean_kind",
+                "cohort_mean",
+                "profile_id",
+                "actual_time",
+                "concentration",
+                "d_mean_d_conc",
+                "leverage_score",
+            ],
+            [
+                Robj::from(b_metric),
+                Robj::from(b_mean_kind),
+                Robj::from(b_cohort_mean),
+                Robj::from(b_pid),
+                Robj::from(b_time),
+                Robj::from(b_conc),
+                Robj::from(b_deriv),
+                Robj::from(b_leverage),
+            ],
+        )?
+    } else {
+        List::new(0)
+    };
+
     List::from_names_and_values(
         [
             "observation_outliers",
             "trajectory_outliers",
             "metric_outliers",
             "sensitivity_leverage",
+            "bias_sensitivity",
         ],
         [
             Robj::from(obs_list),
             Robj::from(traj_list),
             Robj::from(metric_list),
             Robj::from(sensitivity_list),
+            Robj::from(bias_list),
         ],
     )
 }

@@ -91,3 +91,98 @@ test_that("screen_outliers reference and tensor engines agree on flagged points"
     sort(res_ref$observation_outliers$profile_id)
   )
 })
+
+test_that("scale = 'log' excludes a true zero and a BLQ point from screening, without corrupting other statistics", {
+  data <- make_outlier_cohort()
+  data$BLQ <- FALSE
+  # S0's t=0.0 point is a genuine true zero (predose); S1's t=1.0 point is an
+  # explicit BLQ.
+  data$CONC[data$USUBJID == "S0" & abs(data$ACTUAL_TIME - 0.0) < 1e-6] <- 0.0
+  data$BLQ[data$USUBJID == "S1" & abs(data$ACTUAL_TIME - 1.0) < 1e-6] <- TRUE
+
+  res_log <- screen_outliers(
+    data,
+    blq_col = "BLQ",
+    scale = "log",
+    rules = point_outlier_rules(),
+    engine = "tensor"
+  )
+  res_log_ref <- screen_outliers(
+    data,
+    blq_col = "BLQ",
+    scale = "log",
+    rules = point_outlier_rules(),
+    engine = "reference"
+  )
+
+  expect_equal(nrow(res_log$observation_outliers), nrow(res_log_ref$observation_outliers))
+  expect_equal(
+    sort(res_log$observation_outliers$profile_id),
+    sort(res_log_ref$observation_outliers$profile_id)
+  )
+
+  # Neither the true-zero predose point nor the explicit BLQ point can ever appear as
+  # an observation trigger under log scale.
+  zero_or_blq_hits <- res_log$observation_outliers[
+    (res_log$observation_outliers$profile_id == "S0" &
+      abs(res_log$observation_outliers$actual_time - 0.0) < 1e-6) |
+      (res_log$observation_outliers$profile_id == "S1" &
+        abs(res_log$observation_outliers$actual_time - 1.0) < 1e-6),
+  ]
+  expect_equal(nrow(zero_or_blq_hits), 0)
+
+  # The known S2 spike at t=2.0 must still be caught on the log scale.
+  spike_hits <- res_log$observation_outliers[
+    res_log$observation_outliers$profile_id == "S2" &
+      abs(res_log$observation_outliers$actual_time - 2.0) < 1e-6,
+  ]
+  expect_true(nrow(spike_hits) > 0)
+})
+
+test_that("bias_sensitivity reports a design-independent cohort geometric/arithmetic mean sensitivity", {
+  data <- make_outlier_cohort()
+
+  res <- screen_outliers(
+    data,
+    metrics = c("auclast", "tmax"),
+    bias_sensitivity = TRUE,
+    engine = "tensor"
+  )
+  res_ref <- screen_outliers(
+    data,
+    metrics = c("auclast", "tmax"),
+    bias_sensitivity = TRUE,
+    engine = "reference"
+  )
+
+  expect_true(is.data.frame(res$bias_sensitivity))
+  expect_setequal(unique(res$bias_sensitivity$metric), c("auclast", "tmax"))
+  expect_setequal(res$bias_sensitivity$mean_kind, c("geometric", "arithmetic"))
+
+  auc_rows <- res$bias_sensitivity[res$bias_sensitivity$metric == "auclast", ]
+  expect_true(all(auc_rows$mean_kind == "geometric"))
+  expect_true(all(is.finite(auc_rows$cohort_mean)))
+  expect_true(nrow(auc_rows) > 0)
+
+  # Tmax's per-point derivative is always zero (a selection, not a smooth function of
+  # any single concentration): exactly one placeholder row reports its cohort_mean
+  # (finite) with no associated sample (profile_id == "").
+  tmax_rows <- res$bias_sensitivity[res$bias_sensitivity$metric == "tmax", ]
+  expect_equal(nrow(tmax_rows), 1)
+  expect_equal(tmax_rows$profile_id, "")
+  expect_true(is.finite(tmax_rows$cohort_mean))
+  expect_true(is.na(tmax_rows$d_mean_d_conc))
+
+  expect_equal(nrow(res$bias_sensitivity), nrow(res_ref$bias_sensitivity))
+  if (nrow(res$bias_sensitivity) > 0) {
+    expect_equal(
+      res$bias_sensitivity$d_mean_d_conc,
+      res_ref$bias_sensitivity$d_mean_d_conc,
+      tolerance = 1e-8
+    )
+  }
+
+  # Disabling it drops the tier entirely.
+  res_off <- screen_outliers(data, bias_sensitivity = FALSE, engine = "tensor")
+  expect_null(res_off$bias_sensitivity)
+})

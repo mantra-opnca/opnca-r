@@ -11,10 +11,16 @@ screen_outliers(
   concentration = "CONC",
   dose = "DOSE",
   route = "ROUTE",
+  lloq_col = NULL,
+  blq_col = NULL,
+  missing_col = NULL,
+  excluded_col = NULL,
+  scale = c("identity", "log"),
   rules = point_outlier_rules(),
   trajectory_quantile = 0.9,
   metrics = c("auclast", "cmax"),
   loto_sensitivity = TRUE,
+  bias_sensitivity = TRUE,
   engine = c("tensor", "reference")
 )
 }
@@ -31,6 +37,18 @@ screen_outliers(
 
 \item{route}{Administration route column name (default \code{"ROUTE"}).}
 
+\item{lloq_col}{Optional lower limit of quantification column name.}
+
+\item{blq_col}{Optional below-limit-of-quantification logical column name.}
+
+\item{missing_col}{Optional missing-observation logical column name.}
+
+\item{excluded_col}{Optional analytical-exclusion logical column name.}
+
+\item{scale}{Scale for Tier 1/2/3 screening statistics: \code{"identity"} (default) or
+\code{"log"}. Under \code{"log"}, a non-positive (true zero or BLQ) point is excluded from
+that run's fence-fitting rather than logged, and never flagged.}
+
 \item{rules}{An \code{\link[=point_outlier_rules]{point_outlier_rules()}} object configuring statistical thresholds.}
 
 \item{trajectory_quantile}{Quantile threshold for trajectory Mahalanobis outlier detection (default 0.90).}
@@ -39,6 +57,11 @@ screen_outliers(
 
 \item{loto_sensitivity}{Compute Leave-One-Timepoint-Out (LOTO) sensitivity and derivatives (default \code{TRUE}).}
 
+\item{bias_sensitivity}{Compute design-independent cohort geometric/arithmetic mean
+bias-sensitivity per metric (default \code{TRUE}). Unlike
+\code{\link[=evaluate_bioequivalence]{evaluate_bioequivalence()}}'s GMR decision sensitivity, this requires no crossover
+design and works on any batch, including a single-arm cohort.}
+
 \item{engine}{Execution engine: \code{"tensor"} (default) or \code{"reference"}.}
 }
 \value{
@@ -46,6 +69,8 @@ An \code{opnca_outliers} object. Use \code{\link[=as.data.frame.opnca_outliers]{
 }
 \description{
 Evaluates observation-level point rules (ZScore, MAD, IQR, Dixon Q, Grubbs, Curvature),
-trajectory-level regularized Mahalanobis distance, scalar metric outliers, and
-Leave-One-Timepoint-Out (LOTO) leverage.
+trajectory-level regularized Mahalanobis distance, scalar metric outliers,
+Leave-One-Timepoint-Out (LOTO) leverage, and design-independent cohort bias
+sensitivity (how much each observation moves the reported cohort geometric or
+arithmetic mean, requiring no crossover design or treatment contrast).
 }

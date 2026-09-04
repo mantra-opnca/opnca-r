@@ -2,7 +2,8 @@
 % Please edit documentation in R/extendr-wrappers.R
 \name{rust_screen_outliers}
 \alias{rust_screen_outliers}
-\title{\code{screen_outliers()}'s Rust half: multi-tiered observation, trajectory, metric, and LOTO screening.}
+\title{\code{screen_outliers()}'s Rust half: multi-tiered observation, trajectory, metric, LOTO, and
+design-independent cohort bias-sensitivity screening.}
 \usage{
 rust_screen_outliers(
   ids,
@@ -10,6 +11,11 @@ rust_screen_outliers(
   concentration,
   dose,
   route,
+  lloq,
+  blq,
+  missing,
+  excluded,
+  scale,
   zscore_threshold,
   mad_threshold,
   iqr_multiplier,
@@ -19,9 +25,11 @@ rust_screen_outliers(
   trajectory_quantile,
   metrics,
   loto_sensitivity,
+  bias_sensitivity,
   engine
 )
 }
 \description{
-\code{screen_outliers()}'s Rust half: multi-tiered observation, trajectory, metric, and LOTO screening.
+\code{screen_outliers()}'s Rust half: multi-tiered observation, trajectory, metric, LOTO, and
+design-independent cohort bias-sensitivity screening.
 }
