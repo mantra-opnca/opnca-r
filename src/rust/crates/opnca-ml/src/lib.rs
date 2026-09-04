@@ -114,10 +114,14 @@ pub use morphometry::{
     ProfileLatentCoordinates, ReboundHumpFeature, ShapeEigenmode, SrvfRepresentation,
 };
 pub use optimization::{
-    evaluate_design_loss_and_gradient, optimize_dose_bisection, optimize_dose_gradient,
-    optimize_sampling_design_finite_difference, optimize_sampling_design_gradient,
+    analytic_auc_inf, analytic_tmax_cmax, evaluate_composite_design_loss_and_gradient,
+    evaluate_design_loss_and_gradient, optimize_composite_sampling_design, optimize_dose_bisection,
+    optimize_dose_gradient, optimize_sampling_design_finite_difference,
+    optimize_sampling_design_gradient, propose_sampling_design, run_sampling_design_calibration,
     DesignOptimizationConfig, DesignOptimizationResult, DoseOptimizationConfig,
-    DoseOptimizationResult,
+    DoseOptimizationResult, SamplingDesignCalibrationCell, SamplingDesignCalibrationConfig,
+    SamplingDesignCalibrationReport, SamplingDesignProposal, SamplingObjectiveWeights,
+    ScenarioDiagnostic,
 };
 pub use readout::{
     model_assisted_nca, MlMetricSummary, ModelAssistedNcaConfig, ModelAssistedNcaOutput,

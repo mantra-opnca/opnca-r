@@ -32,6 +32,14 @@ fn to_f64_vec(x: &Doubles) -> Vec<f64> {
     x.iter().map(|v| v.0).collect()
 }
 
+/// Like `to_f64_vec`, but preserves per-element `NA_real_` as `None` -- used for
+/// columns that are optional per row (e.g. `ka`, where `NA` means IV bolus).
+fn to_f64_opt_vec(x: &Doubles) -> Vec<Option<f64>> {
+    x.iter()
+        .map(|v| if v.is_na() { None } else { Some(v.0) })
+        .collect()
+}
+
 fn to_string_vec(x: &Strings) -> Vec<String> {
     x.iter()
         .map(|v| AsRef::<str>::as_ref(v).to_string())
@@ -2940,6 +2948,161 @@ fn rust_dose_proportionality(
     )
 }
 
+/// `opnca_sampling_design()`'s Rust half: proposes optimal sampling times from one or
+/// more prior PK scenarios (CL/V/ka, optionally scaled from preclinical/IVIVE
+/// estimates), an explicit sample-count constraint, and exposure-metric weights
+/// (issue #36). `dose`/`clearance`/`volume`/`bioavailability` are parallel numeric
+/// vectors, one entry per prior scenario; `ka` is the same shape but `NA` means IV
+/// bolus for that scenario. Calls the same `opnca_ml::propose_sampling_design` the CLI
+/// calls, so R and CLI output are bit-identical on the same input.
+#[allow(clippy::too_many_arguments)]
+#[extendr]
+fn rust_sampling_design(
+    dose: Doubles,
+    clearance: Doubles,
+    volume: Doubles,
+    ka: Doubles,
+    bioavailability: Doubles,
+    n_samples: i32,
+    min_time: f64,
+    max_time: f64,
+    min_spacing: f64,
+    weight_auc: f64,
+    weight_cmax: f64,
+    weight_terminal: f64,
+    max_iterations: i32,
+    learning_rate: f64,
+) -> extendr_api::Result<List> {
+    let doses = to_f64_vec(&dose);
+    let clearances = to_f64_vec(&clearance);
+    let volumes = to_f64_vec(&volume);
+    let kas = to_f64_opt_vec(&ka);
+    let bioavailabilities = to_f64_vec(&bioavailability);
+
+    if doses.is_empty()
+        || doses.len() != clearances.len()
+        || doses.len() != volumes.len()
+        || doses.len() != kas.len()
+        || doses.len() != bioavailabilities.len()
+    {
+        return Err(Error::from(
+            "dose/clearance/volume/ka/bioavailability must be non-empty, equal-length vectors"
+                .to_string(),
+        ));
+    }
+
+    let scenarios: Vec<opnca_ml::OneCompParameters> = (0..doses.len())
+        .map(|i| opnca_ml::OneCompParameters {
+            dose: doses[i],
+            clearance: clearances[i],
+            volume: volumes[i],
+            ka: kas[i],
+            bioavailability: bioavailabilities[i],
+        })
+        .collect();
+
+    let mut config =
+        opnca_ml::DesignOptimizationConfig::with_bounds(min_time, max_time, min_spacing);
+    config.max_iterations = max_iterations.max(1) as usize;
+    config.learning_rate = learning_rate;
+
+    let weights = opnca_ml::SamplingObjectiveWeights {
+        auc: weight_auc,
+        cmax: weight_cmax,
+        terminal_spread: weight_terminal,
+    };
+
+    let proposal = opnca_ml::propose_sampling_design(
+        &scenarios,
+        (n_samples.max(2)) as usize,
+        &weights,
+        &config,
+    )
+    .map_err(|e| Error::from(e.to_string()))?;
+
+    let diagnostics_list = List::from_names_and_values(
+        [
+            "true_auc",
+            "achieved_auc",
+            "auc_relative_error",
+            "true_tmax",
+            "true_cmax",
+            "achieved_cmax_proxy",
+            "terminal_spread",
+        ],
+        [
+            Robj::from(
+                proposal
+                    .per_scenario_diagnostics
+                    .iter()
+                    .map(|d| d.true_auc)
+                    .collect::<Vec<_>>(),
+            ),
+            Robj::from(
+                proposal
+                    .per_scenario_diagnostics
+                    .iter()
+                    .map(|d| d.achieved_auc)
+                    .collect::<Vec<_>>(),
+            ),
+            Robj::from(
+                proposal
+                    .per_scenario_diagnostics
+                    .iter()
+                    .map(|d| d.auc_relative_error)
+                    .collect::<Vec<_>>(),
+            ),
+            Robj::from(
+                proposal
+                    .per_scenario_diagnostics
+                    .iter()
+                    .map(|d| d.true_tmax)
+                    .collect::<Vec<_>>(),
+            ),
+            Robj::from(
+                proposal
+                    .per_scenario_diagnostics
+                    .iter()
+                    .map(|d| d.true_cmax)
+                    .collect::<Vec<_>>(),
+            ),
+            Robj::from(
+                proposal
+                    .per_scenario_diagnostics
+                    .iter()
+                    .map(|d| d.achieved_cmax_proxy)
+                    .collect::<Vec<_>>(),
+            ),
+            Robj::from(
+                proposal
+                    .per_scenario_diagnostics
+                    .iter()
+                    .map(|d| d.terminal_spread)
+                    .collect::<Vec<_>>(),
+            ),
+        ],
+    )?;
+
+    List::from_names_and_values(
+        [
+            "optimal_times",
+            "method",
+            "iterations",
+            "initial_loss",
+            "final_loss",
+            "diagnostics",
+        ],
+        [
+            Robj::from(proposal.optimal_times.clone()),
+            Robj::from(proposal.optimization.method.clone()),
+            Robj::from(proposal.optimization.iterations as i32),
+            Robj::from(proposal.optimization.initial_loss),
+            Robj::from(proposal.optimization.final_loss),
+            Robj::from(diagnostics_list),
+        ],
+    )
+}
+
 /// `opnca_metabolite()`'s Rust half: metabolite-to-parent MPR + ICH M3(R2)/FDA-MIST
 /// screening, flip-flop kinetics diagnosis, and linear/saturable unbound (fu) exposure
 /// (issue #34/CLAUDE.md "add ... metabolite/unbound ... to the cli and R packages").
@@ -4071,4 +4234,5 @@ extendr_module! {
     fn rust_dose_proportionality;
     fn rust_metabolite;
     fn rust_fim;
+    fn rust_sampling_design;
 }

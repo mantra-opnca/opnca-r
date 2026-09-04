@@ -64,4 +64,13 @@ rust_metabolite <- function(mode, subject_ids, parent_auc, metabolite_auc, paren
 #' compositional base model identification, and cohort IIV screening.
 rust_fim <- function(ids, actual_time, concentration, dose, route, infusion_duration, lloq, mode, error_model, sigma, sigma_add, sigma_prop, target_model, max_iterations, tolerance, min_coverage, delta_gic, iiv_min_subjects, iiv_alpha, iiv_min_i_squared, iiv_min_variability, export_ie) .Call(wrap__rust_fim, ids, actual_time, concentration, dose, route, infusion_duration, lloq, mode, error_model, sigma, sigma_add, sigma_prop, target_model, max_iterations, tolerance, min_coverage, delta_gic, iiv_min_subjects, iiv_alpha, iiv_min_i_squared, iiv_min_variability, export_ie)
 
+#' `opnca_sampling_design()`'s Rust half: proposes optimal sampling times from one or
+#' more prior PK scenarios (CL/V/ka, optionally scaled from preclinical/IVIVE
+#' estimates), an explicit sample-count constraint, and exposure-metric weights
+#' (issue #36). `dose`/`clearance`/`volume`/`bioavailability` are parallel numeric
+#' vectors, one entry per prior scenario; `ka` is the same shape but `NA` means IV
+#' bolus for that scenario. Calls the same `opnca_ml::propose_sampling_design` the CLI
+#' calls, so R and CLI output are bit-identical on the same input.
+rust_sampling_design <- function(dose, clearance, volume, ka, bioavailability, n_samples, min_time, max_time, min_spacing, weight_auc, weight_cmax, weight_terminal, max_iterations, learning_rate) .Call(wrap__rust_sampling_design, dose, clearance, volume, ka, bioavailability, n_samples, min_time, max_time, min_spacing, weight_auc, weight_cmax, weight_terminal, max_iterations, learning_rate)
+
 # nolint end

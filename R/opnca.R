@@ -1476,5 +1476,104 @@ print.opnca_fim <- function(x, ...) {
   invisible(x)
 }
 
+#' Propose Optimal Sampling Times From Prior PK Expectations
+#'
+#' Proposes a sampling schedule of `n_samples` time points that minimizes
+#' expected exposure-estimation error for one or more prior one-compartment PK
+#' parameter scenarios (e.g. CL/V/ka estimates scaled from preclinical or
+#' IVIVE data), using projected-gradient-descent on an analytically
+#' differentiable composite objective. This is a pharmacokinetically
+#' specialized composition of established ideas (see
+#' `vignette("17_optimal_sampling_design")` / the CLI guide chapter for the
+#' full comparison to D'Argenio & Katz 1983, Hughes et al. 2019, and
+#' general-purpose optimal-design software such as PFIM/PopED) -- not a claim
+#' of general optimal-design novelty.
+#'
+#' Multiple prior scenarios are optimized jointly: the returned design
+#' minimizes the *mean* composite loss across all supplied scenarios, i.e. a
+#' design robust to which scenario turns out closest to the truth, not a
+#' design tuned to one point estimate or a worst-case guarantee.
+#'
+#' @param priors A data frame with one row per prior PK scenario and columns
+#'   `dose`, `clearance`, `volume`, `ka` (`NA` for that row means IV bolus),
+#'   and optionally `bioavailability` (defaults to 1.0 if the column is
+#'   absent).
+#' @param n_samples Number of sampling times to propose (an explicit
+#'   constraint -- the returned design always has exactly this many points).
+#' @param min_time,max_time Sampling window bounds (defaults 0/24).
+#' @param min_spacing Minimum allowed spacing between adjacent proposed
+#'   sample times (default 0.25).
+#' @param weight_auc Weight on AUC-estimation accuracy in the composite
+#'   objective (default 1.0).
+#' @param weight_cmax Weight on the Cmax/Tmax-capture proxy term; `0` (the
+#'   default) disables it entirely.
+#' @param weight_terminal Weight on the terminal-phase sample-spread proxy
+#'   term (a D-optimality-flavored proxy for terminal-slope estimation
+#'   precision); `0` (the default) disables it entirely.
+#' @param max_iterations,learning_rate Adam optimizer controls (defaults 100,
+#'   0.05).
+#' @return An `opnca_sampling_design` object: a named list with
+#'   `optimal_times`, `method`, `iterations`, `initial_loss`, `final_loss`,
+#'   and a `diagnostics` data frame (one row per prior scenario) reporting
+#'   each scenario's true vs. achieved AUC, true Tmax/Cmax vs. the achieved
+#'   Cmax-proximity proxy, and the achieved terminal-phase sample spread.
+#' @export
+opnca_sampling_design <- function(priors,
+                                   n_samples,
+                                   min_time = 0,
+                                   max_time = 24,
+                                   min_spacing = 0.25,
+                                   weight_auc = 1.0,
+                                   weight_cmax = 0.0,
+                                   weight_terminal = 0.0,
+                                   max_iterations = 100L,
+                                   learning_rate = 0.05) {
+  ka_col <- if ("ka" %in% names(priors)) as.double(priors$ka) else rep(NA_real_, nrow(priors))
+  bioavailability_col <- if ("bioavailability" %in% names(priors)) {
+    as.double(priors$bioavailability)
+  } else {
+    rep(1.0, nrow(priors))
+  }
+
+  raw_res <- rust_sampling_design(
+    dose = as.double(priors$dose),
+    clearance = as.double(priors$clearance),
+    volume = as.double(priors$volume),
+    ka = ka_col,
+    bioavailability = bioavailability_col,
+    n_samples = as.integer(n_samples),
+    min_time = as.double(min_time),
+    max_time = as.double(max_time),
+    min_spacing = as.double(min_spacing),
+    weight_auc = as.double(weight_auc),
+    weight_cmax = as.double(weight_cmax),
+    weight_terminal = as.double(weight_terminal),
+    max_iterations = as.integer(max_iterations),
+    learning_rate = as.double(learning_rate)
+  )
+  raw_res$diagnostics <- as.data.frame(raw_res$diagnostics, stringsAsFactors = FALSE)
+
+  structure(raw_res, class = "opnca_sampling_design")
+}
+
+#' @export
+print.opnca_sampling_design <- function(x, ...) {
+  cat(sprintf(
+    "<opnca_sampling_design> method=%s iterations=%d\n",
+    x$method, x$iterations
+  ))
+  cat(sprintf(
+    "  initial_loss = %.6f, final_loss = %.6f\n",
+    x$initial_loss, x$final_loss
+  ))
+  cat(sprintf(
+    "  proposed times: %s\n",
+    paste(sprintf("%.3f", x$optimal_times), collapse = ", ")
+  ))
+  cat("  per-scenario diagnostics:\n")
+  print(x$diagnostics, row.names = FALSE)
+  invisible(x)
+}
+
 
 
