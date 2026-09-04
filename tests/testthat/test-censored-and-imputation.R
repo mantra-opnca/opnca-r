@@ -1,12 +1,23 @@
 find_repo_root <- function() {
   dir <- getwd()
-  while (!is.null(dir) && dir != "/" && dir != "") {
+  repeat {
     if (file.exists(file.path(dir, "validation", "censoring", "terminal_blq.csv"))) {
       return(dir)
     }
-    dir <- dirname(dir)
+    parent <- dirname(dir)
+    # dirname() of a filesystem root is a fixed point on every platform this
+    # runs on ("/" on Unix, "C:/" on Windows) - checking for it directly is
+    # what makes this loop terminate correctly everywhere. The previous
+    # `dir != "/"` check was Unix-only: on Windows dirname("C:/") returns
+    # "C:/" again, so that condition was never false and this spun forever
+    # (confirmed: this is what was actually hanging "checking tests" on
+    # Windows CI, not a genuine deadlock - real, growing CPU time, just an
+    # infinite loop that never returns).
+    if (identical(parent, dir)) {
+      return(NULL)
+    }
+    dir <- parent
   }
-  NULL
 }
 
 test_that("blq_model censored_lognormal fits terminal censoring dataset", {
