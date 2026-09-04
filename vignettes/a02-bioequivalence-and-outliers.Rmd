@@ -1,0 +1,96 @@
+---
+title: "Bioequivalence, outlier screening, and BLQ/missingness"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Bioequivalence, outlier screening, and BLQ/missingness}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+```
+
+```{r setup}
+library(opnca)
+```
+
+## Bioequivalence
+
+`opnca_bioequivalence()` runs average bioequivalence (ABE) across the
+standard crossover/parallel designs, or an arbitrary custom design supplied
+via a YAML file (`design_file`; see the CLI/R guide for the schema). This
+package bundles a small 2x2 crossover fixture:
+
+```{r be-data}
+be <- read.csv(system.file("extdata", "be_2x2_sample.csv", package = "opnca"))
+head(be)
+```
+
+```{r be-run}
+result <- opnca_bioequivalence(be, design = "2x2", metrics = c("auclast", "cmax"))
+result
+```
+
+`opnca_bioequivalence()` also reports a conventional difference-from-zero
+("rBA") result alongside the TOST equivalence decision — both are always
+computed from the same fit, never one silently standing in for the other:
+
+```{r be-frame}
+as.data.frame(result)[, c("metric", "gmr", "ci_lower", "ci_upper", "is_be_regulatory",
+                           "p_value_difference", "is_significantly_different")]
+```
+
+Joint bivariate (AUC-and-Cmax-together) TOST, a Studentized wild bootstrap-t,
+and decision-sensitivity leverage are all opt-in:
+
+```{r be-joint}
+joint_result <- opnca_bioequivalence(be, design = "2x2", joint = TRUE)
+joint_result$joint[c("hotelling_f_stat", "joint_p_value", "joint_passed")]
+```
+
+## Outlier screening
+
+`screen_outliers()` evaluates point-level statistical rules (Z-score, MAD,
+IQR, Dixon Q, Grubbs, curvature), trajectory-level Mahalanobis distance,
+scalar-metric outliers, leave-one-timepoint-out leverage, and
+design-independent cohort bias sensitivity, all from one batch call:
+
+```{r outliers-data}
+cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
+outliers <- screen_outliers(cohort, metrics = c("auclast", "cmax"))
+outliers
+```
+
+`bias_sensitivity` reports how much each observation moves the reported
+cohort geometric (or arithmetic) mean — unlike bioequivalence's decision
+sensitivity, this needs no crossover design and works on a single-arm
+cohort:
+
+```{r outliers-bias}
+outliers$bias_sensitivity
+```
+
+## BLQ and multiple-imputation policies
+
+`opnca()` accepts explicit policy objects for below-limit-of-quantification
+handling and missing-data imputation, rather than silently blending
+model-assisted estimates into ordinary observed-only results.
+`blq_model("censored_lognormal")` opts into Phase 8's censored-likelihood
+terminal-phase estimate, always labeled `Estimand = "ModelAssisted"` and
+kept alongside (not instead of) the conventional observed-only row:
+
+```{r blq-model}
+censored <- blq_model("censored_lognormal", include_observed_only = TRUE)
+censored
+```
+
+```{r imputation-model}
+mi <- imputation_model("occasion_lognormal", replicates = 20, seed = 20260904)
+mi
+```
+
+Passing these to `opnca(data, model = censored, imputation = mi, ...)` runs
+the corresponding model-assisted estimand alongside the conventional one; see
+`?opnca` for the full set of BLQ/missingness column arguments
+(`blq`, `missing`, `excluded`, `blq_predose`/`blq_postdose`/`blq_terminal`).

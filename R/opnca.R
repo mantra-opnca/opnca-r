@@ -17,6 +17,9 @@
 #' @param min_half_life_span Optional minimum number of terminal half-lives spanned.
 #' @param max_auc_extrapolated_pct Optional maximum percent AUC extrapolated.
 #' @param compatibility `"pknca"` (default) or `"sign-first"`.
+#' @examples
+#' terminal_rules()
+#' terminal_rules(min_points = 4, min_adjusted_r2 = 0.95, exclude_tmax = TRUE)
 #' @export
 terminal_rules <- function(min_points = 3L,
                             adjusted_r2_tolerance = 1e-4,
@@ -54,6 +57,9 @@ terminal_rules <- function(min_points = 3L,
 #' @param min_observed Minimum quantifiable observations required by OLS prescreening.
 #' @param criterion Likelihood selection criterion: `"aic"`, `"aicc"`, or `"bic"`.
 #' @param max_iterations Maximum projected-BFGS iterations.
+#' @examples
+#' blq_model()
+#' blq_model("censored_lognormal", shortlist_size = 4, criterion = "aic")
 #' @export
 blq_model <- function(method = c("conventional", "censored_lognormal"),
                       include_observed_only = TRUE,
@@ -95,6 +101,9 @@ blq_model <- function(method = c("conventional", "censored_lognormal"),
 #' @param sensitivity_shifts Numeric vector of log-concentration MNAR shifts applied
 #'   only to genuinely missing cells.
 #' @param max_iterations Maximum projected-BFGS iterations for occasion fits.
+#' @examples
+#' imputation_model()
+#' imputation_model("occasion_lognormal", replicates = 20, seed = 20260904)
 #' @export
 imputation_model <- function(method = c("none", "occasion_lognormal"),
                              include_observed_only = TRUE,
@@ -165,8 +174,12 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #' 3. Execute `fit <- opnca(sim_data, id = "profile_id", ...)`.
 #' 4. Pivot wide: `nca_wide <- as.data.frame(fit) |> dplyr::select(profile_id, metric, value) |> tidyr::pivot_wider(names_from = metric, values_from = value)`.
 #' 5. Join back: `dplyr::left_join(meta, nca_wide, by = "profile_id")`.
-#' @return An `opnca_fit` object. Use [as.data.frame.opnca_fit()], [diagnostics()],
+#' @return An `opnca_fit` object. Use `as.data.frame()`, [diagnostics()],
 #'   or [terminal_candidates()] to inspect it.
+#' @examples
+#' theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
+#' fit <- opnca(theoph, metrics = c("cmax", "tmax", "auclast", "lambda_z", "half_life"))
+#' as.data.frame(fit)
 #' @export
 opnca <- function(data,
                    id = "USUBJID",
@@ -291,13 +304,18 @@ opnca <- function(data,
   )
 }
 
+#' @rdname opnca
 #' @export
 #' @method as.data.frame opnca_fit
 as.data.frame.opnca_fit <- function(x, ...) {
   as.data.frame(x$results, stringsAsFactors = FALSE)
 }
 
+#' @rdname opnca
+#' @param x An `opnca_fit` object.
+#' @param ... Passed to `print()`/`as.data.frame()` methods; currently unused.
 #' @export
+#' @method print opnca_fit
 print.opnca_fit <- function(x, ...) {
   df <- as.data.frame(x)
   cat(sprintf(
@@ -318,9 +336,14 @@ print.opnca_fit <- function(x, ...) {
 #' tensor-engine quantities, not a separately re-executed per-subject algorithm.
 #'
 #' @param x An `opnca_fit`.
+#' @examples
+#' theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
+#' fit <- opnca(theoph, metrics = "lambda_z")
+#' diagnostics(fit)
 #' @export
 diagnostics <- function(x) UseMethod("diagnostics")
 
+#' @rdname diagnostics
 #' @export
 diagnostics.opnca_fit <- function(x) {
   df <- as.data.frame(x)
@@ -352,9 +375,14 @@ diagnostics.opnca_fit <- function(x) {
 #' `engine = "reference"` was requested.
 #'
 #' @param x An `opnca_fit`.
+#' @examples
+#' theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
+#' fit <- opnca(theoph, metrics = "lambda_z")
+#' terminal_candidates(fit)
 #' @export
 terminal_candidates <- function(x) UseMethod("terminal_candidates")
 
+#' @rdname terminal_candidates
 #' @export
 terminal_candidates.opnca_fit <- function(x) {
   a <- x$call_args
@@ -381,6 +409,10 @@ terminal_candidates.opnca_fit <- function(x) {
 #' @param engines Present for interface parity with spec §13.6's shown call shape;
 #'   both engines are always compared (there is nothing else to validate against).
 #' @param compatibility `"pknca"` (default) or `"sign-first"`.
+#' @examples
+#' theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
+#' comparison <- validate_engines(theoph)
+#' all(comparison$agree)
 #' @export
 validate_engines <- function(data,
                               id = "USUBJID",
@@ -421,6 +453,10 @@ validate_engines <- function(data,
 #' @param include_pknca Present for interface parity with spec §13.6; PKNCA timing is
 #'   never included (spec §12.7: PKNCA is a correctness comparator, never a speed
 #'   baseline) — passing `TRUE` is an error, not a silently ignored flag.
+#' @examples
+#' \donttest{
+#' benchmark_opnca(profiles = c(16L, 32L), samples = 12L, iterations = 3L)
+#' }
 #' @export
 benchmark_opnca <- function(engines = c("tensor", "reference"),
                              reference_terminal = c("refit", "rolling"),
@@ -454,6 +490,9 @@ benchmark_opnca <- function(engines = c("tensor", "reference"),
 #' @param grubbs_alpha Grubbs test significance alpha (default 0.05). Set to NULL to disable.
 #' @param max_curvature Kinetic acceleration / curvature threshold (default 50.0). Set to NULL to disable.
 #' @return An `opnca_outlier_rules` object.
+#' @examples
+#' point_outlier_rules()
+#' point_outlier_rules(dixon_alpha = NULL, grubbs_alpha = NULL)
 #' @export
 point_outlier_rules <- function(zscore = 3.0,
                                 mad = 3.0,
@@ -516,7 +555,11 @@ point_outlier_rules <- function(zscore = 3.0,
 #' @param sensitivity Compute decision-level sample sensitivity derivatives and leverage
 #'   (default `FALSE`). Not supported with `design_file`.
 #' @param engine Execution engine: `"tensor"` (default) or `"reference"`.
-#' @return An `opnca_be` object. Use [as.data.frame.opnca_be()] or [summary.opnca_be()] to inspect.
+#' @return An `opnca_be` object. Use `as.data.frame()` or `print()` to inspect.
+#' @examples
+#' be <- read.csv(system.file("extdata", "be_2x2_sample.csv", package = "opnca"))
+#' result <- opnca_bioequivalence(be, design = "2x2", metrics = c("auclast", "cmax"))
+#' as.data.frame(result)
 #' @export
 opnca_bioequivalence <- function(data,
                                  id = "USUBJID",
@@ -599,13 +642,18 @@ opnca_bioequivalence <- function(data,
   )
 }
 
+#' @rdname opnca_bioequivalence
 #' @export
 #' @method as.data.frame opnca_be
 as.data.frame.opnca_be <- function(x, ...) {
   x$summaries
 }
 
+#' @rdname opnca_bioequivalence
+#' @param x An `opnca_be` object.
+#' @param ... Passed to `print()`/`as.data.frame()` methods; currently unused.
 #' @export
+#' @method print opnca_be
 print.opnca_be <- function(x, ...) {
   design_label <- if (is.null(x$call_args$design_file)) {
     x$call_args$design
@@ -657,10 +705,14 @@ print.opnca_be <- function(x, ...) {
 #' @param loto_sensitivity Compute Leave-One-Timepoint-Out (LOTO) sensitivity and derivatives (default `TRUE`).
 #' @param bias_sensitivity Compute design-independent cohort geometric/arithmetic mean
 #'   bias-sensitivity per metric (default `TRUE`). Unlike
-#'   [evaluate_bioequivalence()]'s GMR decision sensitivity, this requires no crossover
+#'   [opnca_bioequivalence()]'s GMR decision sensitivity, this requires no crossover
 #'   design and works on any batch, including a single-arm cohort.
 #' @param engine Execution engine: `"tensor"` (default) or `"reference"`.
-#' @return An `opnca_outliers` object. Use [as.data.frame.opnca_outliers()] or [summary.opnca_outliers()] to inspect.
+#' @return An `opnca_outliers` object. Use `as.data.frame()` or `print()` to inspect.
+#' @examples
+#' cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
+#' outliers <- screen_outliers(cohort, metrics = c("auclast", "cmax"))
+#' outliers
 #' @export
 screen_outliers <- function(data,
                             id = "USUBJID",
@@ -724,6 +776,7 @@ screen_outliers <- function(data,
   )
 }
 
+#' @rdname screen_outliers
 #' @export
 #' @method as.data.frame opnca_outliers
 as.data.frame.opnca_outliers <- function(x, ...) {
@@ -734,7 +787,11 @@ as.data.frame.opnca_outliers <- function(x, ...) {
   }
 }
 
+#' @rdname screen_outliers
+#' @param x An `opnca_outliers` object.
+#' @param ... Passed to `print()`/`as.data.frame()` methods; currently unused.
 #' @export
+#' @method print opnca_outliers
 print.opnca_outliers <- function(x, ...) {
   n_obs_trg <- nrow(x$observation_outliers)
   n_traj_flg <- sum(x$trajectory_outliers$flagged_trajectory, na.rm = TRUE)
@@ -792,6 +849,12 @@ print.opnca_outliers <- function(x, ...) {
 #'   \item{exposures}{A data frame of observed vs reconstructed NCA parameters with 90% credible intervals.}
 #'   \item{curves}{A data frame of dense continuous trajectories with 90% uncertainty ribbons.}
 #'   \item{attributions}{A data frame of geometric feature detections, transit lags, and spike rejections.}
+#' @examples
+#' \donttest{
+#' cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
+#' morph <- opnca_morphometry(cohort, mcmc_draws = 20L, dense_points = 50L)
+#' morph
+#' }
 #' @export
 opnca_morphometry <- function(data,
                               id = "USUBJID",
@@ -857,13 +920,18 @@ opnca_morphometry <- function(data,
   )
 }
 
+#' @rdname opnca_morphometry
 #' @export
 #' @method as.data.frame opnca_morphometry
 as.data.frame.opnca_morphometry <- function(x, ...) {
   x$exposures
 }
 
+#' @rdname opnca_morphometry
+#' @param x An `opnca_morphometry` object.
+#' @param ... Passed to `print()`/`as.data.frame()` methods; currently unused.
 #' @export
+#' @method print opnca_morphometry
 print.opnca_morphometry <- function(x, ...) {
   n_subj <- length(unique(x$exposures$subject))
   cat(sprintf(
@@ -941,6 +1009,10 @@ print.opnca_morphometry <- function(x, ...) {
 #'   `fixed_effects` data frame, ...), the therapeutic/supratherapeutic
 #'   `CqtPrediction` fields (including `ich_e14_negative`), and diagnostics
 #'   fields when requested.
+#' @examples
+#' cqt_data <- read.csv(system.file("extdata", "cqt_sample.csv", package = "opnca"))
+#' cqt_fit <- opnca_cqt(cqt_data, therapeutic_cmax = 50, supratherapeutic_cmax = 70)
+#' cqt_fit
 #' @export
 opnca_cqt <- function(data,
                        subject = "SUBJECT_ID",
@@ -997,7 +1069,11 @@ opnca_cqt <- function(data,
   )
 }
 
+#' @rdname opnca_cqt
+#' @param x An `opnca_cqt` object.
+#' @param ... Passed to `print()`/`as.data.frame()` methods; currently unused.
 #' @export
+#' @method print opnca_cqt
 print.opnca_cqt <- function(x, ...) {
   cat(sprintf(
     "<opnca_cqt> mode=%s n=%d (%d subjects)\n",
@@ -1056,6 +1132,10 @@ print.opnca_cqt <- function(x, ...) {
 #'   and liberal PASS/FAIL decisions (`strict_is_dose_proportional`,
 #'   `liberal_is_dose_proportional`, `gmr_at_dose_ratio`, ...), the lack-of-fit
 #'   test, and `cohorts`/`elasticity_segments` data frames.
+#' @examples
+#' dp_data <- read.csv(system.file("extdata", "dose_proportionality_sample.csv", package = "opnca"))
+#' dp_fit <- opnca_dose_proportionality(dp_data)
+#' dp_fit
 #' @export
 opnca_dose_proportionality <- function(data,
                                         subject = "SUBJECT_ID",
@@ -1090,7 +1170,11 @@ opnca_dose_proportionality <- function(data,
   structure(raw_res, class = "opnca_dose_proportionality")
 }
 
+#' @rdname opnca_dose_proportionality
+#' @param x An `opnca_dose_proportionality` object.
+#' @param ... Passed to `print()`/`as.data.frame()` methods; currently unused.
 #' @export
+#' @method print opnca_dose_proportionality
 print.opnca_dose_proportionality <- function(x, ...) {
   cat(sprintf(
     "<opnca_dose_proportionality> n=%d (%d subjects)\n",
@@ -1171,6 +1255,10 @@ print.opnca_dose_proportionality <- function(x, ...) {
 #'   documented above and in the guide chapter. Regulatory-relevant fields
 #'   (`is_disproportionate`, `classification`, ICH E14/MIST decisions) are
 #'   always included, never silently dropped.
+#' @examples
+#' met_data <- read.csv(system.file("extdata", "metabolite_pairs_sample.csv", package = "opnca"))
+#' met_fit <- opnca_metabolite(met_data, mode = "ratio")
+#' met_fit
 #' @export
 opnca_metabolite <- function(data,
                               subject = "SUBJECT_ID",
@@ -1244,6 +1332,7 @@ opnca_metabolite <- function(data,
   structure(c(raw_res, list(call_args = list(mode = mode))), class = "opnca_metabolite")
 }
 
+#' @rdname opnca_metabolite
 #' @export
 #' @method as.data.frame opnca_metabolite
 as.data.frame.opnca_metabolite <- function(x, ...) {
@@ -1254,7 +1343,11 @@ as.data.frame.opnca_metabolite <- function(x, ...) {
   }
 }
 
+#' @rdname opnca_metabolite
+#' @param x An `opnca_metabolite` object.
+#' @param ... Passed to `print()`/`as.data.frame()` methods; currently unused.
 #' @export
+#' @method print opnca_metabolite
 print.opnca_metabolite <- function(x, ...) {
   mode <- x$call_args$mode
   cat(sprintf("<opnca_metabolite> mode=%s\n", mode))
@@ -1319,6 +1412,12 @@ print.opnca_metabolite <- function(x, ...) {
 #'     \item \code{subject_winners}: Data frame of per-subject winning model structures and diagnostics.
 #'     \item \code{initial_estimates}: List containing NONMEM `$THETA`, Monolix `[POPULATION]`, Pumas `@init`, and nlmixr2 `ini({})` syntax blocks.
 #'   }
+#' @examples
+#' \donttest{
+#' cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
+#' fim_fit <- opnca_fim(cohort, mode = "cohort", max_iterations = 25L)
+#' fim_fit
+#' }
 #' @export
 opnca_fim <- function(
     data,
@@ -1416,7 +1515,12 @@ opnca_fim <- function(
   structure(raw_res, class = c("opnca_fim", "list"))
 }
 
+#' @importFrom utils head
+#' @rdname opnca_fim
+#' @param x An `opnca_fim` object.
+#' @param ... Passed to `print()`/`as.data.frame()` methods; currently unused.
 #' @export
+#' @method print opnca_fim
 print.opnca_fim <- function(x, ...) {
   mode <- x$mode
   cat("========================================================================================\n")
@@ -1517,6 +1621,10 @@ print.opnca_fim <- function(x, ...) {
 #'   and a `diagnostics` data frame (one row per prior scenario) reporting
 #'   each scenario's true vs. achieved AUC, true Tmax/Cmax vs. the achieved
 #'   Cmax-proximity proxy, and the achieved terminal-phase sample spread.
+#' @examples
+#' priors <- read.csv(system.file("extdata", "sampling_design_priors.csv", package = "opnca"))
+#' design <- opnca_sampling_design(priors, n_samples = 6L)
+#' design
 #' @export
 opnca_sampling_design <- function(priors,
                                    n_samples,
@@ -1556,7 +1664,11 @@ opnca_sampling_design <- function(priors,
   structure(raw_res, class = "opnca_sampling_design")
 }
 
+#' @rdname opnca_sampling_design
+#' @param x An `opnca_sampling_design` object.
+#' @param ... Passed to `print()`/`as.data.frame()` methods; currently unused.
 #' @export
+#' @method print opnca_sampling_design
 print.opnca_sampling_design <- function(x, ...) {
   cat(sprintf(
     "<opnca_sampling_design> method=%s iterations=%d\n",

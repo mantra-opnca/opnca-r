@@ -2,6 +2,7 @@
 % Please edit documentation in R/opnca.R
 \name{opnca_cqt}
 \alias{opnca_cqt}
+\alias{print.opnca_cqt}
 \title{Concentration-QTc (C-QT) Modeling}
 \usage{
 opnca_cqt(
@@ -27,6 +28,8 @@ opnca_cqt(
   baseline_qt_ms = NULL,
   baseline_rr_ms = NULL
 )
+
+\method{print}{opnca_cqt}(x, ...)
 }
 \arguments{
 \item{data}{A data frame of concentration-QTc observations.}
@@ -86,6 +89,10 @@ representable as plain per-observation diagnostics).}
 \item{baseline_qt_ms, baseline_rr_ms}{Optional baseline QT/RR (or already
 rate-corrected QTc/RR) numeric vectors for the baseline-rate-correction
 adequacy diagnostic.}
+
+\item{x}{An \code{opnca_cqt} object.}
+
+\item{...}{Passed to \code{print()}/\code{as.data.frame()} methods; currently unused.}
 }
 \value{
 An \code{opnca_cqt} object: a named list with the fitted model
@@ -113,4 +120,9 @@ not numerically equivalent in general. See
 \verb{docs/guide/15_regulatory_research_modules.md} for the full comparison and
 \verb{opnca cqt --mode raw-qt} / \verb{--mode assay-sensitivity} (CLI-only for now) for
 rate-correction-method sensitivity and positive-control assay sensitivity.
+}
+\examples{
+cqt_data <- read.csv(system.file("extdata", "cqt_sample.csv", package = "opnca"))
+cqt_fit <- opnca_cqt(cqt_data, therapeutic_cmax = 50, supratherapeutic_cmax = 70)
+cqt_fit
 }

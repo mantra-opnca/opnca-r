@@ -38,3 +38,7 @@ A small constructor matching the vocabulary already established by \code{opnca-c
 \verb{--terminal-*} flags (\code{crates/opnca-cli/src/cli.rs}), so the R and CLI interfaces
 read as the same product (spec §13.1).
 }
+\examples{
+terminal_rules()
+terminal_rules(min_points = 4, min_adjusted_r2 = 0.95, exclude_tmax = TRUE)
+}

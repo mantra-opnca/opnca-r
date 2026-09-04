@@ -1,0 +1,73 @@
+---
+title: "FIM compartmental analysis"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{FIM compartmental analysis}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+```
+
+`opnca_fim()` evaluates candidate compartmental PK model structures across an
+information-geometric Riemannian parameter manifold, ranks them via a
+Geometric Information Criterion (GIC), and performs cohort-level structural
+synthesis plus Cochran's Q / I² inter-individual-variability (IIV) screening
+— with copy-paste-ready initial-estimate export for NONMEM, Monolix, Pumas,
+and nlmixr2.
+
+```{r setup}
+library(opnca)
+```
+
+## Cohort mode: structural identification and IIV screening
+
+`mode = "cohort"` (the default) screens a whole cohort at once and
+recommends one structure for the group, alongside per-parameter IIV
+screening:
+
+```{r fim-cohort}
+cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
+fim_cohort <- opnca_fim(cohort, mode = "cohort", max_iterations = 25L)
+fim_cohort
+```
+
+`candidate_support` (a data frame) ranks every evaluated structure by mean
+delta-GIC and how many subjects it "won" for; `cohort_parameters` reports
+each population parameter's typical value, confidence interval, and whether
+Cochran's Q / I² support adding it as a random (IIV) effect:
+
+```{r fim-cohort-frames}
+head(fim_cohort$candidate_support, 5)
+fim_cohort$cohort_parameters
+```
+
+## Profile mode: one subject at a time
+
+`mode = "profile"` instead ranks candidate structures for a single profile
+(here, the bundled single-subject Theophylline-shaped fixture):
+
+```{r fim-profile}
+theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
+fim_profile <- opnca_fim(theoph, mode = "profile", max_iterations = 25L)
+fim_profile
+```
+
+## Initial-estimates mode
+
+`mode = "initial_estimates"` anchors a chosen structure to NCA-derived
+starting values via a natural-gradient refinement, useful for seeding an
+NLME tool without hand-deriving starting parameters:
+
+```{r fim-initial-estimates}
+fim_ie <- opnca_fim(theoph, mode = "initial_estimates",
+                     target_model = fim_profile$recommended_structure,
+                     max_iterations = 25L)
+fim_ie$refined_parameters
+```
+
+`export_ie = TRUE` (the default) produces the `nlmixr2`/NONMEM syntax blocks
+shown in the printed output above — set it to `FALSE` to skip generating
+them if you only need the numeric estimates.

@@ -1,0 +1,94 @@
+---
+title: "Regulatory research modules: C-QTc, dose-proportionality, metabolite/unbound"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Regulatory research modules: C-QTc, dose-proportionality, metabolite/unbound}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+```
+
+These three modules are **research modules**, not part of the production NCA
+engine — they should not be conflated with the core `opnca()` calculation
+that `vignette("a01-getting-started")` covers. Each has been validated
+against an independent implementation-equivalence comparator (R's `nlme`,
+`lm`, `numDeriv`) and separately calibration-tested via self-simulation; see
+`docs/guide/15_regulatory_research_modules.md` and
+`validation/comparators/` in the parent `opnca` repository for the full
+detail behind the numbers shown here.
+
+```{r setup}
+library(opnca)
+```
+
+## Concentration-QTc (C-QTc)
+
+`opnca_cqt()` fits the regulatory-standard Garnett et al. (2018) white-paper
+linear mixed-effects concentration-QTc model and evaluates the ICH E14
+decision at a therapeutic (and optionally supratherapeutic) Cmax:
+
+```{r cqt}
+cqt_data <- read.csv(system.file("extdata", "cqt_sample.csv", package = "opnca"))
+cqt_fit <- opnca_cqt(cqt_data, therapeutic_cmax = 50, supratherapeutic_cmax = 70)
+cqt_fit
+```
+
+`ich_e14_negative` at each evaluated Cmax is the key regulatory output: here
+the drug is negative for QT prolongation at both the therapeutic and
+supratherapeutic exposure levels (the upper bound of each 90% CI stays under
+the 10 ms ICH E14 threshold). `random_slope = TRUE` and
+`categorical_time = TRUE` are available for a random-slope EM fit and a
+categorical nominal-time covariate (not combinable in this version); see
+`?opnca_cqt` for `mode = "joint"` (a pooled active+placebo model) and
+`mode = "placebo_pair"`.
+
+## Dose proportionality
+
+`opnca_dose_proportionality()` fits the Gough/Smith/Hummel power model
+`ln(Y) = alpha + beta * ln(Dose)` and reports both the strict
+(dose-ratio-dependent Hummel) and liberal (Hummel et al. 2009 exploratory
+Phase 1, fixed 0.5-2.0) acceptance decisions side by side — deliberately
+never picking one silently:
+
+```{r dose-proportionality}
+dp_data <- read.csv(system.file("extdata", "dose_proportionality_sample.csv", package = "opnca"))
+dp_fit <- opnca_dose_proportionality(dp_data)
+dp_fit
+```
+
+This bundled example is genuinely sub-proportional (`beta` well below 1): the
+strict criterion correctly fails it across this wide (20-fold) dose range,
+while the liberal exploratory-Phase-1 bounds still pass it — real, measured
+motivation for why Hummel's liberal bounds exist rather than a hypothetical.
+The lack-of-fit test separately checks whether the log-log linearity
+assumption itself holds (it does here: `adequate_fit = TRUE`).
+
+## Metabolite-to-parent ratio and MIST screening
+
+`opnca_metabolite(mode = "ratio")` computes molecular-weight-adjusted
+metabolite-to-parent exposure ratios and folds in the ICH M3(R2)/FDA-MIST
+>10%-of-total-exposure disproportionate-metabolite screen:
+
+```{r metabolite}
+met_data <- read.csv(system.file("extdata", "metabolite_pairs_sample.csv", package = "opnca"))
+met_fit <- opnca_metabolite(met_data, mode = "ratio")
+met_fit
+```
+
+This bundled example's metabolite exposure genuinely crosses the 10% MIST
+threshold (`cohort_mist_is_disproportionate = TRUE`); `as.data.frame()`
+gives the per-subject breakdown:
+
+```{r metabolite-per-subject}
+head(as.data.frame(met_fit))
+```
+
+Other `mode` values cover flip-flop/rate-limiting kinetics diagnosis from
+parent/metabolite terminal rate constants (`"kinetics"`), constant-`fu`
+unbound exposure with measurement-uncertainty propagation
+(`"unbound_linear"`), and saturable (Langmuir 1-site) time-resolved unbound
+exposure (`"unbound_saturable"`) — see `?opnca_metabolite` for their required
+columns.

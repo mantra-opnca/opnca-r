@@ -1,5 +1,13 @@
+^\.git$
 ^src/\.cargo$
 ^src/rust/vendor$
 ^src/rust/target$
 ^src/Makevars$
 ^src/Makevars\.win$
+^_pkgdown\.yml$
+^docs$
+^pkgdown$
+^\.github$
+^codecov\.yml$
+^VERSION$
+^changelog\.md$

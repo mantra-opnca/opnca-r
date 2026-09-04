@@ -38,3 +38,8 @@ A lightweight, explicit-control wall-clock harness — the same approach as
 Criterion replacement; \verb{benches/} remains the source of the rigorous statistical
 claims in \code{benches/README.md}.
 }
+\examples{
+\donttest{
+benchmark_opnca(profiles = c(16L, 32L), samples = 12L, iterations = 3L)
+}
+}

@@ -2,9 +2,12 @@
 % Please edit documentation in R/opnca.R
 \name{terminal_candidates}
 \alias{terminal_candidates}
+\alias{terminal_candidates.opnca_fit}
 \title{Terminal-suffix candidate frontier for an \code{opnca_fit} (spec §13.4, §13.7)}
 \usage{
 terminal_candidates(x)
+
+\method{terminal_candidates}{opnca_fit}(x)
 }
 \arguments{
 \item{x}{An \code{opnca_fit}.}
@@ -16,4 +19,9 @@ rolling-sufficient-statistics enumeration for display, since the tensor engine h
 no public per-candidate-frontier type yet (only the final selected result); the
 \code{opnca_fit}'s own \code{results} always come from the tensor engine unless
 \code{engine = "reference"} was requested.
+}
+\examples{
+theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
+fit <- opnca(theoph, metrics = "lambda_z")
+terminal_candidates(fit)
 }

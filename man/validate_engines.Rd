@@ -31,3 +31,8 @@ both engines are always compared (there is nothing else to validate against).}
 \description{
 One batch-level Rust call per engine — not an R-side loop over subjects or metrics.
 }
+\examples{
+theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
+comparison <- validate_engines(theoph)
+all(comparison$agree)
+}

@@ -1,0 +1,91 @@
+---
+title: "Getting started"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Getting started}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+```
+
+## What opnca does
+
+`opnca` runs pharmacokinetic noncompartmental analysis (NCA) as a single
+batch-level call into a Rust tensor-native engine, rather than an R-side loop
+over one profile at a time. Every exported function in this package sends a
+whole dataset to Rust in one call and gets back a data frame of results;
+nothing here reimplements the scientific calculations in R.
+
+This vignette covers the core calculation workflow: `opnca()`, and the two
+functions that inspect an `opnca()` result, `diagnostics()` and
+`terminal_candidates()`. Other vignettes cover bioequivalence/outliers/BLQ,
+cohort morphometry, optimal sampling design, the regulatory research modules
+(C-QTc, dose-proportionality, metabolite/unbound), FIM compartmental
+analysis, and validation/benchmarking.
+
+## Input shape
+
+`opnca()` expects one row per observation, with (by default) columns
+`USUBJID`, `ACTUAL_TIME`, `CONC`, `DOSE`, and `ROUTE` — column names can be
+remapped via the `id`/`time`/`concentration`/`dose`/`route` arguments if your
+data uses different names. This package bundles a small single-subject
+extravascular-dosing fixture for the examples below:
+
+```{r setup}
+library(opnca)
+
+theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
+head(theoph)
+```
+
+## Running an NCA calculation
+
+```{r calculate}
+fit <- opnca(theoph, metrics = c("cmax", "tmax", "auclast", "lambda_z", "half_life"))
+fit
+```
+
+`fit` is an `opnca_fit` object. `as.data.frame()` gives the same tidy
+long-format table (`profile_id`, `metric`, `estimand`, `value`, `status`, ...)
+shown above:
+
+```{r as-data-frame}
+as.data.frame(fit)
+```
+
+## Diagnostics
+
+`diagnostics()` re-derives the terminal-phase selection diagnostics (points
+used, slope, adjusted R², percent AUC extrapolated) from the same tensor
+computation that produced `fit` — it does not re-run a separate per-subject
+algorithm:
+
+```{r diagnostics}
+diagnostics(fit)
+```
+
+## Terminal-suffix candidates
+
+`terminal_candidates()` shows every terminal-suffix candidate that was
+evaluated for each profile, not just the one that was ultimately selected —
+useful for understanding *why* a particular terminal window was chosen:
+
+```{r terminal-candidates}
+terminal_candidates(fit)
+```
+
+## Terminal-selection rules
+
+The rule used to select a terminal window is itself an object,
+`terminal_rules()`, so it can be tuned and reused across calls:
+
+```{r terminal-rules}
+strict_rules <- terminal_rules(min_points = 4, min_adjusted_r2 = 0.95)
+opnca(theoph, terminal = strict_rules, metrics = "lambda_z")
+```
+
+See `vignette("a02-bioequivalence-and-outliers")` for bioequivalence, outlier
+screening, and BLQ/imputation policies built on top of this same engine.
