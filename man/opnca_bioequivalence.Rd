@@ -79,7 +79,7 @@ defaults to every non-reference treatment declared in the file.}
 \item{upper_limit}{Upper regulatory bioequivalence limit (default 1.25).}
 
 \item{rba_alpha}{Two-sided significance level for the conventional (rBA-style)
-difference-from-zero CI/p-value (default 0.05, giving a 95\% two-sided CI) —
+difference-from-zero CI/p-value (default 0.05, giving a 95\% two-sided CI) -
 independent of \code{alpha}'s TOST role.}
 
 \item{joint}{Evaluate joint bivariate (AUC and Cmax) bioequivalence (default \code{FALSE}).

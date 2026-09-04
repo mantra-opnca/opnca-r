@@ -66,9 +66,9 @@ explicitly labeled model-assisted terminal estimates and optimizer diagnostics.}
 requires \code{missingness = "multiple-imputation"} and a common \code{nominal_time} column.}
 
 \item{engine}{\code{"tensor"} (default, production path) or \code{"reference"} (the
-independently implemented comparison engine, spec §13.1).}
+independently implemented comparison engine, spec section 13.1).}
 
-\item{reference_terminal}{\code{"rolling"} (default) or \code{"refit"} — only used when
+\item{reference_terminal}{\code{"rolling"} (default) or \code{"refit"} - only used when
 \code{engine = "reference"}.}
 
 \item{integration}{\code{"linear-up-log-down"} (default), \code{"linear"}, or \code{"log-down"}.}
@@ -78,7 +78,7 @@ independently implemented comparison engine, spec §13.1).}
 \item{terminal}{A \code{\link[=terminal_rules]{terminal_rules()}} object.}
 
 \item{route_require_identifiable_systemic_volume}{Route identifiability switch
-(spec §6.4); default \code{TRUE}.}
+(spec section 6.4); default \code{TRUE}.}
 
 \item{max_memory_mb}{Target maximum working memory in MB (default 512). Set to
 \code{Inf}, \code{NULL}, or \verb{<= 0} for unlimited memory (single monolithic batch).}
@@ -95,7 +95,7 @@ or \code{\link[=terminal_candidates]{terminal_candidates()}} to inspect it.
 }
 \description{
 The exported R function makes \strong{one batch-level Rust call} for the whole dataset
-(spec §11.8, §13.6) — never an R-side \code{lapply()} over subjects.
+(spec section 11.8, section 13.6) - never an R-side \code{lapply()} over subjects.
 }
 \details{
 \code{opnca()} ingests whole batches of concentration-time profiles and executes all

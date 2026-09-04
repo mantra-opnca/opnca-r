@@ -3,7 +3,7 @@
 \name{terminal_candidates}
 \alias{terminal_candidates}
 \alias{terminal_candidates.opnca_fit}
-\title{Terminal-suffix candidate frontier for an \code{opnca_fit} (spec §13.4, §13.7)}
+\title{Terminal-suffix candidate frontier for an \code{opnca_fit} (spec section 13.4, section 13.7)}
 \usage{
 terminal_candidates(x)
 
@@ -14,7 +14,7 @@ terminal_candidates(x)
 }
 \description{
 One batch-level Rust call returning every evaluated terminal-suffix candidate for
-every profile (not just the one selected) — sourced from the reference engine's
+every profile (not just the one selected) - sourced from the reference engine's
 rolling-sufficient-statistics enumeration for display, since the tensor engine has
 no public per-candidate-frontier type yet (only the final selected result); the
 \code{opnca_fit}'s own \code{results} always come from the tensor engine unless

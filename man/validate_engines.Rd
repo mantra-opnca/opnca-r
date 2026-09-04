@@ -2,7 +2,7 @@
 % Please edit documentation in R/opnca.R
 \name{validate_engines}
 \alias{validate_engines}
-\title{Cross-check the tensor and reference engines on one dataset (spec §13.6)}
+\title{Cross-check the tensor and reference engines on one dataset (spec section 13.6)}
 \usage{
 validate_engines(
   data,
@@ -23,13 +23,13 @@ validate_engines(
 
 \item{lloq}{Optional column name holding the lower limit of quantification.}
 
-\item{engines}{Present for interface parity with spec §13.6's shown call shape;
+\item{engines}{Present for interface parity with spec section 13.6's shown call shape;
 both engines are always compared (there is nothing else to validate against).}
 
 \item{compatibility}{\code{"pknca"} (default) or \code{"sign-first"}.}
 }
 \description{
-One batch-level Rust call per engine — not an R-side loop over subjects or metrics.
+One batch-level Rust call per engine - not an R-side loop over subjects or metrics.
 }
 \examples{
 theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))

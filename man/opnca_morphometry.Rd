@@ -65,7 +65,7 @@ opnca_morphometry(
 
 \item{cohort_feature_relaxation}{Relaxation factor alpha_relax near cohort features (default 0.85).}
 
-\item{correlation_length_scale}{Spatial correlation length rho for Matérn-5/2 covariance (default 0.20).}
+\item{correlation_length_scale}{Spatial correlation length rho for Matern-5/2 covariance (default 0.20).}
 
 \item{prior_smoothing_scale}{Prior variance scale for continuous geodesic smoothing (default 0.10).}
 

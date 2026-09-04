@@ -64,15 +64,13 @@ jobs:
         with:
           upload-snapshots: true
           build_args: 'c("--no-manual","--compact-vignettes=gs+qpdf")'
-          # This package always produces a few WARNINGs under --as-cran that are
+          # This package always produces two WARNINGs under --as-cran that are
           # structural, not regressions: "Rust compilation ... Downloads Rust
           # crates" (an extendr/Cargo package fetching its dependencies is
           # expected, not vendored-offline here - see tools/build_cran_package.sh
-          # for the offline path), a non-ASCII-characters warning (this codebase's
-          # established prose style uses em dashes/section-symbol references
-          # throughout R/opnca.R, matching every other file in the project), and
-          # "LICENSE is not mentioned in DESCRIPTION" (a plain Apache-2.0 LICENSE
-          # file alongside `License: Apache License (== 2.0)` needs no "+file
-          # LICENSE" reference). Failing CI on these every single run would make
-          # the badge meaningless, so only a real ERROR fails the job.
+          # for the offline path) and "LICENSE is not mentioned in DESCRIPTION"
+          # (a plain Apache-2.0 LICENSE file alongside `License: Apache License
+          # (== 2.0)` needs no "+file LICENSE" reference). Failing CI on these
+          # every single run would make the badge meaningless, so only a real
+          # ERROR fails the job.
           error-on: '"error"'
