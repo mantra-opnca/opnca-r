@@ -1,8 +1,8 @@
 Package: opnca
 Title: Tensor-Native Pharmacokinetic NCA
-Version: 0.0.0.9000
-Authors@R: 
-    person("First", "Last", , "first.last@example.com", role = c("aut", "cre"))
+Version: 0.1.0
+Authors@R:
+    person("John", "Prybylski", , "jprybylski@gmail.com", role = c("aut", "cre", "cph"))
 Description: High-performance pharmacokinetic noncompartmental analysis (NCA)
     implemented as tensor operators and whole-batch scans. Provides fast,
     exact analytical calculations, bioequivalence testing, outlier screening,
@@ -12,8 +12,14 @@ Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
 Config/rextendr/version: 0.5.0
 SystemRequirements: Cargo (Rust's package manager), rustc >= 1.65.0, xz
-Depends: 
+Depends:
     R (>= 4.2)
-Suggests: 
+Suggests:
+    knitr,
+    rmarkdown,
     testthat (>= 3.0.0)
 Config/roxygen2/version: 8.1.0
+Config/testthat/edition: 3
+VignetteBuilder: knitr
+URL: https://github.com/jprybylski/opnca-r, https://jprybylski.github.io/opnca-r/
+BugReports: https://github.com/jprybylski/opnca-r/issues

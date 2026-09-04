@@ -2,6 +2,8 @@
 % Please edit documentation in R/opnca.R
 \name{screen_outliers}
 \alias{screen_outliers}
+\alias{as.data.frame.opnca_outliers}
+\alias{print.opnca_outliers}
 \title{Multi-tiered Outlier Screening}
 \usage{
 screen_outliers(
@@ -23,6 +25,10 @@ screen_outliers(
   bias_sensitivity = TRUE,
   engine = c("tensor", "reference")
 )
+
+\method{as.data.frame}{opnca_outliers}(x, ...)
+
+\method{print}{opnca_outliers}(x, ...)
 }
 \arguments{
 \item{data}{A data frame of pharmacokinetic observations.}
@@ -59,13 +65,17 @@ that run's fence-fitting rather than logged, and never flagged.}
 
 \item{bias_sensitivity}{Compute design-independent cohort geometric/arithmetic mean
 bias-sensitivity per metric (default \code{TRUE}). Unlike
-\code{\link[=evaluate_bioequivalence]{evaluate_bioequivalence()}}'s GMR decision sensitivity, this requires no crossover
+\code{\link[=opnca_bioequivalence]{opnca_bioequivalence()}}'s GMR decision sensitivity, this requires no crossover
 design and works on any batch, including a single-arm cohort.}
 
 \item{engine}{Execution engine: \code{"tensor"} (default) or \code{"reference"}.}
+
+\item{x}{An \code{opnca_outliers} object.}
+
+\item{...}{Passed to \code{print()}/\code{as.data.frame()} methods; currently unused.}
 }
 \value{
-An \code{opnca_outliers} object. Use \code{\link[=as.data.frame.opnca_outliers]{as.data.frame.opnca_outliers()}} or \code{\link[=summary.opnca_outliers]{summary.opnca_outliers()}} to inspect.
+An \code{opnca_outliers} object. Use \code{as.data.frame()} or \code{print()} to inspect.
 }
 \description{
 Evaluates observation-level point rules (ZScore, MAD, IQR, Dixon Q, Grubbs, Curvature),
@@ -73,4 +83,9 @@ trajectory-level regularized Mahalanobis distance, scalar metric outliers,
 Leave-One-Timepoint-Out (LOTO) leverage, and design-independent cohort bias
 sensitivity (how much each observation moves the reported cohort geometric or
 arithmetic mean, requiring no crossover design or treatment contrast).
+}
+\examples{
+cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
+outliers <- screen_outliers(cohort, metrics = c("auclast", "cmax"))
+outliers
 }

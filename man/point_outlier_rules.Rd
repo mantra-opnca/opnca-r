@@ -32,3 +32,7 @@ An \code{opnca_outlier_rules} object.
 \description{
 Point-level statistical outlier detection rules constructor
 }
+\examples{
+point_outlier_rules()
+point_outlier_rules(dixon_alpha = NULL, grubbs_alpha = NULL)
+}

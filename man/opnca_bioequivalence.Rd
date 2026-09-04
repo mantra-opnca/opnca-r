@@ -2,6 +2,8 @@
 % Please edit documentation in R/opnca.R
 \name{opnca_bioequivalence}
 \alias{opnca_bioequivalence}
+\alias{as.data.frame.opnca_be}
+\alias{print.opnca_be}
 \title{Clinical Bioequivalence and Comparative Bioavailability Analysis}
 \usage{
 opnca_bioequivalence(
@@ -30,6 +32,10 @@ opnca_bioequivalence(
   sensitivity = FALSE,
   engine = c("tensor", "reference")
 )
+
+\method{as.data.frame}{opnca_be}(x, ...)
+
+\method{print}{opnca_be}(x, ...)
 }
 \arguments{
 \item{data}{A data frame containing pharmacokinetic observations.}
@@ -73,7 +79,7 @@ defaults to every non-reference treatment declared in the file.}
 \item{upper_limit}{Upper regulatory bioequivalence limit (default 1.25).}
 
 \item{rba_alpha}{Two-sided significance level for the conventional (rBA-style)
-difference-from-zero CI/p-value (default 0.05, giving a 95\% two-sided CI) —
+difference-from-zero CI/p-value (default 0.05, giving a 95\% two-sided CI) -
 independent of \code{alpha}'s TOST role.}
 
 \item{joint}{Evaluate joint bivariate (AUC and Cmax) bioequivalence (default \code{FALSE}).
@@ -90,13 +96,22 @@ supported with \code{design_file}.}
 (default \code{FALSE}). Not supported with \code{design_file}.}
 
 \item{engine}{Execution engine: \code{"tensor"} (default) or \code{"reference"}.}
+
+\item{x}{An \code{opnca_be} object.}
+
+\item{...}{Passed to \code{print()}/\code{as.data.frame()} methods; currently unused.}
 }
 \value{
-An \code{opnca_be} object. Use \code{\link[=as.data.frame.opnca_be]{as.data.frame.opnca_be()}} or \code{\link[=summary.opnca_be]{summary.opnca_be()}} to inspect.
+An \code{opnca_be} object. Use \code{as.data.frame()} or \code{print()} to inspect.
 }
 \description{
 Performs tensor-native (or reference) average bioequivalence across standard
 crossover or parallel study designs, including reference-scaled average
 bioequivalence (RSABE) for highly variable drugs, joint bivariate TOST,
 Studentized wild bootstrap-t, and decision sensitivity leverage derivatives.
+}
+\examples{
+be <- read.csv(system.file("extdata", "be_2x2_sample.csv", package = "opnca"))
+result <- opnca_bioequivalence(be, design = "2x2", metrics = c("auclast", "cmax"))
+as.data.frame(result)
 }

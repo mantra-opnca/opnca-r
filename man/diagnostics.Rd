@@ -2,9 +2,12 @@
 % Please edit documentation in R/opnca.R
 \name{diagnostics}
 \alias{diagnostics}
-\title{Diagnostics for an \code{opnca_fit} (spec §13.7)}
+\alias{diagnostics.opnca_fit}
+\title{Diagnostics for an \code{opnca_fit} (spec section 13.7)}
 \usage{
 diagnostics(x)
+
+\method{diagnostics}{opnca_fit}(x)
 }
 \arguments{
 \item{x}{An \code{opnca_fit}.}
@@ -12,6 +15,11 @@ diagnostics(x)
 \description{
 Re-issues one batch-level Rust call using the same input the fit was built from,
 returning the terminal-phase selection diagnostics (points/slope/adjusted-R^2/
-extrapolated-\%) alongside the plain results — generated from already-computed
+extrapolated-\%) alongside the plain results - generated from already-computed
 tensor-engine quantities, not a separately re-executed per-subject algorithm.
+}
+\examples{
+theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
+fit <- opnca(theoph, metrics = "lambda_z")
+diagnostics(fit)
 }

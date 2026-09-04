@@ -1,0 +1,71 @@
+# Deploys via GitHub's OIDC-based Pages flow (upload-pages-artifact +
+# deploy-pages), the same mechanism already live for the parent opnca
+# monorepo's own docs (a private repo with a public Pages site) and for
+# jprybylski/lenguar - see those repos' own pages.yml/pkgdown.yaml for
+# precedent. This flow only needs pages: write and id-token: write, not
+# contents: write, which matters if this org's default workflow token
+# permissions are ever tightened to read-only.
+on:
+  push:
+    branches: [main, master]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+name: pkgdown.yaml
+
+# pages: write + id-token: write need to be workflow-wide, not just on the
+# deploy job: actions/configure-pages (which runs in `build`) needs pages
+# read/write access too, or it 404s trying to look up the Pages site.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pkgdown
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src/rust
+
+      - uses: r-lib/actions/setup-pandoc@v2
+
+      - uses: r-lib/actions/setup-r@v2
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: any::pkgdown, local::.
+          needs: website
+
+      - name: Build site
+        run: pkgdown::build_site_github_pages(new_process = FALSE, install = FALSE)
+        shell: Rscript {0}
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+  deploy:
+    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

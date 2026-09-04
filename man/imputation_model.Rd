@@ -40,3 +40,7 @@ seed/profile/occasion/replicate, and \code{sensitivity_shifts} are retained log-
 MNAR scenario values. The output reports between-imputation dispersion only when
 no complete-data variance is available.
 }
+\examples{
+imputation_model()
+imputation_model("occasion_lognormal", replicates = 20, seed = 20260904)
+}

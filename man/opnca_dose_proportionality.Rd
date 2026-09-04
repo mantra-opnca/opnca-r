@@ -2,6 +2,7 @@
 % Please edit documentation in R/opnca.R
 \name{opnca_dose_proportionality}
 \alias{opnca_dose_proportionality}
+\alias{print.opnca_dose_proportionality}
 \title{Dose Proportionality Analysis}
 \usage{
 opnca_dose_proportionality(
@@ -19,6 +20,8 @@ opnca_dose_proportionality(
   curvature_tolerance = 0.08,
   lack_of_fit_alpha = 0.05
 )
+
+\method{print}{opnca_dose_proportionality}(x, ...)
 }
 \arguments{
 \item{data}{A data frame with one row per subject x dose observation.}
@@ -48,6 +51,10 @@ tolerance, \verb{|beta_k - 1.0|} (default 0.08).}
 
 \item{lack_of_fit_alpha}{Lack-of-fit F-test significance level, independent
 of \code{alpha}'s TOST-style role (default 0.05).}
+
+\item{x}{An \code{opnca_dose_proportionality} object.}
+
+\item{...}{Passed to \code{print()}/\code{as.data.frame()} methods; currently unused.}
 }
 \value{
 An \code{opnca_dose_proportionality} object: a named list with the power
@@ -63,4 +70,9 @@ evaluates both the strict (dose-ratio-dependent) and liberal (Hummel et al.
 elasticity / non-proportionality-onset curvature diagnostics with a
 dose-normalized-exposure ANOVA, and a pure-error lack-of-fit test on the
 power model's log-log linearity assumption.
+}
+\examples{
+dp_data <- read.csv(system.file("extdata", "dose_proportionality_sample.csv", package = "opnca"))
+dp_fit <- opnca_dose_proportionality(dp_data)
+dp_fit
 }

@@ -34,3 +34,7 @@ to the model-assisted variants (default \code{TRUE}).}
 Explicitly opts into Phase 8's model-assisted terminal estimand. Conventional is
 the default; censored output retains observed-only rows unless requested otherwise.
 }
+\examples{
+blq_model()
+blq_model("censored_lognormal", shortlist_size = 4, criterion = "aic")
+}

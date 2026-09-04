@@ -48,7 +48,25 @@ pub struct ApsoExposureSummary {
     /// Last usable observation concentration in this block.
     pub last_conc: f64,
     /// Whether any observation in this block had a hard barrier set.
+    /// Diagnostic/introspection only — bridging itself is gated by the
+    /// edge-scoped `leading_barrier`/`trailing_barrier` fields below, not
+    /// this whole-block sticky union (see `merge_ordered`).
     pub has_barrier: bool,
+    /// Whether a barrier-flagged cell occurs in the still-unresolved run of
+    /// unusable cells immediately before `first_time`. Used, together with
+    /// `trailing_barrier`, to gate bridging locally at each merge edge.
+    pub leading_barrier: bool,
+    /// Whether a barrier-flagged cell occurs in the still-unresolved run of
+    /// unusable cells immediately after `last_time`. See `leading_barrier`.
+    pub trailing_barrier: bool,
+    /// Whether at least one adjacent usable-to-usable bridge has ever
+    /// actually formed anywhere in this block. Mirrors the production fused
+    /// kernel's own sticky `has_segment` tracking: a profile can have two or
+    /// more usable points yet never form a valid AUC/AUMC segment if every
+    /// gap between them is barrier-blocked, in which case AUC/AUMC are
+    /// undefined (`NaN`), not zero, even though `cmax`/`clast`/etc. remain
+    /// well-defined from the individual usable points alone.
+    pub has_segment: bool,
     /// Maximum observed quantifiable concentration.
     pub cmax: f64,
     /// Time of maximum concentration (earliest tie-breaking).
@@ -97,6 +115,9 @@ impl ApsoExposureSummary {
             last_time: f64::NAN,
             last_conc: f64::NAN,
             has_barrier: false,
+            leading_barrier: false,
+            trailing_barrier: false,
+            has_segment: false,
             cmax: f64::NAN,
             tmax: f64::NAN,
             cmin: f64::NAN,
@@ -156,6 +177,9 @@ impl OrderedSummary for ApsoExposureSummary {
                 last_time: f64::NAN,
                 last_conc: f64::NAN,
                 has_barrier: obs.barrier,
+                leading_barrier: obs.barrier,
+                trailing_barrier: obs.barrier,
+                has_segment: false,
                 cmax: f64::NAN,
                 tmax: f64::NAN,
                 cmin: f64::NAN,
@@ -175,6 +199,9 @@ impl OrderedSummary for ApsoExposureSummary {
                 last_time: obs.time,
                 last_conc: obs.conc,
                 has_barrier: obs.barrier,
+                leading_barrier: false,
+                trailing_barrier: false,
+                has_segment: false,
                 cmax: obs.conc,
                 tmax: obs.time,
                 cmin: obs.conc,
@@ -190,7 +217,7 @@ impl OrderedSummary for ApsoExposureSummary {
     }
 
     #[inline]
-    fn merge_ordered(&self, other: &Self, policy: &IntegrationPolicy) -> Self {
+    fn merge_ordered(&self, other: &Self, _policy: &IntegrationPolicy) -> Self {
         if self.is_empty {
             return *other;
         }
@@ -210,6 +237,9 @@ impl OrderedSummary for ApsoExposureSummary {
                 last_time: f64::NAN,
                 last_conc: f64::NAN,
                 has_barrier,
+                leading_barrier: has_barrier,
+                trailing_barrier: has_barrier,
+                has_segment: false,
                 cmax: f64::NAN,
                 tmax: f64::NAN,
                 cmin: f64::NAN,
@@ -231,6 +261,9 @@ impl OrderedSummary for ApsoExposureSummary {
                 last_time: other.last_time,
                 last_conc: other.last_conc,
                 has_barrier,
+                leading_barrier: self.has_barrier || other.leading_barrier,
+                trailing_barrier: other.trailing_barrier,
+                has_segment: other.has_segment,
                 cmax: other.cmax,
                 tmax: other.tmax,
                 cmin: other.cmin,
@@ -252,6 +285,9 @@ impl OrderedSummary for ApsoExposureSummary {
                 last_time: self.last_time,
                 last_conc: self.last_conc,
                 has_barrier,
+                leading_barrier: self.leading_barrier,
+                trailing_barrier: self.trailing_barrier || other.has_barrier,
+                has_segment: self.has_segment,
                 cmax: self.cmax,
                 tmax: self.tmax,
                 cmin: self.cmin,
@@ -288,8 +324,29 @@ impl OrderedSummary for ApsoExposureSummary {
             (self.cmin, self.tmin.min(other.tmin))
         };
 
-        // Bridge evaluation: bridging is allowed if policy permits and no barrier intervenes
-        let can_bridge = policy.bridge_missing || !has_barrier;
+        // Bridge evaluation: gated purely on the local edge between `self`'s
+        // trailing run and `other`'s leading run. `barrier_mask` (the
+        // production tensor-engine helper that resolves `IntegrationPolicy`
+        // into per-cell barrier flags before any `ApsoObservation` is built)
+        // already bakes `bridge_missing` into each cell's `barrier` value —
+        // structural padding and explicit exclusions are unconditional hard
+        // barriers there, and ordinary missing cells are barriers only when
+        // `bridge_missing` is false. Re-consulting `policy.bridge_missing`
+        // here would double-apply that policy and (under the common
+        // `bridge_missing = true` default) unconditionally bridge across
+        // cells that must never bridge. `_policy` is unused in this impl —
+        // kept only to satisfy the `OrderedSummary` trait signature; unlike
+        // some ordered summaries, `calculate_bridge` below is policy-free
+        // (both linear and hybrid variants are always computed, matching
+        // `compute_exposure_metrics`'s own "method is ignored" convention).
+        let can_bridge = !(self.trailing_barrier || other.leading_barrier);
+        // `has_segment` mirrors the production fused kernel's own sticky
+        // per-lane flag: it becomes true the first time two usable-bearing
+        // blocks connect across an unbroken (non-barrier) edge, and stays
+        // true thereafter regardless of whether later gaps bridge — a
+        // profile with usable points that never once connect (every gap
+        // barrier-blocked) has no defined AUC/AUMC segment at all.
+        let has_segment = self.has_segment || other.has_segment || can_bridge;
         let (b_lin_auc, b_lin_aumc, b_hyb_auc, b_hyb_aumc) = if can_bridge {
             Self::calculate_bridge(
                 self.last_time,
@@ -308,6 +365,9 @@ impl OrderedSummary for ApsoExposureSummary {
             last_time,
             last_conc,
             has_barrier,
+            leading_barrier: self.leading_barrier,
+            trailing_barrier: other.trailing_barrier,
+            has_segment,
             cmax,
             tmax,
             cmin,
@@ -400,5 +460,95 @@ mod tests {
         assert!((tree_left.aumc_linear - tree_right.aumc_linear).abs() < 1e-12);
         assert!((tree_left.auc_hybrid - tree_right.auc_hybrid).abs() < 1e-12);
         assert!((tree_left.aumc_hybrid - tree_right.aumc_hybrid).abs() < 1e-12);
+    }
+
+    // Direct coverage of `leading_barrier`/`trailing_barrier`/`has_segment`
+    // propagation through each of `merge_ordered`'s four branches, in
+    // isolation from any batch/tensor-engine machinery.
+
+    #[test]
+    fn both_unusable_branch_propagates_sticky_barrier() {
+        let policy = IntegrationPolicy::default();
+        let a = ApsoExposureSummary::lift(&ApsoObservation::new(0.0, 0.0, false, true));
+        let b = ApsoExposureSummary::lift(&ApsoObservation::new(1.0, 0.0, false, false));
+        let merged = a.merge_ordered(&b, &policy);
+        assert_eq!(merged.count_usable, 0);
+        assert!(merged.leading_barrier);
+        assert!(merged.trailing_barrier);
+        assert!(!merged.has_segment);
+
+        // Order shouldn't matter for an all-unusable run.
+        let merged_rev = b.merge_ordered(&a, &policy);
+        assert!(merged_rev.leading_barrier);
+        assert!(merged_rev.trailing_barrier);
+    }
+
+    #[test]
+    fn self_empty_branch_prepends_leading_barrier_only() {
+        let policy = IntegrationPolicy::default();
+        // An unusable barrier cell followed by a usable point.
+        let gap = ApsoExposureSummary::lift(&ApsoObservation::new(0.0, 0.0, false, true));
+        let usable = ApsoExposureSummary::lift(&ApsoObservation::new(1.0, 5.0, true, false));
+        let merged = gap.merge_ordered(&usable, &policy);
+        assert_eq!(merged.count_usable, 1);
+        assert!(merged.leading_barrier, "the prepended gap was a barrier");
+        assert!(
+            !merged.trailing_barrier,
+            "trailing edge belongs to the usable point, unaffected by the leading gap"
+        );
+        assert!(
+            !merged.has_segment,
+            "a single usable point forms no segment"
+        );
+    }
+
+    #[test]
+    fn other_empty_branch_appends_trailing_barrier_only() {
+        let policy = IntegrationPolicy::default();
+        let usable = ApsoExposureSummary::lift(&ApsoObservation::new(0.0, 5.0, true, false));
+        let gap = ApsoExposureSummary::lift(&ApsoObservation::new(1.0, 0.0, false, true));
+        let merged = usable.merge_ordered(&gap, &policy);
+        assert_eq!(merged.count_usable, 1);
+        assert!(
+            !merged.leading_barrier,
+            "leading edge belongs to the usable point, unaffected by the trailing gap"
+        );
+        assert!(merged.trailing_barrier, "the appended gap was a barrier");
+        assert!(!merged.has_segment);
+    }
+
+    #[test]
+    fn both_usable_branch_gates_on_local_edge_only() {
+        let policy = IntegrationPolicy::default();
+        // usable -> barrier gap -> usable: the two usable blocks' shared edge
+        // (self.trailing_barrier || other.leading_barrier) must block the
+        // bridge even though neither usable point itself is a barrier.
+        let left = ApsoExposureSummary::lift(&ApsoObservation::new(0.0, 10.0, true, false))
+            .merge_ordered(
+                &ApsoExposureSummary::lift(&ApsoObservation::new(1.0, 0.0, false, true)),
+                &policy,
+            );
+        let right = ApsoExposureSummary::lift(&ApsoObservation::new(2.0, 5.0, true, false));
+        let merged = left.merge_ordered(&right, &policy);
+        assert_eq!(merged.count_usable, 2);
+        assert!(
+            !merged.has_segment,
+            "the only possible edge is barrier-blocked"
+        );
+        assert_eq!(merged.auc_linear, 0.0);
+        assert!(
+            !merged.leading_barrier && !merged.trailing_barrier,
+            "resolved block's own edges are both usable-adjacent, so neither is pending"
+        );
+    }
+
+    #[test]
+    fn both_usable_branch_bridges_when_edge_is_clear() {
+        let policy = IntegrationPolicy::default();
+        let left = ApsoExposureSummary::lift(&ApsoObservation::new(0.0, 10.0, true, false));
+        let right = ApsoExposureSummary::lift(&ApsoObservation::new(2.0, 5.0, true, false));
+        let merged = left.merge_ordered(&right, &policy);
+        assert!(merged.has_segment);
+        assert!(merged.auc_linear > 0.0);
     }
 }

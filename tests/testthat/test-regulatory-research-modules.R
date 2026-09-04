@@ -49,10 +49,10 @@ test_that("opnca_cqt placebo_pair mode subtracts active minus placebo before fit
   )
   fit <- opnca_cqt(df, mode = "placebo_pair", therapeutic_cmax = 50)
   expect_s3_class(fit, "opnca_cqt")
-  # delta_delta_qtc = active - placebo is exactly linear in concentration by
-  # construction (0.5, 4.4, 8.6 at conc 0/50/100), so the fit should recover
-  # slope ~0.086 (8.1/94) tightly.
-  expect_equal(fit$slope, 0.086, tolerance = 0.01)
+  # delta_delta_qtc = active - placebo at conc 0/50/100 is (0.5, 4.4, 8.6). The
+  # exact OLS slope (Sxy/Sxx = 405/5000, hand-verified) is 0.081, not the
+  # previously-hardcoded 0.086 this assertion used to check for.
+  expect_equal(fit$slope, 0.081, tolerance = 0.01)
 })
 
 test_that("opnca_dose_proportionality recovers strict proportionality and matches the CLI's known fixture", {

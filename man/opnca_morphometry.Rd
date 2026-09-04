@@ -2,6 +2,8 @@
 % Please edit documentation in R/opnca.R
 \name{opnca_morphometry}
 \alias{opnca_morphometry}
+\alias{as.data.frame.opnca_morphometry}
+\alias{print.opnca_morphometry}
 \title{Bayesian Cohort Morphometry & Geodesic Manifold Reconstruction (TNO-Morph)}
 \usage{
 opnca_morphometry(
@@ -29,6 +31,10 @@ opnca_morphometry(
   blq_penalty_weight = 1,
   dense_points = 100L
 )
+
+\method{as.data.frame}{opnca_morphometry}(x, ...)
+
+\method{print}{opnca_morphometry}(x, ...)
 }
 \arguments{
 \item{data}{A data frame of concentration-time observations.}
@@ -59,7 +65,7 @@ opnca_morphometry(
 
 \item{cohort_feature_relaxation}{Relaxation factor alpha_relax near cohort features (default 0.85).}
 
-\item{correlation_length_scale}{Spatial correlation length rho for Matérn-5/2 covariance (default 0.20).}
+\item{correlation_length_scale}{Spatial correlation length rho for Matern-5/2 covariance (default 0.20).}
 
 \item{prior_smoothing_scale}{Prior variance scale for continuous geodesic smoothing (default 0.10).}
 
@@ -76,6 +82,10 @@ opnca_morphometry(
 \item{blq_penalty_weight}{Weight applied to one-sided Tobit barrier penalty (default 1.0).}
 
 \item{dense_points}{Number of evaluation points per profile for continuous curves (default 100).}
+
+\item{x}{An \code{opnca_morphometry} object.}
+
+\item{...}{Passed to \code{print()}/\code{as.data.frame()} methods; currently unused.}
 }
 \value{
 An \code{opnca_morphometry} object containing:
@@ -87,4 +97,11 @@ An \code{opnca_morphometry} object containing:
 Fits a cohort-conditioned Riemannian exposure manifold over whole-study profiles,
 evaluates functional MCMC posterior shape sampling, computes exact model-assisted
 noncompartmental exposure parameters, and generates dense continuous trajectories.
+}
+\examples{
+\donttest{
+cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
+morph <- opnca_morphometry(cohort, mcmc_draws = 20L, dense_points = 50L)
+morph
+}
 }

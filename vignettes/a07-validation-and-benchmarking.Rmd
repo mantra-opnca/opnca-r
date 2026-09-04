@@ -1,0 +1,64 @@
+---
+title: "Validation and benchmarking"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Validation and benchmarking}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+```
+
+`opnca` ships two independently implemented engines for every core NCA
+calculation: the production **tensor** engine (whole-batch tensor operators,
+no per-profile loop) and a **reference** engine (an ordinary, independently
+written profile-wise implementation used as a correctness cross-check —
+never the speed baseline). `validate_engines()` and `benchmark_opnca()`
+expose that comparison directly from R.
+
+```{r setup}
+library(opnca)
+
+theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
+```
+
+## Cross-checking the two engines
+
+`validate_engines()` runs both engines on the same dataset and reports
+whether every metric agrees:
+
+```{r validate}
+comparison <- validate_engines(theoph)
+comparison
+all(comparison$agree)
+```
+
+## Timing comparison
+
+`benchmark_opnca()` is a lightweight, explicit-control wall-clock harness —
+the same approach as `opnca-cli benchmark`, not a Criterion replacement (see
+`benches/README.md` in the parent `opnca` repository for the rigorous
+statistical benchmark claims). It compares the tensor engine against the
+reference engine in both its `refit` (naive, quadratic-leaning) and
+`rolling` (sufficient-statistics) terminal modes, across a sweep of batch
+sizes:
+
+```{r benchmark}
+timing <- benchmark_opnca(
+  profiles = c(16L, 64L),
+  samples = c(12L, 24L),
+  iterations = 5L
+)
+timing
+```
+
+`include_pknca = TRUE` is deliberately rejected — PKNCA is a scientific
+correctness comparator for this project, never a speed baseline (mixing a
+Rust-vs-R timing comparison in would conflate language-runtime differences
+with any genuine algorithmic effect):
+
+```{r pknca-rejected, error = TRUE}
+benchmark_opnca(include_pknca = TRUE)
+```

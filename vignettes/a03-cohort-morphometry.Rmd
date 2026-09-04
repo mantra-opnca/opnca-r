@@ -1,0 +1,82 @@
+---
+title: "Cohort morphometry"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Cohort morphometry}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+```
+
+`opnca_morphometry()` (also called TNO-Morph) fits a cohort-conditioned
+Riemannian exposure manifold across a whole study's profiles, samples a
+posterior over plausible dense concentration-time curves via MCMC, and
+reports model-assisted NCA exposure parameters with credible intervals
+alongside the plain observed values — useful when you want a smoothed,
+uncertainty-aware trajectory for each subject rather than a single point
+estimate.
+
+```{r setup}
+library(opnca)
+
+cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
+head(cohort)
+```
+
+`mcmc_draws` controls the number of posterior shape samples (higher is more
+accurate but slower); this vignette uses a small number to keep it fast:
+
+```{r morphometry}
+morph <- opnca_morphometry(cohort, mcmc_draws = 20L, dense_points = 50L)
+morph
+```
+
+## Exposures: observed vs. reconstructed
+
+`as.data.frame()` (or `morph$exposures`) gives one row per subject/metric,
+comparing the observed value against the reconstructed posterior mean and its
+credible interval:
+
+```{r exposures}
+head(as.data.frame(morph), 10)
+```
+
+Note that route-dependent metrics like `Cl`/`Vz` are correctly reported as
+`NaN` under extravascular dosing, where systemic clearance/volume aren't
+identifiable without an IV reference arm — the same route-identifiability
+rule the core NCA engine applies (see `vignette("a01-getting-started")`).
+
+## Attributions: detected morphological features
+
+`morph$attributions` reports per-subject feature detections — Tmax/Cmax
+location, curvature at the peak, transit lag, plateau/spike/secondary-peak
+flags — which drive how strongly the smoothness prior relaxes near each
+subject's own peak:
+
+```{r attributions}
+morph$attributions
+```
+
+## Tuning the smoothness
+
+`base_smoothing_penalty` is the main tuning knob: higher values produce a
+visibly smoother reconstructed curve at the cost of the fit hugging the raw
+observations less tightly. The package's own development notes found a 10x
+multiplier over the default (16.0) a good way to *see* the effect on real
+data without introducing overshoot artifacts — useful context if you find
+the default reconstruction "hugs" the data more than expected:
+
+```{r smoother}
+morph_smoother <- opnca_morphometry(cohort, base_smoothing_penalty = 160.0,
+                                     mcmc_draws = 20L, dense_points = 50L)
+morph_smoother$exposures[morph_smoother$exposures$metric == "AucLast",
+                          c("subject", "observed_value", "reconstructed_mean")]
+```
+
+Point-level and exposure-metric coverage from this sampler is uneven across
+noise/curve-complexity regimes — it is not claimed to be uniformly
+well-calibrated. See `docs/guide/13_cohort_morphometry_and_manifolds.md` in
+the parent `opnca` repository for the full calibration study.

@@ -11,11 +11,13 @@ NULL
 #' — so the R and CLI interfaces read as the same product), dispatches to the tensor
 #' or reference engine, and returns a flat named list of equal-length vectors the R
 #' wrapper turns into a data frame.
+#' @noRd
 rust_calculate <- function(ids, actual_time, concentration, dose, route, infusion_duration, lloq, nominal_time, blq, missing, excluded, blq_predose, blq_postdose, blq_terminal, missingness, metrics, engine, reference_terminal, integration_method, terminal_min_points, terminal_adjusted_r2_tolerance, terminal_exclude_tmax, terminal_require_positive_lambda, terminal_min_adjusted_r2, terminal_min_half_life_span, terminal_max_auc_extrapolated_pct, terminal_compatibility, route_require_identifiable_systemic_volume, censored_likelihood, include_observed_only, censored_shortlist_size, censored_tile_size, censored_min_observed, censored_criterion, censored_max_iterations, multiple_imputation, impute_blq, imputation_replicates, imputation_seed, imputation_tile_size, imputation_sensitivity_shifts, imputation_max_iterations, max_memory_mb, chunk_size) .Call(wrap__rust_calculate, ids, actual_time, concentration, dose, route, infusion_duration, lloq, nominal_time, blq, missing, excluded, blq_predose, blq_postdose, blq_terminal, missingness, metrics, engine, reference_terminal, integration_method, terminal_min_points, terminal_adjusted_r2_tolerance, terminal_exclude_tmax, terminal_require_positive_lambda, terminal_min_adjusted_r2, terminal_min_half_life_span, terminal_max_auc_extrapolated_pct, terminal_compatibility, route_require_identifiable_systemic_volume, censored_likelihood, include_observed_only, censored_shortlist_size, censored_tile_size, censored_min_observed, censored_criterion, censored_max_iterations, multiple_imputation, impute_blq, imputation_replicates, imputation_seed, imputation_tile_size, imputation_sensitivity_shifts, imputation_max_iterations, max_memory_mb, chunk_size)
 
 #' `validate_engines()`'s Rust half: run both engines on the *user's own* batch (not a
 #' synthetic battery) across every currently-supported metric, one batch-level call
 #' per engine, and report per-profile-per-metric agreement.
+#' @noRd
 rust_validate_engines <- function(ids, actual_time, concentration, dose, route, lloq, compatibility) .Call(wrap__rust_validate_engines, ids, actual_time, concentration, dose, route, lloq, compatibility)
 
 #' `terminal_candidates()`'s Rust half: the full terminal-suffix candidate frontier
@@ -23,6 +25,7 @@ rust_validate_engines <- function(ids, actual_time, concentration, dose, route, 
 #' single Rust call, not driven from R). Sourced from the reference engine (rolling
 #' mode) for the same reason `opnca-cli explain` is — the tensor engine has no public
 #' per-candidate-frontier type yet, only the final selected `TerminalMetricsBatch`.
+#' @noRd
 rust_terminal_candidates <- function(ids, actual_time, concentration, dose, route, lloq, reference_terminal, terminal_exclude_tmax) .Call(wrap__rust_terminal_candidates, ids, actual_time, concentration, dose, route, lloq, reference_terminal, terminal_exclude_tmax)
 
 #' `benchmark_opnca()`'s Rust half: the same three-condition wall-clock approach as
@@ -30,15 +33,19 @@ rust_terminal_candidates <- function(ids, actual_time, concentration, dose, rout
 #' deliberately not a Criterion replacement, see that file's module doc — reimplemented
 #' here rather than shared, since it's a thin CLI/R-specific harness, not core
 #' algorithm code.
+#' @noRd
 rust_benchmark_opnca <- function(engines, reference_terminal, profiles, samples, iterations) .Call(wrap__rust_benchmark_opnca, engines, reference_terminal, profiles, samples, iterations)
 
 #' `opnca_bioequivalence()`'s Rust half: single batch-level call for crossover/parallel BE.
+#' @noRd
 rust_bioequivalence <- function(ids, actual_time, concentration, dose, route, periods, treatments, sequences, subjects, design_type, design_file, test_treatments, metrics, alpha, lower_limit, upper_limit, rba_alpha, joint, bootstrap, bootstrap_replicates, bootstrap_seed, sensitivity, engine) .Call(wrap__rust_bioequivalence, ids, actual_time, concentration, dose, route, periods, treatments, sequences, subjects, design_type, design_file, test_treatments, metrics, alpha, lower_limit, upper_limit, rba_alpha, joint, bootstrap, bootstrap_replicates, bootstrap_seed, sensitivity, engine)
 
 #' `screen_outliers()`'s Rust half: multi-tiered observation, trajectory, metric, LOTO, and
 #' design-independent cohort bias-sensitivity screening.
+#' @noRd
 rust_screen_outliers <- function(ids, actual_time, concentration, dose, route, lloq, blq, missing, excluded, scale, zscore_threshold, mad_threshold, iqr_multiplier, dixon_alpha, grubbs_alpha, max_curvature, trajectory_quantile, metrics, loto_sensitivity, bias_sensitivity, engine) .Call(wrap__rust_screen_outliers, ids, actual_time, concentration, dose, route, lloq, blq, missing, excluded, scale, zscore_threshold, mad_threshold, iqr_multiplier, dixon_alpha, grubbs_alpha, max_curvature, trajectory_quantile, metrics, loto_sensitivity, bias_sensitivity, engine)
 
+#' @noRd
 rust_morphometry <- function(ids, actual_time, nominal_time, concentration, dose, route, infusion_duration, lloq, blq, missing, excluded, base_smoothing_penalty, cohort_feature_relaxation, correlation_length_scale, prior_smoothing_scale, mcmc_step_size, mcmc_draws, assay_cv, spike_z_threshold, cohort_evidence_threshold, blq_penalty_weight, dense_points) .Call(wrap__rust_morphometry, ids, actual_time, nominal_time, concentration, dose, route, infusion_duration, lloq, blq, missing, excluded, base_smoothing_penalty, cohort_feature_relaxation, correlation_length_scale, prior_smoothing_scale, mcmc_step_size, mcmc_draws, assay_cv, spike_z_threshold, cohort_evidence_threshold, blq_penalty_weight, dense_points)
 
 #' `opnca_cqt()`'s Rust half: Concentration-QTc (C-QT) modeling (issue #34/CLAUDE.md
@@ -46,11 +53,13 @@ rust_morphometry <- function(ids, actual_time, nominal_time, concentration, dose
 #' `"observations"` (pre-computed delta_qtc, the base random-intercept/slope model),
 #' `"placebo_pair"` (active+placebo columns subtracted before fitting), or `"joint"`
 #' (pooled active+placebo rows with an explicit `treatment_active` fixed effect).
+#' @noRd
 rust_cqt <- function(mode, subject_ids, concentration, delta_qtc, time, treatment_active, active_delta_qtc, placebo_delta_qtc, alpha, target_threshold_ms, random_slope, categorical_time, time_bin_tolerance_hours, therapeutic_cmax, supratherapeutic_cmax, delta_delta_cmax, include_intercept, diagnostics, baseline_qt_ms, baseline_rr_ms) .Call(wrap__rust_cqt, mode, subject_ids, concentration, delta_qtc, time, treatment_active, active_delta_qtc, placebo_delta_qtc, alpha, target_threshold_ms, random_slope, categorical_time, time_bin_tolerance_hours, therapeutic_cmax, supratherapeutic_cmax, delta_delta_cmax, include_intercept, diagnostics, baseline_qt_ms, baseline_rr_ms)
 
 #' `opnca_dose_proportionality()`'s Rust half: the Gough/Smith/Hummel power model,
 #' strict + liberal Hummel decisions, curvature/ANOVA diagnostics, and lack-of-fit
 #' (issue #34/CLAUDE.md "add ... dose-prop ... to the cli and R packages").
+#' @noRd
 rust_dose_proportionality <- function(subject_ids, dose, metric_value, lower_limit, upper_limit, alpha, liberal_lower_limit, liberal_upper_limit, min_dose, max_dose, curvature_tolerance, lack_of_fit_alpha) .Call(wrap__rust_dose_proportionality, subject_ids, dose, metric_value, lower_limit, upper_limit, alpha, liberal_lower_limit, liberal_upper_limit, min_dose, max_dose, curvature_tolerance, lack_of_fit_alpha)
 
 #' `opnca_metabolite()`'s Rust half: metabolite-to-parent MPR + ICH M3(R2)/FDA-MIST
@@ -58,10 +67,12 @@ rust_dose_proportionality <- function(subject_ids, dose, metric_value, lower_lim
 #' (issue #34/CLAUDE.md "add ... metabolite/unbound ... to the cli and R packages").
 #' `mode` selects which sub-analysis runs: `"ratio"`, `"kinetics"`, `"unbound_linear"`,
 #' or `"unbound_saturable"`.
+#' @noRd
 rust_metabolite <- function(mode, subject_ids, parent_auc, metabolite_auc, parent_cmax, metabolite_cmax, parent_mw, metabolite_mw, parent_dose, mist, mist_threshold, auc_basis, lambda_z_parent, lambda_z_metabolite, flip_flop_rel_tol, total_auc, total_cmax, fu, fu_cv_percent, fu_n_replicates, dose, vss, time, total_concentration, kd, bmax, kd_cv_percent, bmax_cv_percent, alpha) .Call(wrap__rust_metabolite, mode, subject_ids, parent_auc, metabolite_auc, parent_cmax, metabolite_cmax, parent_mw, metabolite_mw, parent_dose, mist, mist_threshold, auc_basis, lambda_z_parent, lambda_z_metabolite, flip_flop_rel_tol, total_auc, total_cmax, fu, fu_cv_percent, fu_n_replicates, dose, vss, time, total_concentration, kd, bmax, kd_cv_percent, bmax_cv_percent, alpha)
 
 #' `opnca_fim()`'s Rust half: information-geometric FIM diagnostics,
 #' compositional base model identification, and cohort IIV screening.
+#' @noRd
 rust_fim <- function(ids, actual_time, concentration, dose, route, infusion_duration, lloq, mode, error_model, sigma, sigma_add, sigma_prop, target_model, max_iterations, tolerance, min_coverage, delta_gic, iiv_min_subjects, iiv_alpha, iiv_min_i_squared, iiv_min_variability, export_ie) .Call(wrap__rust_fim, ids, actual_time, concentration, dose, route, infusion_duration, lloq, mode, error_model, sigma, sigma_add, sigma_prop, target_model, max_iterations, tolerance, min_coverage, delta_gic, iiv_min_subjects, iiv_alpha, iiv_min_i_squared, iiv_min_variability, export_ie)
 
 #' `opnca_sampling_design()`'s Rust half: proposes optimal sampling times from one or
@@ -71,6 +82,7 @@ rust_fim <- function(ids, actual_time, concentration, dose, route, infusion_dura
 #' vectors, one entry per prior scenario; `ka` is the same shape but `NA` means IV
 #' bolus for that scenario. Calls the same `opnca_ml::propose_sampling_design` the CLI
 #' calls, so R and CLI output are bit-identical on the same input.
+#' @noRd
 rust_sampling_design <- function(dose, clearance, volume, ka, bioavailability, n_samples, min_time, max_time, min_spacing, weight_auc, weight_cmax, weight_terminal, max_iterations, learning_rate) .Call(wrap__rust_sampling_design, dose, clearance, volume, ka, bioavailability, n_samples, min_time, max_time, min_spacing, weight_auc, weight_cmax, weight_terminal, max_iterations, learning_rate)
 
 # nolint end

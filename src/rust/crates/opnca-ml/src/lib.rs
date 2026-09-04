@@ -1,9 +1,14 @@
-//! Optional model-assisted pharmacokinetic profile reconstruction and differentiable workflows.
+//! Model-assisted pharmacokinetic profile reconstruction and differentiable workflows
+//! used by `opnca-cli` and the R bindings: C-QTc, dose-proportionality, metabolite/
+//! unbound PK, cohort morphometry, information geometry, and differentiable NCA.
 //!
-//! This crate deliberately sits outside the validated production dependency graph.
-//! A reconstructor may use `f32` Burn tensors, but every scientific NCA result is
-//! computed after an explicit conversion to a completed `f64` [`BatchInput`] and a
-//! call to the existing [`opnca_tensor_engine::TensorEngine`].
+//! This crate has no optional features and no dependency on `burn`/`burn-flex`. The
+//! Burn/Flex-based neural-reconstruction and tensor-backend research this crate used
+//! to contain (empirical/mechanistic neural-ODE reconstructors, the attentive neural
+//! process, and the Flex-vs-ndarray benchmark harness) now lives in the sibling
+//! `opnca-ml-research` crate, which depends back on this one for shared types like
+//! [`ProfileReconstructor`]. See that crate's README for why it's kept separate
+//! (issues #18/#19: those experiments are documented negative results, not WIP).
 
 pub mod clean_curve;
 pub mod cqt;
@@ -11,8 +16,6 @@ pub mod data;
 pub mod design;
 pub mod differentiable;
 pub mod dose_proportionality;
-#[cfg(feature = "burn-flex")]
-pub mod empirical_ode_model;
 pub mod endpoints;
 pub mod error;
 pub mod evaluation;
@@ -26,15 +29,6 @@ pub mod reconstruction;
 pub(crate) mod sim_rng;
 pub mod simulation;
 pub(crate) mod stats_shared;
-
-#[cfg(feature = "burn-flex")]
-pub mod burn_model;
-#[cfg(feature = "flex-nca-experiments")]
-pub mod flex_experiments;
-#[cfg(feature = "burn-flex")]
-pub mod pk_ode;
-#[cfg(feature = "burn-flex")]
-pub mod pk_ode_model;
 
 pub use clean_curve::{
     reconstruct_clean_curves, CleanCurveConfig, CleanCurveOutput, CleanCurvePoint,

@@ -2,6 +2,8 @@
 % Please edit documentation in R/opnca.R
 \name{opnca_metabolite}
 \alias{opnca_metabolite}
+\alias{as.data.frame.opnca_metabolite}
+\alias{print.opnca_metabolite}
 \title{Metabolite-to-Parent Ratio, MIST Screening, Kinetics, and Unbound Exposure}
 \usage{
 opnca_metabolite(
@@ -36,6 +38,10 @@ opnca_metabolite(
   bmax_cv_percent = NULL,
   alpha = 0.05
 )
+
+\method{as.data.frame}{opnca_metabolite}(x, ...)
+
+\method{print}{opnca_metabolite}(x, ...)
 }
 \arguments{
 \item{data}{A data frame; required columns depend on \code{mode} (see the
@@ -86,6 +92,10 @@ saturable unbound AUC is also returned.}
 
 \item{alpha}{Significance level for confidence intervals (default 0.05,
 giving 90\% CIs).}
+
+\item{x}{An \code{opnca_metabolite} object.}
+
+\item{...}{Passed to \code{print()}/\code{as.data.frame()} methods; currently unused.}
 }
 \value{
 An \code{opnca_metabolite} object: a named list (or, for
@@ -105,4 +115,9 @@ linear (constant \code{fu}) unbound exposure with \code{fu}-measurement-uncertai
 propagation (\code{mode = "unbound_linear"}), and saturable (Langmuir 1-site)
 time-resolved unbound exposure from a concentration-time profile
 (\code{mode = "unbound_saturable"}).
+}
+\examples{
+met_data <- read.csv(system.file("extdata", "metabolite_pairs_sample.csv", package = "opnca"))
+met_fit <- opnca_metabolite(met_data, mode = "ratio")
+met_fit
 }

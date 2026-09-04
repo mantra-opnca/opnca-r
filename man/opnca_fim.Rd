@@ -2,6 +2,7 @@
 % Please edit documentation in R/opnca.R
 \name{opnca_fim}
 \alias{opnca_fim}
+\alias{print.opnca_fim}
 \title{Information-Geometric FIM Diagnostics, Compositional Base Model Identification & IIV Screening}
 \usage{
 opnca_fim(
@@ -29,6 +30,8 @@ opnca_fim(
   iiv_min_variability = 10,
   export_ie = TRUE
 )
+
+\method{print}{opnca_fim}(x, ...)
 }
 \arguments{
 \item{data}{A data frame containing concentration-time observations.}
@@ -76,6 +79,10 @@ opnca_fim(
 \item{iiv_min_variability}{Minimum practical between-subject CV percentage for IIV recommendation (default 10.0).}
 
 \item{export_ie}{Whether to generate copy-paste-ready NONMEM, Monolix, Pumas, and nlmixr2 initial estimate blocks (default TRUE).}
+
+\item{x}{An \code{opnca_fim} object.}
+
+\item{...}{Passed to \code{print()}/\code{as.data.frame()} methods; currently unused.}
 }
 \value{
 An object of class \code{opnca_fim} containing:
@@ -92,4 +99,11 @@ Evaluates candidate compartmental pharmacokinetic model structures across an inf
 Riemannian parameter manifold, ranks candidates via Geometric Information Criterion (GIC), and
 performs cohort-level structural synthesis and Cochran's Q / I^2 Inter-Individual Variability (IIV)
 screening with initial estimate export (NONMEM, Monolix, Pumas, nlmixr2).
+}
+\examples{
+\donttest{
+cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
+fim_fit <- opnca_fim(cohort, mode = "cohort", max_iterations = 25L)
+fim_fit
+}
 }

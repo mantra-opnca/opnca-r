@@ -551,6 +551,7 @@ fn flag_token(f: QualityFlag) -> &'static str {
 /// — so the R and CLI interfaces read as the same product), dispatches to the tensor
 /// or reference engine, and returns a flat named list of equal-length vectors the R
 /// wrapper turns into a data frame.
+/// @noRd
 #[extendr]
 #[allow(clippy::too_many_arguments)]
 fn rust_calculate(
@@ -818,6 +819,7 @@ fn rust_calculate(
 /// `validate_engines()`'s Rust half: run both engines on the *user's own* batch (not a
 /// synthetic battery) across every currently-supported metric, one batch-level call
 /// per engine, and report per-profile-per-metric agreement.
+/// @noRd
 #[extendr]
 fn rust_validate_engines(
     ids: Strings,
@@ -950,6 +952,7 @@ fn rust_validate_engines(
 /// single Rust call, not driven from R). Sourced from the reference engine (rolling
 /// mode) for the same reason `opnca-cli explain` is — the tensor engine has no public
 /// per-candidate-frontier type yet, only the final selected `TerminalMetricsBatch`.
+/// @noRd
 #[extendr]
 #[allow(clippy::too_many_arguments)]
 fn rust_terminal_candidates(
@@ -1030,6 +1033,7 @@ fn rust_terminal_candidates(
 /// deliberately not a Criterion replacement, see that file's module doc — reimplemented
 /// here rather than shared, since it's a thin CLI/R-specific harness, not core
 /// algorithm code.
+/// @noRd
 #[extendr]
 fn rust_benchmark_opnca(
     engines: Strings,
@@ -1209,6 +1213,7 @@ fn compute_profile_metric_values_r(batch: &opnca_types::BatchInput, metric: Metr
 }
 
 /// `opnca_bioequivalence()`'s Rust half: single batch-level call for crossover/parallel BE.
+/// @noRd
 #[extendr]
 #[allow(clippy::too_many_arguments)]
 fn rust_bioequivalence(
@@ -1662,6 +1667,7 @@ fn rust_bioequivalence(
 
 /// `screen_outliers()`'s Rust half: multi-tiered observation, trajectory, metric, LOTO, and
 /// design-independent cohort bias-sensitivity screening.
+/// @noRd
 #[extendr]
 #[allow(clippy::too_many_arguments)]
 fn rust_screen_outliers(
@@ -2031,6 +2037,7 @@ fn rust_screen_outliers(
     )
 }
 
+/// @noRd
 #[allow(clippy::too_many_arguments)]
 #[extendr]
 fn rust_morphometry(
@@ -2407,6 +2414,7 @@ fn r_subject_index_map(ids: &[String]) -> Vec<usize> {
 /// `"observations"` (pre-computed delta_qtc, the base random-intercept/slope model),
 /// `"placebo_pair"` (active+placebo columns subtracted before fitting), or `"joint"`
 /// (pooled active+placebo rows with an explicit `treatment_active` fixed effect).
+/// @noRd
 #[allow(clippy::too_many_arguments)]
 #[extendr]
 fn rust_cqt(
@@ -2684,6 +2692,7 @@ fn rust_cqt(
 /// `opnca_dose_proportionality()`'s Rust half: the Gough/Smith/Hummel power model,
 /// strict + liberal Hummel decisions, curvature/ANOVA diagnostics, and lack-of-fit
 /// (issue #34/CLAUDE.md "add ... dose-prop ... to the cli and R packages").
+/// @noRd
 #[allow(clippy::too_many_arguments)]
 #[extendr]
 fn rust_dose_proportionality(
@@ -2955,6 +2964,7 @@ fn rust_dose_proportionality(
 /// vectors, one entry per prior scenario; `ka` is the same shape but `NA` means IV
 /// bolus for that scenario. Calls the same `opnca_ml::propose_sampling_design` the CLI
 /// calls, so R and CLI output are bit-identical on the same input.
+/// @noRd
 #[allow(clippy::too_many_arguments)]
 #[extendr]
 fn rust_sampling_design(
@@ -3108,6 +3118,7 @@ fn rust_sampling_design(
 /// (issue #34/CLAUDE.md "add ... metabolite/unbound ... to the cli and R packages").
 /// `mode` selects which sub-analysis runs: `"ratio"`, `"kinetics"`, `"unbound_linear"`,
 /// or `"unbound_saturable"`.
+/// @noRd
 #[allow(clippy::too_many_arguments)]
 #[extendr]
 fn rust_metabolite(
@@ -3590,6 +3601,7 @@ fn parse_model_structure_r(
 
 /// `opnca_fim()`'s Rust half: information-geometric FIM diagnostics,
 /// compositional base model identification, and cohort IIV screening.
+/// @noRd
 #[allow(clippy::too_many_arguments)]
 #[extendr]
 fn rust_fim(

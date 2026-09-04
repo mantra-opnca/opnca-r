@@ -2,6 +2,8 @@
 % Please edit documentation in R/opnca.R
 \name{opnca}
 \alias{opnca}
+\alias{as.data.frame.opnca_fit}
+\alias{print.opnca_fit}
 \title{Run a tensor-native (or reference-engine) NCA calculation}
 \usage{
 opnca(
@@ -32,6 +34,10 @@ opnca(
   max_memory_mb = 512,
   chunk_size = NULL
 )
+
+\method{as.data.frame}{opnca_fit}(x, ...)
+
+\method{print}{opnca_fit}(x, ...)
 }
 \arguments{
 \item{data}{A data frame with one row per observation.}
@@ -60,9 +66,9 @@ explicitly labeled model-assisted terminal estimates and optimizer diagnostics.}
 requires \code{missingness = "multiple-imputation"} and a common \code{nominal_time} column.}
 
 \item{engine}{\code{"tensor"} (default, production path) or \code{"reference"} (the
-independently implemented comparison engine, spec §13.1).}
+independently implemented comparison engine, spec section 13.1).}
 
-\item{reference_terminal}{\code{"rolling"} (default) or \code{"refit"} — only used when
+\item{reference_terminal}{\code{"rolling"} (default) or \code{"refit"} - only used when
 \code{engine = "reference"}.}
 
 \item{integration}{\code{"linear-up-log-down"} (default), \code{"linear"}, or \code{"log-down"}.}
@@ -72,20 +78,24 @@ independently implemented comparison engine, spec §13.1).}
 \item{terminal}{A \code{\link[=terminal_rules]{terminal_rules()}} object.}
 
 \item{route_require_identifiable_systemic_volume}{Route identifiability switch
-(spec §6.4); default \code{TRUE}.}
+(spec section 6.4); default \code{TRUE}.}
 
 \item{max_memory_mb}{Target maximum working memory in MB (default 512). Set to
 \code{Inf}, \code{NULL}, or \verb{<= 0} for unlimited memory (single monolithic batch).}
 
 \item{chunk_size}{Optional explicit profile chunk size override (default \code{NULL}).}
+
+\item{x}{An \code{opnca_fit} object.}
+
+\item{...}{Passed to \code{print()}/\code{as.data.frame()} methods; currently unused.}
 }
 \value{
-An \code{opnca_fit} object. Use \code{\link[=as.data.frame.opnca_fit]{as.data.frame.opnca_fit()}}, \code{\link[=diagnostics]{diagnostics()}},
+An \code{opnca_fit} object. Use \code{as.data.frame()}, \code{\link[=diagnostics]{diagnostics()}},
 or \code{\link[=terminal_candidates]{terminal_candidates()}} to inspect it.
 }
 \description{
 The exported R function makes \strong{one batch-level Rust call} for the whole dataset
-(spec §11.8, §13.6) — never an R-side \code{lapply()} over subjects.
+(spec section 11.8, section 13.6) - never an R-side \code{lapply()} over subjects.
 }
 \details{
 \code{opnca()} ingests whole batches of concentration-time profiles and executes all
@@ -101,4 +111,9 @@ When analyzing large-scale simulation panels with multi-column design keys
 \item Pivot wide: \code{nca_wide <- as.data.frame(fit) |> dplyr::select(profile_id, metric, value) |> tidyr::pivot_wider(names_from = metric, values_from = value)}.
 \item Join back: \code{dplyr::left_join(meta, nca_wide, by = "profile_id")}.
 }
+}
+\examples{
+theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
+fit <- opnca(theoph, metrics = c("cmax", "tmax", "auclast", "lambda_z", "half_life"))
+as.data.frame(fit)
 }

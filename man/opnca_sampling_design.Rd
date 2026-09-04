@@ -2,6 +2,7 @@
 % Please edit documentation in R/opnca.R
 \name{opnca_sampling_design}
 \alias{opnca_sampling_design}
+\alias{print.opnca_sampling_design}
 \title{Propose Optimal Sampling Times From Prior PK Expectations}
 \usage{
 opnca_sampling_design(
@@ -16,6 +17,8 @@ opnca_sampling_design(
   max_iterations = 100L,
   learning_rate = 0.05
 )
+
+\method{print}{opnca_sampling_design}(x, ...)
 }
 \arguments{
 \item{priors}{A data frame with one row per prior PK scenario and columns
@@ -43,6 +46,10 @@ precision); \code{0} (the default) disables it entirely.}
 
 \item{max_iterations, learning_rate}{Adam optimizer controls (defaults 100,
 0.05).}
+
+\item{x}{An \code{opnca_sampling_design} object.}
+
+\item{...}{Passed to \code{print()}/\code{as.data.frame()} methods; currently unused.}
 }
 \value{
 An \code{opnca_sampling_design} object: a named list with
@@ -68,4 +75,9 @@ Multiple prior scenarios are optimized jointly: the returned design
 minimizes the \emph{mean} composite loss across all supplied scenarios, i.e. a
 design robust to which scenario turns out closest to the truth, not a
 design tuned to one point estimate or a worst-case guarantee.
+}
+\examples{
+priors <- read.csv(system.file("extdata", "sampling_design_priors.csv", package = "opnca"))
+design <- opnca_sampling_design(priors, n_samples = 6L)
+design
 }

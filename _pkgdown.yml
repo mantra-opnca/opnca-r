@@ -1,0 +1,62 @@
+url: https://jprybylski.github.io/opnca-r/
+template:
+  bootstrap: 5
+
+reference:
+  - title: "Core NCA calculation"
+    desc: "Run and inspect the primary batch-level NCA engine."
+    contents:
+      - opnca
+      - diagnostics
+      - terminal_candidates
+      - terminal_rules
+      - print.opnca_fit
+      - as.data.frame.opnca_fit
+      - diagnostics.opnca_fit
+      - terminal_candidates.opnca_fit
+
+  - title: "Bioequivalence & outlier screening"
+    desc: "Built-in/custom-design BE analysis and point/trajectory outlier diagnostics."
+    contents:
+      - opnca_bioequivalence
+      - screen_outliers
+      - point_outlier_rules
+      - print.opnca_be
+      - as.data.frame.opnca_be
+      - print.opnca_outliers
+      - as.data.frame.opnca_outliers
+
+  - title: "Missingness & BLQ modeling"
+    desc: "Below-limit-of-quantification handling and imputation policies."
+    contents:
+      - blq_model
+      - imputation_model
+
+  - title: "Cohort morphometry"
+    contents:
+      - opnca_morphometry
+      - print.opnca_morphometry
+      - as.data.frame.opnca_morphometry
+
+  - title: "Optimal sampling design"
+    contents:
+      - opnca_sampling_design
+      - print.opnca_sampling_design
+
+  - title: "Regulatory research modules"
+    desc: "Experimental C-QTc, dose-proportionality, metabolite/unbound, and FIM compartmental-analysis workflows."
+    contents:
+      - opnca_cqt
+      - print.opnca_cqt
+      - opnca_dose_proportionality
+      - print.opnca_dose_proportionality
+      - opnca_metabolite
+      - print.opnca_metabolite
+      - as.data.frame.opnca_metabolite
+      - opnca_fim
+      - print.opnca_fim
+
+  - title: "Validation & benchmarking"
+    contents:
+      - validate_engines
+      - benchmark_opnca
