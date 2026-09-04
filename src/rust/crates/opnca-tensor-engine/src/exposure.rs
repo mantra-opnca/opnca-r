@@ -25,7 +25,7 @@
 //! time), not a transcription of spec §5.4/§5.6's segment-model-matched correction.
 
 use ndarray::{Array2, Axis};
-use opnca_backend_api::{ExposureOutputs, FusedNcaKernels};
+use opnca_backend_api::{ApsoExposureSummary, ExposureOutputs, FusedNcaKernels};
 use opnca_policy::{IntegrationMethod, IntegrationPolicy};
 use opnca_types::BatchInput;
 
@@ -87,6 +87,99 @@ where
             aumc_last_linear: metrics.aumc_last_linear,
             auc_last_hybrid: metrics.auc_last_hybrid,
             aumc_last_hybrid: metrics.aumc_last_hybrid,
+        })
+    }
+
+    /// Alternate exposure computation reducing each profile through the APSO
+    /// associative-merge algebra ([`crate::apso::segmented_scan_batch`],
+    /// issue #12) instead of [`opnca_backend_api::FusedNcaKernels::exposure_metrics`].
+    /// Same inputs and the same [`ExposureMetricsBatch`] output type as
+    /// [`Self::compute_exposure_metrics`], so callers and tests can swap
+    /// strategies without touching downstream (Urine/DoseNormalized)
+    /// consumers. Never calls `self.backend`, so this can't actually produce
+    /// a `B::Error` — the `Result` return type stays symmetric with
+    /// `compute_exposure_metrics` purely so `execute_tensor_plan` can
+    /// dispatch on [`opnca_policy::ExposureStrategy`] without divergent
+    /// error-handling code.
+    ///
+    /// A priori expectation, to be measured rather than assumed (see
+    /// `benches/exposure_apso.rs`): APSO's segment-tree/streaming machinery
+    /// amortizes construction cost against *incremental* reuse (repeated
+    /// appends, repeated point corrections) that a one-shot whole-profile
+    /// batch reduction doesn't have, while `exposure_metrics` is already a
+    /// single flat `O(N·T)` pass — so this path is more likely to be slower
+    /// or comparable than to win here.
+    ///
+    /// One profile has one dosing occasion in this wiring: `occasion_starts`
+    /// is all-`false`, so [`crate::apso::segmented_scan_batch`] produces at
+    /// most one segment per row. Whenever that segment never actually forms
+    /// a usable-to-usable bridge (`ApsoExposureSummary::has_segment` is
+    /// false — every gap between usable points is barrier-blocked, or there
+    /// are fewer than two usable points), AUC/AUMC are reported as `NaN`
+    /// rather than the monoid's raw zero accumulator, matching
+    /// `exposure_metrics`'s own `has_segment`-gated `NaN` convention exactly
+    /// (`Cmax`/`Cmin`/`Clast`/etc. remain well-defined from the individual
+    /// usable points regardless of `has_segment`).
+    pub fn compute_exposure_metrics_apso(
+        &self,
+        batch: &BatchInput,
+        integration: &IntegrationPolicy,
+    ) -> Result<ExposureMetricsBatch, B::Error> {
+        let usable = crate::usable_mask(batch);
+        let barrier = crate::barrier_mask(batch, integration.bridge_missing);
+        let (n, t) = batch.concentration.dim();
+        let occasion_starts = Array2::<bool>::from_elem((n, t), false);
+
+        let summaries = crate::apso::segmented_scan_batch(
+            &batch.actual_time,
+            &batch.concentration,
+            &usable,
+            &barrier,
+            &occasion_starts,
+            integration,
+        );
+
+        let mut cmax = Array2::<f64>::from_elem((n, 1), f64::NAN);
+        let mut tmax = Array2::<f64>::from_elem((n, 1), f64::NAN);
+        let mut cmin = Array2::<f64>::from_elem((n, 1), f64::NAN);
+        let mut tmin = Array2::<f64>::from_elem((n, 1), f64::NAN);
+        let mut clast = Array2::<f64>::from_elem((n, 1), f64::NAN);
+        let mut tlast = Array2::<f64>::from_elem((n, 1), f64::NAN);
+        let mut auc_last_linear = Array2::<f64>::from_elem((n, 1), f64::NAN);
+        let mut aumc_last_linear = Array2::<f64>::from_elem((n, 1), f64::NAN);
+        let mut auc_last_hybrid = Array2::<f64>::from_elem((n, 1), f64::NAN);
+        let mut aumc_last_hybrid = Array2::<f64>::from_elem((n, 1), f64::NAN);
+
+        for p in 0..n {
+            let s = summaries[p]
+                .first()
+                .copied()
+                .unwrap_or_else(ApsoExposureSummary::empty);
+            cmax[[p, 0]] = s.cmax;
+            tmax[[p, 0]] = s.tmax;
+            cmin[[p, 0]] = s.cmin;
+            tmin[[p, 0]] = s.tmin;
+            clast[[p, 0]] = s.last_conc;
+            tlast[[p, 0]] = s.last_time;
+            if s.has_segment {
+                auc_last_linear[[p, 0]] = s.auc_linear;
+                aumc_last_linear[[p, 0]] = s.aumc_linear;
+                auc_last_hybrid[[p, 0]] = s.auc_hybrid;
+                aumc_last_hybrid[[p, 0]] = s.aumc_hybrid;
+            }
+        }
+
+        Ok(ExposureMetricsBatch {
+            cmax,
+            tmax,
+            cmin,
+            tmin,
+            clast,
+            tlast,
+            auc_last_linear,
+            aumc_last_linear,
+            auc_last_hybrid,
+            aumc_last_hybrid,
         })
     }
 

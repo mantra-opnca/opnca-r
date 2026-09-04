@@ -13,9 +13,9 @@ use opnca_metric_graph::{
     execute_reference_plan, execute_tensor_plan, hash_from_components, unit_for,
 };
 use opnca_policy::{
-    BlqPolicy, DiagnosticPolicy, ExecutionPlan, IntegrationMethod, IntegrationPolicy,
-    IntervalPolicy, MemoryPolicy, MissingnessPolicy, NumericalPolicy, OutOfSupportPolicy,
-    RoutePolicy, TerminalSelectionPolicy,
+    BlqPolicy, DiagnosticPolicy, ExecutionPlan, ExposureStrategy, IntegrationMethod,
+    IntegrationPolicy, IntervalPolicy, MemoryPolicy, MissingnessPolicy, NumericalPolicy,
+    OutOfSupportPolicy, RoutePolicy, TerminalSelectionPolicy,
 };
 use opnca_reference_engine::ReferenceEngine;
 use opnca_tensor_engine::TensorEngine;
@@ -70,6 +70,8 @@ fn check_supported(metrics: &[MetricId]) -> Result<(), GatherError> {
 
 /// Compute [`MetricResult`]s for every profile in `batch` using the tensor engine,
 /// executing only the required operator stages planned by `opnca_metric_graph`.
+/// Always uses the default fused exposure kernel; see
+/// [`gather_tensor_with_strategy`] to select an alternate strategy.
 #[allow(clippy::too_many_arguments)]
 pub fn gather_tensor<B>(
     engine: &TensorEngine<B>,
@@ -80,6 +82,42 @@ pub fn gather_tensor<B>(
     route: &RoutePolicy,
     blq: &BlqPolicy,
     missingness: MissingnessPolicy,
+) -> Result<Vec<Vec<MetricResult>>, GatherError>
+where
+    B: FusedNcaKernels<
+        FloatTensor = Array2<f64>,
+        BoolTensor = Array2<bool>,
+        IndexTensor = Array2<i64>,
+    >,
+    B::Error: std::fmt::Display,
+{
+    gather_tensor_with_strategy(
+        engine,
+        batch,
+        metrics,
+        integration,
+        terminal,
+        route,
+        blq,
+        missingness,
+        ExposureStrategy::Fused,
+    )
+}
+
+/// Same as [`gather_tensor`], with an explicit exposure-computation strategy
+/// (issue #12 follow-up: wires APSO into the real `calculate` gather path as
+/// a selectable, non-default alternative — see `--exposure-engine`).
+#[allow(clippy::too_many_arguments)]
+pub fn gather_tensor_with_strategy<B>(
+    engine: &TensorEngine<B>,
+    batch: &BatchInput,
+    metrics: &[MetricId],
+    integration: &IntegrationPolicy,
+    terminal: &TerminalSelectionPolicy,
+    route: &RoutePolicy,
+    blq: &BlqPolicy,
+    missingness: MissingnessPolicy,
+    exposure_strategy: ExposureStrategy,
 ) -> Result<Vec<Vec<MetricResult>>, GatherError>
 where
     B: FusedNcaKernels<
@@ -107,6 +145,7 @@ where
             include_terminal_candidates: false,
             include_rejection_reasons: false,
         },
+        exposure_strategy,
     };
     execute_tensor_plan(engine, batch, &plan).map_err(GatherError::from)
 }
@@ -641,12 +680,18 @@ pub fn gather_reference(
             include_terminal_candidates: false,
             include_rejection_reasons: false,
         },
+        // Never read by `execute_reference_plan` — the reference engine has
+        // its own independently implemented exposure computation and must
+        // never be steered by this field (reference/tensor independence).
+        exposure_strategy: ExposureStrategy::default(),
     };
     execute_reference_plan(engine, batch, &plan, engine_label).map_err(GatherError::from)
 }
 
 /// Compute [`MetricResult`]s for raw columns across one or more chunks using the tensor engine,
-/// respecting the provided [`MemoryPolicy`].
+/// respecting the provided [`MemoryPolicy`]. Always uses the default fused
+/// exposure kernel; see [`gather_tensor_chunked_with_strategy`] to select an
+/// alternate strategy.
 #[allow(clippy::too_many_arguments)]
 pub fn gather_tensor_chunked<B>(
     engine: &TensorEngine<B>,
@@ -667,12 +712,49 @@ where
     >,
     B::Error: std::fmt::Display,
 {
+    gather_tensor_chunked_with_strategy(
+        engine,
+        cols,
+        metrics,
+        integration,
+        terminal,
+        route,
+        blq,
+        missingness,
+        memory,
+        ExposureStrategy::Fused,
+    )
+}
+
+/// Same as [`gather_tensor_chunked`], with an explicit exposure-computation
+/// strategy (see [`gather_tensor_with_strategy`]).
+#[allow(clippy::too_many_arguments)]
+pub fn gather_tensor_chunked_with_strategy<B>(
+    engine: &TensorEngine<B>,
+    cols: &RawColumns,
+    metrics: &[MetricId],
+    integration: &IntegrationPolicy,
+    terminal: &TerminalSelectionPolicy,
+    route: &RoutePolicy,
+    blq: &BlqPolicy,
+    missingness: MissingnessPolicy,
+    memory: &MemoryPolicy,
+    exposure_strategy: ExposureStrategy,
+) -> Result<Vec<Vec<MetricResult>>, GatherError>
+where
+    B: FusedNcaKernels<
+        FloatTensor = Array2<f64>,
+        BoolTensor = Array2<bool>,
+        IndexTensor = Array2<i64>,
+    >,
+    B::Error: std::fmt::Display,
+{
     let (n_profiles, max_t) = input::profile_summary(cols);
     let chunk_size = memory.compute_chunk_size(n_profiles, max_t);
 
     if chunk_size >= n_profiles {
         let batch = input::batch_from_columns(cols).map_err(GatherError::from)?;
-        return gather_tensor(
+        return gather_tensor_with_strategy(
             engine,
             &batch,
             metrics,
@@ -681,13 +763,14 @@ where
             route,
             blq,
             missingness,
+            exposure_strategy,
         );
     }
 
     let mut all_results = Vec::with_capacity(n_profiles);
     input::for_each_raw_chunk::<GatherError, _>(cols, chunk_size, |chunk| {
         let chunk_batch = input::batch_from_columns(chunk)?;
-        let chunk_results = gather_tensor(
+        let chunk_results = gather_tensor_with_strategy(
             engine,
             &chunk_batch,
             metrics,
@@ -696,6 +779,7 @@ where
             route,
             blq,
             missingness,
+            exposure_strategy,
         )?;
         all_results.extend(chunk_results);
         Ok(())

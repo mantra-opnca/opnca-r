@@ -111,6 +111,7 @@ mod tests {
                 include_terminal_candidates: false,
                 include_rejection_reasons: false,
             },
+            exposure_strategy: opnca_policy::ExposureStrategy::default(),
         }
     }
 

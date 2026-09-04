@@ -2,7 +2,7 @@
 
 use ndarray::Array2;
 use opnca_backend_api::FusedNcaKernels;
-use opnca_policy::{ExecutionPlan, IntegrationMethod};
+use opnca_policy::{ExecutionPlan, ExposureStrategy, IntegrationMethod};
 use opnca_reference_engine::ReferenceEngine;
 use opnca_tensor_engine::TensorEngine;
 use opnca_types::{
@@ -133,9 +133,11 @@ where
 
     let exposure = if needs_exposure {
         Some(
-            engine
-                .compute_exposure_metrics(batch, integration)
-                .map_err(|e| GraphError::Backend(e.to_string()))?,
+            match plan.exposure_strategy {
+                ExposureStrategy::Fused => engine.compute_exposure_metrics(batch, integration),
+                ExposureStrategy::Apso => engine.compute_exposure_metrics_apso(batch, integration),
+            }
+            .map_err(|e| GraphError::Backend(e.to_string()))?,
         )
     } else {
         None

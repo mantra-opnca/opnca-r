@@ -62,6 +62,9 @@ pub fn hash_from_components(
             include_terminal_candidates: false,
             include_rejection_reasons: false,
         },
+        // `hash_from_components`'s callers (censored/imputed provenance
+        // hashing) always run the default fused exposure path today.
+        exposure_strategy: opnca_policy::ExposureStrategy::default(),
     };
     compute_plan_hash(&plan)
 }
@@ -113,6 +116,7 @@ mod tests {
                 include_terminal_candidates: true,
                 include_rejection_reasons: true,
             },
+            exposure_strategy: opnca_policy::ExposureStrategy::default(),
         }
     }
 

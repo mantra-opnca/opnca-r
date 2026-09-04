@@ -124,8 +124,9 @@ impl EndpointConditioningBatch {
     /// Construct synthetic endpoint evidence with a symmetric log-scale interval for
     /// positive endpoints. This is used to teach the model how uncertain summaries
     /// constrain, rather than exactly determine, a latent clean profile.
-    #[cfg(feature = "training")]
-    pub(crate) fn from_synthetic_observed(
+    /// Used by `opnca-ml-research`'s Burn-based training loops (only crate-external
+    /// caller, hence `pub` rather than `pub(crate)`); not called from `opnca-ml` itself.
+    pub fn from_synthetic_observed(
         batch: &BatchInput,
         log_half_width: f64,
         interval_probability: f64,
@@ -142,8 +143,8 @@ impl EndpointConditioningBatch {
         )
     }
 
-    #[cfg(feature = "training")]
-    pub(crate) fn from_synthetic_truth(batch: &BatchInput) -> Result<Self, MlError> {
+    /// Used by `opnca-ml-research`'s Burn-based training loops; see note above.
+    pub fn from_synthetic_truth(batch: &BatchInput) -> Result<Self, MlError> {
         Self::from_nca(batch, EndpointEvidenceSource::SyntheticTruth, None)
     }
 

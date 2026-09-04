@@ -1,50 +1,36 @@
 # opnca-ml
 
-`opnca-ml` contains experimental pharmacokinetic modeling and clinical-pharmacology
-research built around the core `opnca` types and tensor engine. It is outside the
-production NCA engine dependency graph and has no default features.
+`opnca-ml` contains model-assisted pharmacokinetic modeling and clinical-pharmacology
+extensions built around the core `opnca` types and tensor engine, used unconditionally
+by `opnca-cli` (C-QTc, dose-proportionality, metabolite/unbound, cohort morphometry,
+information geometry, differentiable NCA). It has **no optional features and no
+dependency on `burn`/`burn-flex`** — a plain `cargo build -p opnca-ml`/`cargo test -p
+opnca-ml` exercises the whole crate.
+
+The Burn/Flex-based neural-reconstruction and tensor-backend research this crate used
+to contain (a latent attentive neural process, mechanistic/empirical neural-ODE
+reconstructors, and the Flex-vs-ndarray benchmark harness) now lives in the sibling
+[`opnca-ml-research`](../opnca-ml-research/README.md) crate, split out so the default
+build/test/CI graph never needs `burn` at all. See that crate's README for why it's
+kept separate rather than deleted (issues #18/#19: documented negative results).
 
 The crate is not an NLME population-modeling system, and its reconstruction,
 morphometry, information-geometry, C-QTc, dose-proportionality, and
-metabolite/unbound modules should not be treated as validated production NCA merely
-because they share repository infrastructure.
+metabolite/unbound modules should not be treated as validated to the same standard as
+the core tensor/reference NCA engines merely because they share repository
+infrastructure.
 
 ## Modules
 
 | Area | Main modules | Purpose |
 |---|---|---|
-| Differentiable NCA | `differentiable`, `design`, `optimization`, `simulation` | Analytical sensitivities, sampling-design optimization, and simulation-resident workflows. |
-| Reconstruction | `clean_curve`, `reconstruction`, `empirical_ode_model`, `pk_ode_model` | Model-assisted concentration-curve reconstruction and latent adaptation. |
+| Differentiable NCA | `differentiable`, `design`, `optimization`, `simulation` | Analytical sensitivities, prior-driven multi-metric-weighted sampling-design proposal (`optimization::design::propose_sampling_design`, issue #36), and simulation-resident workflows. |
+| Reconstruction | `clean_curve`, `reconstruction` | The `ProfileReconstructor` trait and non-neural reconstruction helpers; neural implementations live in `opnca-ml-research`. |
 | Cohort geometry | `geometry`, `morphometry` | Information metrics, structural screening, initial estimates, and cohort trajectory analysis. |
 | C-QTc | `cqt` | Concentration-QTc models, prediction, diagnostics, and calibration simulations. |
 | Dose proportionality | `dose_proportionality` | Power models, decision intervals, local elasticity, and lack-of-fit checks. |
 | Metabolite and unbound PK | `metabolite` | Exposure ratios, MIST screening, kinetic diagnostics, and free-fraction propagation. |
 | Data and evaluation | `data`, `endpoints`, `evaluation`, `readout` | Dataset preparation, endpoints, metrics, and reports. |
-
-## Features
-
-The default build includes the analytical and simulation contracts without a neural
-backend:
-
-```bash
-cargo test -p opnca-ml
-```
-
-Optional features are explicit:
-
-| Feature | Adds |
-|---|---|
-| `burn-flex` | Burn inference, SafeTensors support, and latent adaptation. |
-| `training` | Burn autodiff and training examples. |
-| `flex-rayon` | Rayon support for the optional Flex backend. |
-| `flex-nca-experiments` | Experimental Flex NCA kernels. |
-
-Examples that require a feature declare it in `Cargo.toml`. For example:
-
-```bash
-cargo run -p opnca-ml --example train_synthetic --features training --release
-cargo run -p opnca-ml --example evaluate_theoph --features burn-flex --release
-```
 
 ## Evidence and limitations
 
@@ -77,8 +63,10 @@ cargo run -p opnca-ml --example run_cqt_calibration --release
 cargo run -p opnca-ml --example run_dose_proportionality_calibration --release
 cargo run -p opnca-ml --example run_metabolite_calibration --release
 cargo run -p opnca-ml --example run_fim_calibration --release
+cargo run -p opnca-ml --example run_sampling_design_calibration --release
 ```
 
 The command-line and R surfaces for selected research modules are documented in the
-[user guide](../../docs/guide/15_regulatory_research_modules.md). Availability at an
-interface does not change the modules' experimental status.
+[user guide](../../docs/guide/15_regulatory_research_modules.md) and, for the
+sampling-design proposal utility, [chapter 17](../../docs/guide/17_optimal_sampling_design.md).
+Availability at an interface does not change the modules' experimental status.

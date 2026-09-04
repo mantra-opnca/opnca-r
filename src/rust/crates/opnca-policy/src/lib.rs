@@ -120,6 +120,13 @@ pub struct RoutePolicy {
 
 /// Numerical-stability settings (spec §7.3, §11.10). Only the Phase 1-relevant subset
 /// is modeled; the rest of §11.10's list is later-phase surface.
+///
+/// Neither field is currently consulted by any engine (see CLAUDE.md's "Known gaps
+/// left open on purpose"): `time_origin_centering` is always applied unconditionally
+/// regardless of this value, and `deterministic_reduction` has no code path reading it
+/// at all. There is also no `[numerical]` `--config` TOML section wired to this struct
+/// — only the hardcoded construction sites below ever set it. Changing either field's
+/// value currently has no observable effect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NumericalPolicy {
     /// Translate each time profile by a shared per-profile anchor before computing
@@ -129,6 +136,10 @@ pub struct NumericalPolicy {
 }
 
 /// What to compute and retain for diagnostics/explainability (spec §13.4, §13.7).
+///
+/// Neither field is currently consulted anywhere — `explain`'s candidate table and
+/// every gather path always compute the same diagnostics regardless of this policy's
+/// value (see CLAUDE.md's "Known gaps left open on purpose").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiagnosticPolicy {
     pub include_terminal_candidates: bool,
@@ -206,6 +217,21 @@ impl MemoryPolicy {
     }
 }
 
+/// Which computation strategy the tensor engine uses for the `Exposure` node
+/// (Cmax/Tmax/Cmin/Tmin/AUC-last/AUMC-last). `Apso` reduces each profile
+/// through the Associative Pharmacokinetic Summary Operators algebra
+/// (`opnca_tensor_engine::apso::segmented_scan_batch`, issue #12) instead of
+/// the default fused batch kernel; see
+/// docs/guide/14_associative_operators.md for the measured comparison. Only
+/// consulted by `execute_tensor_plan` — the independently implemented
+/// reference engine never reads this field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ExposureStrategy {
+    #[default]
+    Fused,
+    Apso,
+}
+
 /// The complete scientific configuration for one run (spec §11.6).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExecutionPlan {
@@ -218,6 +244,8 @@ pub struct ExecutionPlan {
     pub route: RoutePolicy,
     pub numerical: NumericalPolicy,
     pub diagnostics: DiagnosticPolicy,
+    #[serde(default)]
+    pub exposure_strategy: ExposureStrategy,
 }
 
 #[cfg(test)]
@@ -263,6 +291,7 @@ mod tests {
                 include_terminal_candidates: true,
                 include_rejection_reasons: true,
             },
+            exposure_strategy: ExposureStrategy::default(),
         }
     }
 
