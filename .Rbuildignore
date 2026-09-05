@@ -11,3 +11,4 @@
 ^codecov\.yml$
 ^VERSION$
 ^changelog\.md$
+^tests/e2e$

@@ -1,0 +1,104 @@
+---
+title: "Interactive app"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Interactive app}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = FALSE)
+```
+
+Calling `opnca()` and its siblings from the console is fast, but sometimes
+you just want to look at a dataset - plot the profiles, sketch out an
+`opnca()` call with the right column names, or see what cohort morphometry
+and FIM results look like - without writing throwaway plotting code every
+time. `opnca_app()` is a small local app for exactly that.
+
+```{r setup}
+library(opnca)
+```
+
+## Launching the app
+
+```{r launch}
+session <- opnca_app()
+```
+
+With no `data`, the app opens with the bundled `theoph_sample.csv` demo -
+the same dataset used throughout `vignette("a01-getting-started")` - so
+there's always something to click through right away. It opens in the
+RStudio/Positron Viewer pane if one is available, or your default browser
+otherwise.
+
+```{r your-data}
+cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
+session <- opnca_app(data = cohort)
+```
+
+`cohort_sample.csv` has multiple subjects, which makes it a better fit than
+the single-subject `theoph_sample.csv` default for the Morphometry and FIM
+tabs. You can also load a dataset after the app is already open, either by
+picking one of the two bundled demos from the header dropdown or by
+uploading your own CSV.
+
+When you're done:
+
+```{r stop}
+stop_opnca_app(session)
+```
+
+`stop_opnca_app()` also accepts a bare port number, which is useful if
+you've lost the session object (e.g. after restarting R):
+
+```{r stop-by-port}
+stop_opnca_app(63485L)
+```
+
+## What the app is (and isn't)
+
+`opnca_app()` is a personal, single-user visualization helper, not a
+hosted service. It binds to loopback only and checks the `Host` header of
+every request (a free, standard DNS-rebinding guard), but has no login or
+session model - opening it doesn't require a token, and there's nothing to
+authenticate against. It isn't meant to be reachable from other machines
+or run anywhere a genuinely untrusted party could reach `127.0.0.1` on the
+same machine.
+
+The frontend is a small hand-written HTML/CSS/JS page (Plotly.js loaded
+from a CDN for the charts) served directly by a `plumber2` API - no
+Node/bun/Vite build step, no compiled bundle to maintain.
+
+## Tabs
+
+**Profiles** - a concentration-time plot of the loaded dataset, built
+straight from the raw data with no computation involved (this is the one
+tab that never calls into the Rust engine). Toggle a log-scale y-axis, or
+switch to a plain table view of the same points.
+
+**Code Generator** - builds a copy-pasteable `opnca()` call from the
+dataset's columns, the metrics you check, and the full terminal-phase
+(`lambda_z`/kel) selection rule set from [terminal_rules()] - not just
+Tmax exclusion. Building the code itself never touches the server; it's
+plain string templating in your browser. "Preview results" is the one
+button on this tab that does call the server: it runs a real `opnca()`
+call with the exact options shown, and displays the resulting metrics as
+a table, so you can check a setting before copying the code out.
+
+**Morphometry** - runs [opnca_morphometry()] on the loaded dataset and
+plots the reconstructed mean-plus-interval curve per subject, alongside
+the exposures and attributions tables.
+
+**FIM** - runs [opnca_fim()] on the loaded dataset. Which tables render
+depends on the selected mode (`cohort`, `profile`, or
+`initial_estimates`), matching `opnca_fim()`'s own mode-dependent output.
+
+## What's not here yet
+
+Bioequivalence, outlier screening, and optimal sampling-design
+visualization aren't wired into the app - `opnca_bioequivalence()`,
+`screen_outliers()`, and `opnca_sampling_design()` remain console-only for
+now. The Code Generator's "Preview results" only covers `opnca()` itself,
+not these other entry points.

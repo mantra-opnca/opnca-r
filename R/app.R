@@ -1,0 +1,229 @@
+# Public entry points for opnca_app() (opnca-r issue #3). All of the actual
+# app's dependencies (plumber2, httpuv, processx, jsonlite, R6, reqres) are
+# Suggests-only - the app is an opt-in feature, matching how knitr/rmarkdown
+# are already Suggests-only for vignette building.
+
+.opnca_app_required_packages <- function() {
+  c("plumber2", "httpuv", "processx", "jsonlite", "R6", "reqres")
+}
+
+.opnca_app_check_packages_installed <- function(packages = .opnca_app_required_packages()) {
+  missing <- Filter(function(pkg) !requireNamespace(pkg, quietly = TRUE), packages)
+  if (length(missing) > 0) {
+    stop(
+      "opnca_app() requires the following package(s): ", paste(missing, collapse = ", "),
+      ". Install them with install.packages(c(", paste0('"', missing, '"', collapse = ", "), ")).",
+      call. = FALSE
+    )
+  }
+  invisible(TRUE)
+}
+
+#' A running opnca_app() session
+#'
+#' Wraps the background `processx` server process.
+#'
+#' @importFrom R6 R6Class
+#' @importFrom utils browseURL tail
+#' @export
+OpncaAppSession <- R6::R6Class(
+  "opnca_app_session",
+  public = list(
+    #' @description Create a session. Not normally called directly; use
+    #'   [opnca_app()].
+    #' @param process A live `processx::process`.
+    #' @param host,port Where the server is bound.
+    initialize = function(process, host, port) {
+      private$process_ <- process
+      private$host_ <- host
+      private$port_ <- port
+    },
+
+    #' @description Is the server process still running?
+    is_alive = function() {
+      private$process_$is_alive()
+    },
+
+    #' @description The session URL.
+    url = function() {
+      paste0("http://", private$host_, ":", private$port_, "/")
+    },
+
+    #' @description Open the session, preferring the RStudio/Positron Viewer
+    #'   pane (via `getOption("viewer")`) and falling back to the default
+    #'   system browser everywhere else.
+    browse = function() {
+      if (!self$is_alive()) {
+        stop("opnca_app: session is no longer running.", call. = FALSE)
+      }
+      url <- self$url()
+      viewer <- getOption("viewer")
+      if (is.function(viewer)) {
+        viewer(url)
+      } else {
+        utils::browseURL(url)
+      }
+      invisible(self)
+    },
+
+    #' @description The most recent stdout/stderr lines from the server process.
+    #' @param n Number of trailing lines to return.
+    logs = function(n = 100L) {
+      out <- tryCatch(private$process_$read_all_output(), error = function(e) "")
+      err <- tryCatch(private$process_$read_all_error(), error = function(e) "")
+      lines <- c(strsplit(out, "\n", fixed = TRUE)[[1]], strsplit(err, "\n", fixed = TRUE)[[1]])
+      utils::tail(lines, n)
+    },
+
+    #' @description Stop the server process.
+    stop = function() {
+      if (self$is_alive()) {
+        private$process_$kill_tree()
+      }
+      invisible(self)
+    },
+
+    #' @description Print the session.
+    #' @param ... Unused; present for S3/R6 print-method compatibility.
+    print = function(...) {
+      cat("<opnca_app_session>\n")
+      cat("  url:  ", self$url(), "\n", sep = "")
+      cat("  alive:", self$is_alive(), "\n")
+      invisible(self)
+    }
+  ),
+  private = list(
+    process_ = NULL,
+    host_ = NULL,
+    port_ = NULL
+  )
+)
+
+#' Launch the local opnca interactive app
+#'
+#' Starts a local, loopback-only web app (a plumber2 API plus a static
+#' vanilla-JS/HTML frontend) for browsing concentration-time profiles,
+#' generating an [opnca()] call from a form, and visualizing cohort
+#' morphometry ([opnca_morphometry()]) and FIM compartmental-analysis
+#' ([opnca_fim()]) results. See `vignette("a09-interactive-app")`.
+#'
+#' This is a personal, single-user visualization helper, not a hosted
+#' multi-user service - so it deliberately has no login/token/session
+#' model to fight with when opened in the RStudio/Positron Viewer pane. It
+#' binds to loopback only and validates the `Host` header of every request
+#' (DNS-rebinding protection: a malicious page open in another tab cannot
+#' address this server by any hostname other than the exact loopback
+#' authority it's bound to). It is not intended to be reachable from other
+#' machines, and is not meant to be run anywhere a genuinely untrusted
+#' party could reach `127.0.0.1` on the same machine.
+#'
+#' @param data An optional data frame to open the app with. Defaults to the
+#'   bundled `theoph_sample.csv` demo dataset when `NULL`.
+#' @param host Loopback host to bind to (`"127.0.0.1"` or `"localhost"`).
+#' @param port Port to bind to, or `0L` (default) to pick a free ephemeral port.
+#' @param browse Whether to open the app (in the RStudio/Positron Viewer
+#'   pane if available, else the default system browser) once it is ready.
+#'   Defaults to `interactive()`.
+#' @return An [OpncaAppSession] object.
+#' @examples
+#' \dontrun{
+#' # With no `data`, the app opens with the bundled theoph_sample.csv demo -
+#' # the same dataset used throughout vignette("a01-getting-started") - so
+#' # there's always something to click through right away:
+#' session <- opnca_app()
+#' session$url()
+#' stop_opnca_app(session)
+#'
+#' # Or point it at your own dataset, or one of the other bundled examples
+#' # under system.file("extdata", package = "opnca") (e.g. cohort_sample.csv,
+#' # which has multiple subjects and is a better fit for the Morphometry and
+#' # FIM tabs than the single-subject theoph_sample.csv default):
+#' cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
+#' session <- opnca_app(data = cohort)
+#' stop_opnca_app(session)
+#' }
+#' @export
+opnca_app <- function(data = NULL, host = "127.0.0.1", port = 0L, browse = interactive()) {
+  .opnca_app_check_packages_installed()
+  .opnca_assert_loopback_host(host)
+
+  if (!is.null(data) && !is.data.frame(data)) {
+    stop("`data` must be a data frame or NULL.", call. = FALSE)
+  }
+
+  if (identical(port, 0L)) {
+    port <- .opnca_app_find_free_port()
+  }
+  if (.opnca_app_port_is_open(host, port)) {
+    stop("opnca_app: port ", port, " on ", host, " is already in use.", call. = FALSE)
+  }
+
+  pkg_root <- .opnca_app_package_root()
+
+  data_path <- ""
+  if (!is.null(data)) {
+    data_path <- tempfile(fileext = ".rds")
+    saveRDS(data, data_path)
+  }
+
+  process <- .opnca_launch_app_process(
+    pkg_root,
+    env_vars = c(
+      "current",
+      OPNCA_APP_HOST = unname(host),
+      OPNCA_APP_PORT = as.character(port),
+      OPNCA_APP_DATA_PATH = unname(data_path)
+    )
+  )
+
+  .opnca_wait_for_app_server(host, port, process)
+
+  session <- OpncaAppSession$new(process = process, host = host, port = port)
+  if (isTRUE(browse)) {
+    session$browse()
+  }
+  session
+}
+
+#' Stop a running opnca_app() session
+#'
+#' @param session_or_port Either an [OpncaAppSession] (as returned by
+#'   [opnca_app()]), or a bare port number - useful when the session handle
+#'   has been lost (e.g. after restarting R). Stopping by port verifies the
+#'   process actually looks like an opnca_app server before killing it.
+#' @return Invisibly `TRUE`.
+#' @export
+stop_opnca_app <- function(session_or_port) {
+  if (inherits(session_or_port, "opnca_app_session")) {
+    session_or_port$stop()
+    return(invisible(TRUE))
+  }
+  port <- as.integer(session_or_port)
+  .opnca_stop_app_on_port("127.0.0.1", port)
+  invisible(TRUE)
+}
+
+# Entry point for the spawned child process (see .opnca_launch_app_process()).
+# Deliberately kept thin - all real logic lives in .opnca_build_api() and its
+# route handlers, which are directly unit-testable; this wrapper only reads
+# its env-var configuration and blocks on plumber2::api_run(), so it can
+# itself be unit-tested by mocking api_run() rather than depending on
+# subprocess coverage instrumentation.
+.run_app_server <- function() {
+  host <- Sys.getenv("OPNCA_APP_HOST", "127.0.0.1")
+  port <- as.integer(Sys.getenv("OPNCA_APP_PORT"))
+  data_path <- Sys.getenv("OPNCA_APP_DATA_PATH", "")
+
+  data <- if (nzchar(data_path)) {
+    readRDS(data_path)
+  } else {
+    utils::read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"), stringsAsFactors = FALSE)
+  }
+
+  dataset_env <- new.env(parent = emptyenv())
+  dataset_env$data <- data
+  dataset_env$source_label <- if (nzchar(data_path)) "provided data frame" else "demo: theoph_sample.csv"
+
+  api <- .opnca_build_api(dataset_env, port = port)
+  plumber2::api_run(api, host = host, port = port, block = TRUE, showcase = FALSE)
+}

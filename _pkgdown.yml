@@ -56,6 +56,20 @@ reference:
       - opnca_fim
       - print.opnca_fim
 
+  - title: "Data format conventions"
+    desc: "Check whether input data follows opnca-native, ADaM PC/EX, or NONMEM-style column conventions."
+    contents:
+      - check_data_format
+      - suggest_opnca_args
+      - print.opnca_format_report
+
+  - title: "Interactive app"
+    desc: "A local plumber2 + vanilla-JS app for browsing profiles, generating opnca() code, and visualizing morphometry/FIM results."
+    contents:
+      - opnca_app
+      - stop_opnca_app
+      - OpncaAppSession
+
   - title: "Validation & benchmarking"
     contents:
       - validate_engines

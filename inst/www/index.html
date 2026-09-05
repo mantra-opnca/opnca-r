@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>opnca</title>
+  <link rel="stylesheet" href="style.css" />
+  <!-- Pinned exact version - bump deliberately, not via @latest, for reproducibility. -->
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <h1>opnca</h1>
+    <div class="dataset-controls">
+      <label for="demo-select">Load demo dataset</label>
+      <select id="demo-select"><option value="">(choose a demo dataset)</option></select>
+      <label for="upload-input">Or upload a CSV</label>
+      <input id="upload-input" type="file" accept=".csv,text/csv" />
+      <span id="dataset-label" aria-live="polite">No dataset loaded.</span>
+    </div>
+  </header>
+
+  <nav class="tabs" aria-label="App sections">
+    <button type="button" class="tab-button" data-tab="profiles" aria-selected="true">Profiles</button>
+    <button type="button" class="tab-button" data-tab="codegen" aria-selected="false">Code Generator</button>
+    <button type="button" class="tab-button" data-tab="morphometry" aria-selected="false">Morphometry</button>
+    <button type="button" class="tab-button" data-tab="fim" aria-selected="false">FIM</button>
+  </nav>
+
+  <div id="status" role="status" aria-live="polite" class="status-region"></div>
+
+  <main id="panel-profiles" class="tab-panel">
+    <h2 tabindex="-1">Profiles</h2>
+    <form id="profiles-column-form" class="column-form">
+      <fieldset>
+        <legend>Columns</legend>
+        <label>Subject ID <select name="id" data-role="id"></select></label>
+        <label>Time <select name="time" data-role="time"></select></label>
+        <label>Concentration <select name="concentration" data-role="concentration"></select></label>
+        <label>Dose (optional) <select name="dose" data-role="dose"><option value="">(none)</option></select></label>
+        <label>Route (optional) <select name="route" data-role="route"><option value="">(none)</option></select></label>
+      </fieldset>
+      <button type="submit">Plot profiles</button>
+      <button type="button" id="profiles-log-toggle" aria-pressed="false">Log scale</button>
+      <button type="button" id="profiles-table-toggle" aria-pressed="false">View as table</button>
+    </form>
+    <div id="profiles-chart"></div>
+    <div id="profiles-table-wrapper" hidden>
+      <table id="profiles-table"><thead></thead><tbody></tbody></table>
+    </div>
+  </main>
+
+  <main id="panel-codegen" class="tab-panel" hidden>
+    <h2 tabindex="-1">Code Generator</h2>
+    <p>Builds a copy-pasteable <code>opnca()</code> call from the dataset's
+      columns and the options below. Building the code itself never calls
+      the server - it is plain text templating in your browser. "Preview
+      results" is the one action here that does call the server: it runs
+      <code>opnca()</code> once, with these exact options, and shows the
+      real output so you can check a setting (especially a terminal-phase
+      selection rule) before trusting the generated code.</p>
+    <form id="codegen-form" class="column-form">
+      <fieldset>
+        <legend>Columns</legend>
+        <label>Subject ID <select name="id" data-role="id"></select></label>
+        <label>Time <select name="time" data-role="time"></select></label>
+        <label>Concentration <select name="concentration" data-role="concentration"></select></label>
+        <label>Dose <select name="dose" data-role="dose"><option value="">(none)</option></select></label>
+        <label>Route <select name="route" data-role="route"><option value="">(none)</option></select></label>
+      </fieldset>
+      <fieldset>
+        <legend>Metrics</legend>
+        <label><input type="checkbox" name="metric_cmax" checked /> Cmax</label>
+        <label><input type="checkbox" name="metric_tmax" checked /> Tmax</label>
+        <label><input type="checkbox" name="metric_cmin" /> Cmin</label>
+        <label><input type="checkbox" name="metric_tmin" /> Tmin</label>
+        <label><input type="checkbox" name="metric_clast" /> Clast</label>
+        <label><input type="checkbox" name="metric_tlast" /> Tlast</label>
+        <label><input type="checkbox" name="metric_auclast" checked /> AUClast</label>
+        <label><input type="checkbox" name="metric_auctau" /> AUCtau</label>
+        <label><input type="checkbox" name="metric_aumclast" /> AUMClast</label>
+        <label><input type="checkbox" name="metric_lambda_z" checked /> lambda_z</label>
+        <label><input type="checkbox" name="metric_half_life" checked /> Half-life</label>
+        <label><input type="checkbox" name="metric_aucinf_obs" /> AUCinf (obs)</label>
+        <label><input type="checkbox" name="metric_aucinf_pred" /> AUCinf (pred)</label>
+        <label><input type="checkbox" name="metric_pct_auc_extrapolated" /> % AUC extrapolated</label>
+        <label><input type="checkbox" name="metric_terminal_span" /> Terminal span</label>
+        <label><input type="checkbox" name="metric_number_terminal_half_lives" /> N terminal half-lives</label>
+        <label><input type="checkbox" name="metric_cl" /> CL</label>
+        <label><input type="checkbox" name="metric_vz" /> Vz</label>
+        <label><input type="checkbox" name="metric_cl_f" /> CL/F</label>
+        <label><input type="checkbox" name="metric_vz_f" /> Vz/F</label>
+        <label><input type="checkbox" name="metric_mrt_inf" /> MRTinf</label>
+        <label><input type="checkbox" name="metric_vss" /> Vss</label>
+        <label><input type="checkbox" name="metric_mrt_system" /> MRT (system)</label>
+        <label><input type="checkbox" name="metric_cavgss" /> Cavg,ss</label>
+        <label><input type="checkbox" name="metric_fluctuation_pct" /> Fluctuation %</label>
+        <label><input type="checkbox" name="metric_swing_pct" /> Swing %</label>
+        <label><input type="checkbox" name="metric_peak_trough_ratio" /> Peak/trough ratio</label>
+        <label><input type="checkbox" name="metric_racc_auc" /> Racc (AUC)</label>
+        <label><input type="checkbox" name="metric_cmax_dose_normalized" /> Cmax (dose-norm)</label>
+        <label><input type="checkbox" name="metric_auclast_dose_normalized" /> AUClast (dose-norm)</label>
+      </fieldset>
+      <fieldset>
+        <legend>Options</legend>
+        <label>Engine
+          <select name="engine">
+            <option value="tensor">tensor</option>
+            <option value="reference">reference</option>
+          </select>
+        </label>
+        <label>BLQ method
+          <select name="blq_method">
+            <option value="conventional">conventional</option>
+            <option value="censored_lognormal">censored_lognormal</option>
+          </select>
+        </label>
+      </fieldset>
+      <fieldset>
+        <legend>Terminal-phase (lambda_z / kel) selection</legend>
+        <label>Minimum points <input type="number" step="1" min="2" name="terminal_min_points" value="3" /></label>
+        <label>Adjusted R2 tolerance <input type="number" step="any" name="terminal_adjusted_r2_tolerance" value="0.0001" /></label>
+        <label>Exclude Tmax and earlier <input type="checkbox" name="terminal_exclude_tmax" /></label>
+        <label>Require decaying (positive) lambda_z <input type="checkbox" name="terminal_require_positive_lambda" checked /></label>
+        <label>Minimum adjusted R2 (optional) <input type="number" step="any" name="terminal_min_adjusted_r2" placeholder="(none)" /></label>
+        <label>Minimum terminal half-lives spanned (optional) <input type="number" step="any" name="terminal_min_half_life_span" placeholder="(none)" /></label>
+        <label>Maximum % AUC extrapolated (optional) <input type="number" step="any" name="terminal_max_auc_extrapolated_pct" placeholder="(none)" /></label>
+        <label>Compatibility
+          <select name="terminal_compatibility">
+            <option value="pknca">pknca</option>
+            <option value="sign-first">sign-first</option>
+          </select>
+        </label>
+      </fieldset>
+    </form>
+    <pre id="codegen-output" aria-live="polite"></pre>
+    <button type="button" id="codegen-copy">Copy to clipboard</button>
+    <button type="button" id="codegen-preview">Preview results</button>
+    <div id="codegen-preview-wrapper"></div>
+  </main>
+
+  <main id="panel-morphometry" class="tab-panel" hidden>
+    <h2 tabindex="-1">Cohort Morphometry</h2>
+    <form id="morphometry-form" class="column-form">
+      <fieldset>
+        <legend>Columns</legend>
+        <label>Subject ID <select name="id" data-role="id"></select></label>
+        <label>Time <select name="time" data-role="time"></select></label>
+        <label>Concentration <select name="concentration" data-role="concentration"></select></label>
+        <label>Dose <select name="dose" data-role="dose"></select></label>
+        <label>Route <select name="route" data-role="route"></select></label>
+      </fieldset>
+      <fieldset>
+        <legend>Tuning (defaults match opnca_morphometry())</legend>
+        <label>Base smoothing penalty <input type="number" step="any" name="base_smoothing_penalty" value="16.0" /></label>
+        <label>MCMC draws <input type="number" step="1" name="mcmc_draws" value="20" /></label>
+        <label>Dense points <input type="number" step="1" name="dense_points" value="100" /></label>
+        <label>Assay CV <input type="number" step="any" name="assay_cv" value="0.10" /></label>
+      </fieldset>
+      <button type="submit">Run morphometry</button>
+    </form>
+    <div id="morphometry-chart"></div>
+    <div id="morphometry-tables"></div>
+  </main>
+
+  <main id="panel-fim" class="tab-panel" hidden>
+    <h2 tabindex="-1">FIM Compartmental Analysis</h2>
+    <form id="fim-form" class="column-form">
+      <fieldset>
+        <legend>Columns</legend>
+        <label>Subject ID <select name="id" data-role="id"></select></label>
+        <label>Time <select name="time" data-role="time"></select></label>
+        <label>Concentration <select name="concentration" data-role="concentration"></select></label>
+        <label>Dose <select name="dose" data-role="dose"></select></label>
+        <label>Route <select name="route" data-role="route"></select></label>
+      </fieldset>
+      <fieldset>
+        <legend>Mode</legend>
+        <label>
+          <select name="mode">
+            <option value="cohort">cohort</option>
+            <option value="profile">profile</option>
+            <option value="initial_estimates">initial_estimates</option>
+          </select>
+        </label>
+      </fieldset>
+      <button type="submit">Run FIM analysis</button>
+    </form>
+    <div id="fim-tables"></div>
+  </main>
+
+  <noscript>This app needs JavaScript enabled to run.</noscript>
+
+  <script src="api.js"></script>
+  <script src="tabs.js"></script>
+  <script src="profiles.js"></script>
+  <script src="codegen.js"></script>
+  <script src="morphometry.js"></script>
+  <script src="fim.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

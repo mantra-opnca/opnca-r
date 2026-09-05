@@ -1,5 +1,25 @@
 # opnca
 
+# opnca (development version)
+
+## New features
+
+* Add `check_data_format()`/`suggest_opnca_args()` to detect whether input
+  data follows ADaM PC/EX, NONMEM-style, or opnca-native column conventions
+  and report matches, gaps, and unit labels found (no automatic
+  transformation or unit conversion). Closes #2.
+* Add `opnca_app()`, a local `plumber2` + vanilla-JS/HTML app for browsing
+  loaded-dataset concentration-time profiles, generating `opnca()` call
+  code (including the full terminal-phase/`lambda_z` selection rule set,
+  not just Tmax exclusion) with a live results preview, and visualizing
+  cohort morphometry and FIM compartmental-analysis results. Closes #3.
+
+## Documentation
+
+* Add a data-format-conventions vignette
+  (`vignette("a08-data-format-conventions")`).
+* Add an interactive-app vignette (`vignette("a09-interactive-app")`).
+
 # opnca 0.1.0
 
 ## New features

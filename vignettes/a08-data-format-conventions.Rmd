@@ -1,0 +1,135 @@
+---
+title: "Data format conventions"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Data format conventions}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+```
+
+```{r setup}
+library(opnca)
+```
+
+CDISC ADaM PC (Pharmacokinetic Concentrations) and EX (Exposure) domains are
+a common starting point for these analyses, but not a universal one:
+independent labs working with animal data, or organizations that already
+work in a NONMEM-style layout, often hand `opnca()` something shaped
+differently from its own native column convention. `check_data_format()` and
+`suggest_opnca_args()` help bridge that gap - they check and suggest, they
+never transform. This package never renames a column, coerces a type, or
+converts a unit on your behalf; you always remain the one calling `opnca()`.
+
+## The three conventions
+
+| Role (opnca argument) | opnca-native | ADaM PC/EX | NONMEM-style |
+| :--- | :--- | :--- | :--- |
+| `id` | `USUBJID` | `USUBJID` | `ID` |
+| `time` | `ACTUAL_TIME` | `PCELTM` (or derived from `PCDTC`) | `TIME` |
+| `concentration` | `CONC` | `PCSTRESN` (unit in `PCSTRESU`) | `DV` |
+| `dose` | `DOSE` | `EXDOSE` (unit in `EXDOSU`) | `AMT` (on `EVID==1` rows only) |
+| `route` | `ROUTE` | `EXROUTE` | *(no standard column)* |
+| `nominal_time` | `NOMINAL_TIME` | `PCTPTNUM` | *(no standard column)* |
+| `infusion_duration` | `INF_DUR` | *(no standard column)* | `RATE` |
+| `lloq` | `LLOQ` | `PCLLOQ` | *(no standard column)* |
+| `blq` | `BLQ` | *(derive from `PCSTRESC`/`PCSTAT`)* | `BLQ` (non-standard addition) |
+| `missing` | `MISSING` | `PCSTAT` | `MDV` |
+| `excluded` | `EXCLUDED` | `PCREASND` | *(no standard column)* |
+
+This table mirrors the monorepo's `docs/guide/03_data_formats.md` and the
+three internal spec tables in `R/data_conventions.R`
+(`.opnca_native_spec()`/`.adam_pc_ex_spec()`/`.nonmem_spec()`) - if one
+changes, update the others too.
+
+## Checking an ADaM-shaped dataset
+
+```{r adam-example}
+adam_data <- data.frame(
+  USUBJID = c("S1", "S1", "S1"),
+  PCELTM = c(0, 1, 4),
+  PCSTRESN = c(0, 12.4, 3.1),
+  PCSTRESU = c("ng/mL", "ng/mL", "ng/mL"),
+  EXDOSE = c(100, 100, 100),
+  EXDOSU = c("mg", "mg", "mg"),
+  EXROUTE = c("ORAL", "ORAL", "ORAL"),
+  stringsAsFactors = FALSE
+)
+
+report <- check_data_format(adam_data)
+report
+```
+
+The report identifies the data as ADaM PC/EX, echoes the `ng/mL`/`mg` unit
+labels it found verbatim (no conversion), and flags known structural gaps -
+here, that ADaM has no single required elapsed-time column and no boolean
+BLQ column. `suggest_opnca_args()` turns the report into arguments for
+`opnca()`:
+
+```{r adam-suggest}
+args <- suggest_opnca_args(report)
+args
+fit <- do.call(opnca, c(list(data = adam_data, metrics = c("cmax", "auclast")), args))
+as.data.frame(fit)
+```
+
+## Checking a NONMEM-style dataset
+
+```{r nonmem-example}
+nonmem_data <- data.frame(
+  ID = c(1, 1, 1),
+  TIME = c(0, 1, 4),
+  DV = c(0, 12.4, 3.1),
+  AMT = c(100, NA, NA),
+  EVID = c(1, 0, 0),
+  MDV = c(1, 0, 0),
+  stringsAsFactors = FALSE
+)
+
+nonmem_report <- check_data_format(nonmem_data)
+nonmem_report
+```
+
+The report's issues call out two structural gaps this package will not
+paper over for you:
+
+* `AMT` is recorded on the `EVID == 1` dosing-event row only, while `opnca()`
+  expects a dose value present on every observation row. A typical fix,
+  performed by you before calling `opnca()`:
+
+  ```{r nonmem-fix-dose}
+  nonmem_data$DOSE <- nonmem_data$AMT[nonmem_data$EVID == 1][1]
+  nonmem_data <- nonmem_data[nonmem_data$EVID == 0, ]
+  ```
+
+* NONMEM-style datasets have no standard route column at all - one must be
+  supplied separately (here, a single-route study, so a literal value is
+  enough):
+
+  ```{r nonmem-fix-route}
+  nonmem_data$ROUTE <- "extravascular"
+  ```
+
+With those two user-authored fixes in place, the suggested arguments (minus
+`dose`/`route`, which now need the new column names spliced in by hand) work
+as expected:
+
+```{r nonmem-suggest}
+args <- suggest_opnca_args(check_data_format(nonmem_data, standard = "nonmem"))
+args$dose <- "DOSE"
+args$route <- "ROUTE"
+fit <- do.call(opnca, c(list(data = nonmem_data, metrics = c("cmax", "auclast")), args))
+as.data.frame(fit)
+```
+
+## Units are reported, not converted
+
+> `check_data_format()`'s `units` table always echoes whatever unit label a
+> dataset carries (`PCSTRESU`, `EXDOSU`, ...) verbatim. It never attempts to
+> parse or convert between units (e.g. `ng/mL` to `mg/L`) - if your data mixes
+> units across subjects or occasions, that's something to resolve before
+> calling `opnca()`, and this function will only ever tell you what label it
+> found, not fix it for you.

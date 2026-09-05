@@ -15,9 +15,17 @@ SystemRequirements: Cargo (Rust's package manager), rustc >= 1.65.0, xz
 Depends:
     R (>= 4.2)
 Suggests:
+    httpuv,
+    httr2,
+    jsonlite,
     knitr,
+    plumber2 (>= 0.2.0),
+    processx,
+    R6,
+    reqres,
     rmarkdown,
-    testthat (>= 3.0.0)
+    testthat (>= 3.2.0),
+    withr
 Config/roxygen2/version: 8.1.0
 Config/testthat/edition: 3
 VignetteBuilder: knitr

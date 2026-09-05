@@ -1,0 +1,11 @@
+{
+  "name": "opnca-app-e2e",
+  "private": true,
+  "description": "Playwright end-to-end tests for opnca_app() (opnca-r issue #3). Not part of the R package itself (see .Rbuildignore) - a Node-only dev/test tool, not a build dependency of the app it tests (inst/www stays hand-written, no bundler).",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.48.0"
+  }
+}
