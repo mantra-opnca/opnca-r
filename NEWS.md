@@ -1,6 +1,6 @@
 # opnca
 
-# opnca (development version)
+# opnca 0.2.0
 
 ## New features
 
@@ -83,8 +83,6 @@
     these panels generate code for) failed with "unused argument
     (alist())". Argument lines are now joined with `,\n` instead of each
     carrying its own trailing comma.
-
-# opnca 0.2.0
 
 ## New features
 
