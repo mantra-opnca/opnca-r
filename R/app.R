@@ -23,10 +23,10 @@
 #'
 #' Wraps the background `processx` server process.
 #'
-#' @importFrom R6 R6Class
 #' @importFrom utils browseURL tail
 #' @export
-OpncaAppSession <- R6::R6Class(
+OpncaAppSession <- if (requireNamespace("R6", quietly = TRUE)) {
+  R6::R6Class(
   "opnca_app_session",
   public = list(
     #' @description Create a session. Not normally called directly; use
@@ -97,7 +97,10 @@ OpncaAppSession <- R6::R6Class(
     host_ = NULL,
     port_ = NULL
   )
-)
+  )
+} else {
+  NULL
+}
 
 #' Launch the local opnca interactive app
 #'
