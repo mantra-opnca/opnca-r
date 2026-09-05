@@ -2,9 +2,12 @@
 % Please edit documentation in R/data_conventions.R
 \name{check_data_format}
 \alias{check_data_format}
+\alias{print.opnca_format_report}
 \title{Check whether input data follows a recognized column-naming convention}
 \usage{
 check_data_format(data, standard = c("auto", "opnca", "adam", "nonmem"))
+
+\method{print}{opnca_format_report}(x, ...)
 }
 \arguments{
 \item{data}{A data frame to inspect.}
@@ -12,6 +15,10 @@ check_data_format(data, standard = c("auto", "opnca", "adam", "nonmem"))
 \item{standard}{One of \code{"auto"} (default, detect the best-matching
 convention), \code{"opnca"}, \code{"adam"}, or \code{"nonmem"} to check against a
 specific convention explicitly.}
+
+\item{x}{An \code{opnca_format_report} object.}
+
+\item{...}{Passed to \code{print()}; currently unused.}
 }
 \value{
 An \code{opnca_format_report} object: a list with \code{standard_detected}

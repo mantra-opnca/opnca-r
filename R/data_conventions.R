@@ -394,7 +394,11 @@ suggest_opnca_args <- function(report) {
   args
 }
 
+#' @rdname check_data_format
+#' @param x An `opnca_format_report` object.
+#' @param ... Passed to `print()`; currently unused.
 #' @export
+#' @method print opnca_format_report
 print.opnca_format_report <- function(x, ...) {
   cat("<opnca_format_report>\n")
   cat("Detected standard: ", if (is.na(x$standard_detected)) "ambiguous/unknown" else x$standard_detected, "\n\n", sep = "")
