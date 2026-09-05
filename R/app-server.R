@@ -1,15 +1,16 @@
 # The plumber2 API for opnca_app() (opnca-r issue #3). Route handlers are
 # thin: each one validates input, then makes exactly one call into an
 # existing exported opnca function (check_data_format(), opnca_morphometry(),
-# opnca_fim()) - no reimplemented computation, matching this package's
-# established "exactly one call per invocation" discipline. `/dataset/
-# profiles` is the one route that makes no such call at all: it is a plain
-# passthrough of already-loaded tabular data, since a concentration-time
-# profile plot needs no live compute (opnca-r issue #3's own framing).
+# opnca_fim(), screen_outliers()) - no reimplemented computation, matching
+# this package's established "exactly one call per invocation" discipline.
+# `/dataset/profiles` is the one route that makes no such call at all: it is
+# a plain passthrough of already-loaded tabular data, since a
+# concentration-time profile plot needs no live compute (opnca-r issue #3's
+# own framing).
 #
 # Deliberately out of v1 scope (see vignette("a09-interactive-app")): a
-# live-run route for opnca() itself, and any bioequivalence/outlier/
-# sampling-design visualization.
+# live-run route for opnca() itself, and any bioequivalence or
+# sampling-design visualization (outlier screening was added in issue #5).
 
 `%||%` <- function(x, default) if (is.null(x) || (is.character(x) && length(x) == 1L && !nzchar(x))) default else x
 
@@ -29,6 +30,7 @@
 .opnca_app_demo_datasets <- function() {
   list(
     "theoph_sample.csv" = "Theophylline (oral, single dose)",
+    "theoph_full.csv" = "Theophylline (oral, all subjects)",
     "cohort_sample.csv" = "Synthetic cohort (mixed profiles)"
   )
 }
@@ -134,8 +136,10 @@
 .opnca_app_morphometry_defaults <- function() {
   list(
     id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "DOSE", route = "ROUTE",
+    nominal_time = NULL, infusion_duration = NULL, lloq = NULL, blq = NULL, missing = NULL, excluded = NULL,
     base_smoothing_penalty = 16.0, cohort_feature_relaxation = 0.85, correlation_length_scale = 0.20,
     prior_smoothing_scale = 0.10, mcmc_step_size = 0.12, mcmc_draws = 20L, assay_cv = 0.10,
+    spike_z_threshold = 3.5, cohort_evidence_threshold = 0.20, blq_penalty_weight = 1.0,
     dense_points = 100L
   )
 }
@@ -164,14 +168,15 @@
 }
 
 # Runs a full opnca() calculation - the "Preview results" action in the
-# Code Generator panel - so a user can see real output for the exact
+# NCA tab - so a user can see real output for the exact
 # options the generated code would use, not just the code text. Still
 # exactly one call into opnca(), matching this package's own discipline.
 .opnca_app_run_calculate <- function(data, body) {
   body <- body %||% list()
 
   col_args <- .opnca_app_merge_args(.opnca_app_calculate_column_defaults(), body)
-  missing_cols <- .opnca_app_missing_columns(data, unlist(col_args, use.names = FALSE))
+  excluded_col <- body$excluded
+  missing_cols <- .opnca_app_missing_columns(data, c(unlist(col_args, use.names = FALSE), excluded_col))
   if (length(missing_cols) > 0) {
     stop(paste0("Column(s) not found in the loaded dataset: ", paste(missing_cols, collapse = ", ")), call. = FALSE)
   }
@@ -196,6 +201,7 @@
     data,
     id = col_args$id, time = col_args$time, concentration = col_args$concentration,
     dose = col_args$dose, route = col_args$route,
+    excluded = if (is.null(excluded_col) || !nzchar(excluded_col)) NULL else excluded_col,
     metrics = metrics, engine = engine, model = blq_model(blq_method),
     terminal = do.call(terminal_rules, terminal_args)
   )
@@ -209,9 +215,43 @@
 .opnca_app_fim_defaults <- function() {
   list(
     id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "DOSE", route = "ROUTE",
-    mode = "cohort", error_model = "lognormal", sigma = 0.10, max_iterations = 25L, min_coverage = 0.80,
-    target_model = NULL
+    infusion_duration = NULL, lloq = NULL, excluded_col = NULL,
+    mode = "cohort", error_model = "lognormal", sigma = 0.10, sigma_add = 0.0, sigma_prop = 0.0,
+    target_model = NULL, max_iterations = 25L, tolerance = 1e-4, min_coverage = 0.80, delta_gic = 2.0,
+    iiv_min_subjects = 6L, iiv_alpha = 0.05, iiv_min_i_squared = 25.0, iiv_min_variability = 10.0,
+    export_ie = TRUE
   )
+}
+
+.opnca_app_outliers_defaults <- function() {
+  list(
+    id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "DOSE", route = "ROUTE",
+    lloq_col = NULL, blq_col = NULL, missing_col = NULL, excluded_col = NULL,
+    scale = "identity", trajectory_quantile = 0.90, metrics = c("auclast", "cmax"),
+    run_observation = TRUE, run_trajectory = TRUE, run_metric = TRUE,
+    loto_sensitivity = TRUE, bias_sensitivity = TRUE, engine = "tensor"
+  )
+}
+
+# point_outlier_rules()'s own defaults - kept separate from
+# .opnca_app_outliers_defaults() because each of these six fields is
+# independently nullable (an empty value disables just that one rule, per
+# point_outlier_rules()'s own contract), which .opnca_app_merge_args()'s
+# type-preserving coercion isn't built for.
+.opnca_app_outlier_rule_defaults <- function() {
+  list(zscore = 3.0, mad = 3.0, iqr = 1.5, dixon_alpha = 0.05, grubbs_alpha = 0.05, max_curvature = 50.0)
+}
+
+.opnca_app_build_outlier_rules <- function(body) {
+  body <- body %||% list()
+  values <- .opnca_app_outlier_rule_defaults()
+  for (key in names(values)) {
+    if (key %in% names(body)) {
+      value <- body[[key]]
+      values[[key]] <- if (is.null(value) || (is.character(value) && !nzchar(value))) NULL else as.double(value)
+    }
+  }
+  do.call(point_outlier_rules, values)
 }
 
 # Merge a caller-supplied JSON body over a defaults list, keeping the
@@ -356,6 +396,79 @@
   .opnca_ok_envelope(list(profiles = .opnca_app_profile_records(data, id_col, time_col, conc_col, dose_col, route_col)))
 }
 
+# The synthetic boolean column the Outliers tab's "Apply exclusions"
+# writes flagged points/profiles into, so a later NCA/Morphometry/FIM run
+# can exclude the same rows via each function's own `excluded`/
+# `excluded_col` parameter - opnca-r issue #5's own follow-up ask, letting
+# a screening result actually feed forward into the other tabs rather than
+# only ever being read. Fixed name rather than user-configurable: every
+# tab's "Excluded" column selector already auto-guesses this exact name
+# (see app.js's guessColumnForRole()), so applying once in Outliers is
+# immediately visible everywhere else without extra clicks. If the loaded
+# dataset already has a real column with this exact name, it is reused
+# (and its existing values are preserved) rather than silently overwritten
+# with a fresh all-FALSE column.
+.opnca_app_exclusion_column_name <- function() "OPNCA_EXCLUDED"
+
+.opnca_route_dataset_exclude <- function(request, response, body, port, dataset_env) {
+  .opnca_route_validate_host(request, port)
+  missing_dataset <- .opnca_app_require_dataset(dataset_env)
+  if (!is.null(missing_dataset)) {
+    response$status <- 404L
+    return(missing_dataset)
+  }
+
+  data <- dataset_env$data
+  body <- body %||% list()
+  col <- .opnca_app_exclusion_column_name()
+
+  if (isTRUE(body$clear)) {
+    data[[col]] <- NULL
+    dataset_env$data <- data
+    return(.opnca_ok_envelope(list(schema = .opnca_app_schema(data), excluded_count = 0L, column = col)))
+  }
+
+  id_col <- body$id %||% "USUBJID"
+  time_col <- body$time
+  missing_cols <- .opnca_app_missing_columns(data, c(id_col, time_col))
+  if (length(missing_cols) > 0) {
+    response$status <- 400L
+    return(.opnca_error_envelope(
+      "UNKNOWN_COLUMN",
+      paste0("Column(s) not found in the loaded dataset: ", paste(missing_cols, collapse = ", "))
+    ))
+  }
+
+  if (is.null(data[[col]])) {
+    data[[col]] <- FALSE
+  }
+  data[[col]] <- as.logical(data[[col]])
+  data[[col]][is.na(data[[col]])] <- FALSE
+
+  # Parallel `point_ids`/`point_times` vectors, not an array of `{id, time}`
+  # objects: reqres/jsonlite's default JSON body parsing auto-simplifies a
+  # JSON array of same-shaped objects into a data.frame, not a list of
+  # named lists, so `point$id`/`point$time` would silently break (a 500)
+  # the moment a real HTTP request round-trip was involved - confirmed by
+  # reproducing that exact failure before switching to this shape.
+  point_ids <- body$point_ids %||% character(0)
+  point_times <- body$point_times %||% numeric(0)
+  if (length(point_ids) > 0 && !is.null(time_col) && nzchar(time_col)) {
+    for (i in seq_along(point_ids)) {
+      match_rows <- data[[id_col]] == point_ids[[i]] & abs(data[[time_col]] - as.double(point_times[[i]])) < 1e-9
+      data[[col]][match_rows] <- TRUE
+    }
+  }
+
+  profiles <- body$profiles %||% list()
+  if (length(profiles) > 0) {
+    data[[col]][data[[id_col]] %in% unlist(profiles)] <- TRUE
+  }
+
+  dataset_env$data <- data
+  .opnca_ok_envelope(list(schema = .opnca_app_schema(data), excluded_count = sum(data[[col]]), column = col))
+}
+
 .opnca_route_analysis_calculate <- function(request, response, body, port, dataset_env) {
   .opnca_route_validate_host(request, port)
   missing_dataset <- .opnca_app_require_dataset(dataset_env)
@@ -383,7 +496,10 @@
 
   data <- dataset_env$data
   args <- .opnca_app_merge_args(.opnca_app_morphometry_defaults(), body %||% list())
-  missing_cols <- .opnca_app_missing_columns(data, c(args$id, args$time, args$concentration, args$dose, args$route))
+  missing_cols <- .opnca_app_missing_columns(data, c(
+    args$id, args$time, args$concentration, args$dose, args$route,
+    args$nominal_time, args$infusion_duration, args$lloq, args$blq, args$missing, args$excluded
+  ))
   if (length(missing_cols) > 0) {
     response$status <- 400L
     return(.opnca_error_envelope(
@@ -415,13 +531,44 @@
 
   data <- dataset_env$data
   args <- .opnca_app_merge_args(.opnca_app_fim_defaults(), body %||% list())
-  missing_cols <- .opnca_app_missing_columns(data, c(args$id, args$time, args$concentration, args$dose, args$route))
+  missing_cols <- .opnca_app_missing_columns(
+    data, c(args$id, args$time, args$concentration, args$dose, args$route,
+            args$infusion_duration, args$lloq, args$excluded_col)
+  )
   if (length(missing_cols) > 0) {
     response$status <- 400L
     return(.opnca_error_envelope(
       "UNKNOWN_COLUMN",
       paste0("Column(s) not found in the loaded dataset: ", paste(missing_cols, collapse = ", "))
     ))
+  }
+
+  # opnca_fim() itself has no excluded-observation concept (unlike opnca()/
+  # opnca_morphometry()'s native `excluded`/`excluded_col` mask) - dropping
+  # excluded rows here, before they ever reach opnca_fim(), is this app's
+  # own equivalent: it lets outliers applied from the Outliers tab (see
+  # .opnca_route_dataset_exclude) actually change what FIM fits, without
+  # needing a new opnca_fim()/rust_fim() parameter.
+  excluded_col <- args$excluded_col
+  args$excluded_col <- NULL
+  if (!is.null(excluded_col) && nzchar(excluded_col)) {
+    excluded_values <- as.logical(data[[excluded_col]])
+    keep_rows <- is.na(excluded_values) | !excluded_values
+    data <- data[keep_rows, , drop = FALSE]
+  }
+
+  # `mode = "profile"` always analyzes whichever subject is first in row
+  # order (opnca_fim()/rust_fim() have no per-call "which profile" argument)
+  # - the app instead lets the caller narrow `data` down to one subject's
+  # rows first, via an id value the frontend's profile selector supplies.
+  profile_id <- (body %||% list())$profile_id
+  if (identical(args$mode, "profile") && !is.null(profile_id) && nzchar(profile_id)) {
+    subset_rows <- data[[args$id]] == profile_id
+    if (!any(subset_rows, na.rm = TRUE)) {
+      response$status <- 400L
+      return(.opnca_error_envelope("UNKNOWN_PROFILE", paste0("Profile not found: ", profile_id)))
+    }
+    data <- data[subset_rows, , drop = FALSE]
   }
 
   result <- tryCatch(do.call(opnca_fim, c(list(data = data), args)), error = function(e) e)
@@ -431,6 +578,43 @@
   }
 
   .opnca_ok_envelope(unclass(result))
+}
+
+.opnca_route_analysis_outliers <- function(request, response, body, port, dataset_env) {
+  .opnca_route_validate_host(request, port)
+  missing_dataset <- .opnca_app_require_dataset(dataset_env)
+  if (!is.null(missing_dataset)) {
+    response$status <- 404L
+    return(missing_dataset)
+  }
+
+  data <- dataset_env$data
+  args <- .opnca_app_merge_args(.opnca_app_outliers_defaults(), body %||% list())
+  required_cols <- c(args$id, args$time, args$concentration, args$dose, args$route,
+                      args$lloq_col, args$blq_col, args$missing_col, args$excluded_col)
+  missing_cols <- .opnca_app_missing_columns(data, required_cols)
+  if (length(missing_cols) > 0) {
+    response$status <- 400L
+    return(.opnca_error_envelope(
+      "UNKNOWN_COLUMN",
+      paste0("Column(s) not found in the loaded dataset: ", paste(missing_cols, collapse = ", "))
+    ))
+  }
+
+  args$rules <- .opnca_app_build_outlier_rules(body)
+  result <- tryCatch(do.call(screen_outliers, c(list(data = data), args)), error = function(e) e)
+  if (inherits(result, "error")) {
+    response$status <- 422L
+    return(.opnca_error_envelope("ANALYSIS_FAILED", conditionMessage(result)))
+  }
+
+  .opnca_ok_envelope(list(
+    observation_outliers = result$observation_outliers,
+    trajectory_outliers = result$trajectory_outliers,
+    metric_outliers = result$metric_outliers,
+    sensitivity_leverage = result$sensitivity_leverage,
+    bias_sensitivity = result$bias_sensitivity
+  ))
 }
 
 #' Build the plumber2 API used by opnca_app()
@@ -472,6 +656,9 @@
     plumber2::api_get("/api/v1/dataset/profiles", function(request, response) {
       .opnca_route_dataset_profiles(request, response, port, dataset_env)
     }) |>
+    plumber2::api_post("/api/v1/dataset/exclude", function(request, response, body) {
+      .opnca_route_dataset_exclude(request, response, body, port, dataset_env)
+    }) |>
     plumber2::api_post("/api/v1/analysis/calculate", function(request, response, body) {
       .opnca_route_analysis_calculate(request, response, body, port, dataset_env)
     }) |>
@@ -480,5 +667,8 @@
     }) |>
     plumber2::api_post("/api/v1/analysis/fim", function(request, response, body) {
       .opnca_route_analysis_fim(request, response, body, port, dataset_env)
+    }) |>
+    plumber2::api_post("/api/v1/analysis/outliers", function(request, response, body) {
+      .opnca_route_analysis_outliers(request, response, body, port, dataset_env)
     })
 }

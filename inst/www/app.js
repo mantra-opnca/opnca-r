@@ -9,9 +9,34 @@
 
   function setStatus(message, isError) {
     statusEl.textContent = message;
-    statusEl.style.color = isError ? "#a3242a" : "";
+    statusEl.classList.toggle("status-error", !!isError);
   }
   window.opncaSetStatus = setStatus;
+
+  // Shared button "in flight" state (opnca-r issue #5 aesthetics pass):
+  // disables the button and shows a small inline spinner while its request
+  // is pending, so a multi-second Morphometry/FIM call doesn't look like
+  // nothing happened. Restores the button's original label when done.
+  function setBusy(button, isBusy) {
+    if (!button) {
+      return;
+    }
+    if (isBusy) {
+      if (!button.dataset.opncaLabel) {
+        button.dataset.opncaLabel = button.textContent;
+      }
+      button.disabled = true;
+      button.classList.add("busy");
+      button.textContent = button.dataset.opncaLabel;
+    } else {
+      button.disabled = false;
+      button.classList.remove("busy");
+      if (button.dataset.opncaLabel) {
+        button.textContent = button.dataset.opncaLabel;
+      }
+    }
+  }
+  window.opncaSetBusy = setBusy;
 
   function guessColumnForRole(role, columns) {
     var candidates = {
@@ -19,7 +44,13 @@
       time: ["ACTUAL_TIME", "TIME"],
       concentration: ["CONC", "DV"],
       dose: ["DOSE", "AMT"],
-      route: ["ROUTE"]
+      route: ["ROUTE"],
+      // OPNCA_EXCLUDED is the synthetic column the Outliers tab's "Apply
+      // exclusions" writes into (see outliers.js) - guessing it here means
+      // every other tab's own "Excluded" column selector picks it up
+      // automatically the next time the schema refreshes, with no need to
+      // re-pick it by hand in each tab.
+      excluded: ["OPNCA_EXCLUDED", "EXCLUDED"]
     }[role] || [];
     for (var i = 0; i < candidates.length; i++) {
       if (columns.indexOf(candidates[i]) !== -1) {

@@ -1689,6 +1689,9 @@ fn rust_screen_outliers(
     max_curvature: Nullable<f64>,
     trajectory_quantile: f64,
     metrics: Strings,
+    run_observation: bool,
+    run_trajectory: bool,
+    run_metric: bool,
     loto_sensitivity: bool,
     bias_sensitivity: bool,
     engine: &str,
@@ -1722,157 +1725,174 @@ fn rust_screen_outliers(
     };
     let rules = opnca_io::outliers::build_point_rules(&rule_config);
 
-    // 1. Observation outliers
-    let obs_rep = match engine {
-        "reference" => opnca_reference_engine::outliers::screen_observation_outliers_reference(
-            &batch,
-            &rules,
-            outlier_scale,
-        ),
-        _ => opnca_tensor_engine::outliers::screen_observation_outliers(
-            &batch,
-            &rules,
-            outlier_scale,
-        )
-        .map_err(|e| Error::from(e.to_string()))?,
-    };
-
-    let mut trg_pid = Vec::new();
-    let mut trg_time = Vec::new();
-    let mut trg_conc = Vec::new();
-    let mut trg_rule = Vec::new();
-    let mut trg_stat = Vec::new();
-    let mut trg_thresh = Vec::new();
-
-    for trg in &obs_rep.triggers {
-        trg_pid.push(trg.profile_id.0.clone());
-        trg_time.push(trg.actual_time);
-        trg_conc.push(trg.concentration);
-        trg_rule.push(trg.rule.clone());
-        trg_stat.push(trg.test_statistic);
-        trg_thresh.push(trg.threshold);
-    }
-
-    let obs_list = List::from_names_and_values(
-        [
-            "profile_id",
-            "actual_time",
-            "concentration",
-            "rule",
-            "test_statistic",
-            "threshold",
-        ],
-        [
-            Robj::from(trg_pid),
-            Robj::from(trg_time),
-            Robj::from(trg_conc),
-            Robj::from(trg_rule),
-            Robj::from(trg_stat),
-            Robj::from(trg_thresh),
-        ],
-    )?;
-
-    // 2. Trajectory outliers
-    let traj_rep = match engine {
-        "reference" => opnca_reference_engine::outliers::detect_trajectory_outliers_reference(
-            &batch,
-            trajectory_quantile,
-            outlier_scale,
-        )
-        .map_err(|e| Error::from(e.to_string()))?,
-        _ => opnca_tensor_engine::outliers::detect_trajectory_outliers(
-            &batch,
-            trajectory_quantile,
-            outlier_scale,
-        )
-        .map_err(|e| Error::from(e.to_string()))?,
-    };
-
-    let mut traj_pid = Vec::new();
-    let mut traj_dist = Vec::new();
-    let mut traj_flag = Vec::new();
-    let mut traj_loto = Vec::new();
-
-    for (i, pid) in batch.metadata.profile_ids.iter().enumerate() {
-        traj_pid.push(pid.0.clone());
-        traj_dist.push(traj_rep.mahalanobis_distance.get(i).copied().unwrap_or(0.0));
-        traj_flag.push(traj_rep.flagged_profiles.get(i).copied().unwrap_or(false));
-        traj_loto.push(traj_rep.max_loto_auc_swing.get(i).copied().unwrap_or(0.0));
-    }
-
-    let traj_list = List::from_names_and_values(
-        [
-            "profile_id",
-            "mahalanobis_distance",
-            "flagged_trajectory",
-            "max_loto_auc_swing",
-        ],
-        [
-            Robj::from(traj_pid),
-            Robj::from(traj_dist),
-            Robj::from(traj_flag),
-            Robj::from(traj_loto),
-        ],
-    )?;
-
-    // 3. Metric outliers
-    let parsed_metrics = parse_metrics(&to_string_vec(&metrics))?;
-    let mut m_metric = Vec::new();
-    let mut m_pid = Vec::new();
-    let mut m_val = Vec::new();
-    let mut m_rule = Vec::new();
-    let mut m_stat = Vec::new();
-    let mut m_thresh = Vec::new();
-
-    for &m in &parsed_metrics {
-        let vals = compute_profile_metric_values_r(&batch, m);
-        let rep = match engine {
-            "reference" => opnca_reference_engine::outliers::screen_metric_outliers_reference(
-                &vals,
-                &batch.metadata.profile_ids,
-                m,
+    // 1. Observation outliers - skippable via run_observation (opnca-r issue
+    // #5 follow-up: a user only wanting one tier's screening shouldn't pay
+    // for, or be blocked by, the others - e.g. trajectory screening's own
+    // minimum-profile-count requirement below).
+    let obs_list = if run_observation {
+        let obs_rep = match engine {
+            "reference" => opnca_reference_engine::outliers::screen_observation_outliers_reference(
+                &batch,
                 &rules,
                 outlier_scale,
-            )
-            .map_err(|e| Error::from(e.to_string()))?,
-            _ => opnca_tensor_engine::outliers::screen_metric_outliers(
-                &vals,
-                &batch.metadata.profile_ids,
-                m,
+            ),
+            _ => opnca_tensor_engine::outliers::screen_observation_outliers(
+                &batch,
                 &rules,
                 outlier_scale,
             )
             .map_err(|e| Error::from(e.to_string()))?,
         };
-        let m_str = metric_id::token(rep.metric).to_string();
-        for trg in rep.triggers {
-            m_metric.push(m_str.clone());
-            m_pid.push(trg.profile_id.0);
-            m_val.push(trg.value);
-            m_rule.push(trg.rule);
-            m_stat.push(trg.test_statistic);
-            m_thresh.push(trg.threshold);
-        }
-    }
 
-    let metric_list = List::from_names_and_values(
-        [
-            "metric",
-            "profile_id",
-            "value",
-            "rule",
-            "test_statistic",
-            "threshold",
-        ],
-        [
-            Robj::from(m_metric),
-            Robj::from(m_pid),
-            Robj::from(m_val),
-            Robj::from(m_rule),
-            Robj::from(m_stat),
-            Robj::from(m_thresh),
-        ],
-    )?;
+        let mut trg_pid = Vec::new();
+        let mut trg_time = Vec::new();
+        let mut trg_conc = Vec::new();
+        let mut trg_rule = Vec::new();
+        let mut trg_stat = Vec::new();
+        let mut trg_thresh = Vec::new();
+
+        for trg in &obs_rep.triggers {
+            trg_pid.push(trg.profile_id.0.clone());
+            trg_time.push(trg.actual_time);
+            trg_conc.push(trg.concentration);
+            trg_rule.push(trg.rule.clone());
+            trg_stat.push(trg.test_statistic);
+            trg_thresh.push(trg.threshold);
+        }
+
+        List::from_names_and_values(
+            [
+                "profile_id",
+                "actual_time",
+                "concentration",
+                "rule",
+                "test_statistic",
+                "threshold",
+            ],
+            [
+                Robj::from(trg_pid),
+                Robj::from(trg_time),
+                Robj::from(trg_conc),
+                Robj::from(trg_rule),
+                Robj::from(trg_stat),
+                Robj::from(trg_thresh),
+            ],
+        )?
+    } else {
+        List::new(0)
+    };
+
+    // 2. Trajectory outliers - skippable via run_trajectory.
+    let traj_list = if run_trajectory {
+        let traj_rep = match engine {
+            "reference" => opnca_reference_engine::outliers::detect_trajectory_outliers_reference(
+                &batch,
+                trajectory_quantile,
+                outlier_scale,
+            )
+            .map_err(|e| Error::from(e.to_string()))?,
+            _ => opnca_tensor_engine::outliers::detect_trajectory_outliers(
+                &batch,
+                trajectory_quantile,
+                outlier_scale,
+            )
+            .map_err(|e| Error::from(e.to_string()))?,
+        };
+
+        let mut traj_pid = Vec::new();
+        let mut traj_dist = Vec::new();
+        let mut traj_flag = Vec::new();
+        let mut traj_loto = Vec::new();
+
+        for (i, pid) in batch.metadata.profile_ids.iter().enumerate() {
+            traj_pid.push(pid.0.clone());
+            traj_dist.push(traj_rep.mahalanobis_distance.get(i).copied().unwrap_or(0.0));
+            traj_flag.push(traj_rep.flagged_profiles.get(i).copied().unwrap_or(false));
+            traj_loto.push(traj_rep.max_loto_auc_swing.get(i).copied().unwrap_or(0.0));
+        }
+
+        List::from_names_and_values(
+            [
+                "profile_id",
+                "mahalanobis_distance",
+                "flagged_trajectory",
+                "max_loto_auc_swing",
+            ],
+            [
+                Robj::from(traj_pid),
+                Robj::from(traj_dist),
+                Robj::from(traj_flag),
+                Robj::from(traj_loto),
+            ],
+        )?
+    } else {
+        List::new(0)
+    };
+
+    // 3. Metric outliers - skippable via run_metric. `parsed_metrics` itself
+    // stays unconditional: tiers 4/5 below (loto_sensitivity/bias_sensitivity)
+    // read it independently of whether this tier's own list is built.
+    let parsed_metrics = parse_metrics(&to_string_vec(&metrics))?;
+    let metric_list = if run_metric {
+        let mut m_metric = Vec::new();
+        let mut m_pid = Vec::new();
+        let mut m_val = Vec::new();
+        let mut m_rule = Vec::new();
+        let mut m_stat = Vec::new();
+        let mut m_thresh = Vec::new();
+
+        for &m in &parsed_metrics {
+            let vals = compute_profile_metric_values_r(&batch, m);
+            let rep = match engine {
+                "reference" => opnca_reference_engine::outliers::screen_metric_outliers_reference(
+                    &vals,
+                    &batch.metadata.profile_ids,
+                    m,
+                    &rules,
+                    outlier_scale,
+                )
+                .map_err(|e| Error::from(e.to_string()))?,
+                _ => opnca_tensor_engine::outliers::screen_metric_outliers(
+                    &vals,
+                    &batch.metadata.profile_ids,
+                    m,
+                    &rules,
+                    outlier_scale,
+                )
+                .map_err(|e| Error::from(e.to_string()))?,
+            };
+            let m_str = metric_id::token(rep.metric).to_string();
+            for trg in rep.triggers {
+                m_metric.push(m_str.clone());
+                m_pid.push(trg.profile_id.0);
+                m_val.push(trg.value);
+                m_rule.push(trg.rule);
+                m_stat.push(trg.test_statistic);
+                m_thresh.push(trg.threshold);
+            }
+        }
+
+        List::from_names_and_values(
+            [
+                "metric",
+                "profile_id",
+                "value",
+                "rule",
+                "test_statistic",
+                "threshold",
+            ],
+            [
+                Robj::from(m_metric),
+                Robj::from(m_pid),
+                Robj::from(m_val),
+                Robj::from(m_rule),
+                Robj::from(m_stat),
+                Robj::from(m_thresh),
+            ],
+        )?
+    } else {
+        List::new(0)
+    };
 
     // 4. Sensitivity & LOTO
     let sensitivity_list = if loto_sensitivity {
@@ -4124,6 +4144,20 @@ fn rust_fim(
                 ],
             );
 
+            // Fitted-curve-vs-observed overlay for the app's FIM `profile`
+            // mode plot (opnca-r issue #5): a dense time grid across the
+            // observed span, evaluated through the winning fit's own
+            // PkManifoldModel - not a re-derivation, this is the same model
+            // `win` already carries its estimated parameters on.
+            let observed_time = profiles[0].times.clone();
+            let observed_concentration = profiles[0].concentrations.clone();
+            let t_max = observed_time.iter().cloned().fold(0.0_f64, f64::max);
+            let fitted_time: Vec<f64> = (0..=200).map(|i| t_max * (i as f64) / 200.0).collect();
+            let fitted_concentration = win
+                .model
+                .evaluate_concentrations(&fitted_time)
+                .map_err(|e| Error::from(e.to_string()))?;
+
             List::from_names_and_values(
                 [
                     "mode",
@@ -4135,6 +4169,10 @@ fn rust_fim(
                     "selection_rationale",
                     "ranked_candidates",
                     "parameter_estimates",
+                    "observed_time",
+                    "observed_concentration",
+                    "fitted_time",
+                    "fitted_concentration",
                 ],
                 [
                     Robj::from("profile"),
@@ -4146,6 +4184,10 @@ fn rust_fim(
                     Robj::from(report.selection_rationale),
                     ranked_list.into_robj(),
                     param_list.into_robj(),
+                    Robj::from(observed_time),
+                    Robj::from(observed_concentration),
+                    Robj::from(fitted_time),
+                    Robj::from(fitted_concentration),
                 ],
             )
         }

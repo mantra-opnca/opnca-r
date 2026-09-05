@@ -1,14 +1,19 @@
 // Concentration-time profile plot. Pure passthrough of already-loaded data
 // (no live compute) via GET /api/v1/dataset/profiles - matching this app's
-// framing that profile plots need no analysis to view.
+// framing that profile plots need no analysis to view. Uses the shared
+// profile selector (opnca-r issue #5 item 1/4) to step through individual
+// profiles in addition to the existing all-profiles overlay.
 (function () {
   var form = document.getElementById("profiles-column-form");
   var chartDiv = document.getElementById("profiles-chart");
   var tableToggle = document.getElementById("profiles-table-toggle");
   var tableWrapper = document.getElementById("profiles-table-wrapper");
+  var tableContainer = document.getElementById("profiles-table");
   var logToggle = document.getElementById("profiles-log-toggle");
+  var selectorContainer = document.getElementById("profiles-profile-selector");
   var lastProfiles = null;
   var logScale = false;
+  var selector = null;
 
   function groupById(profiles) {
     var byId = {};
@@ -22,8 +27,15 @@
     return byId;
   }
 
-  function renderChart(profiles) {
-    var byId = groupById(profiles);
+  function filteredProfiles(selectedId) {
+    if (!selectedId) {
+      return lastProfiles;
+    }
+    return lastProfiles.filter(function (row) { return row.id === selectedId; });
+  }
+
+  function renderChart(selectedId) {
+    var byId = groupById(filteredProfiles(selectedId));
     var traces = Object.keys(byId).map(function (id) {
       return { x: byId[id].x, y: byId[id].y, mode: "lines+markers", name: id, type: "scatter" };
     });
@@ -39,16 +51,13 @@
     );
   }
 
-  function renderTable(profiles) {
-    var thead = document.querySelector("#profiles-table thead");
-    var tbody = document.querySelector("#profiles-table tbody");
-    var columns = profiles.length > 0 ? Object.keys(profiles[0]) : [];
-    thead.innerHTML = "<tr>" + columns.map(function (c) { return "<th>" + c + "</th>"; }).join("") + "</tr>";
-    tbody.innerHTML = profiles
-      .map(function (row) {
-        return "<tr>" + columns.map(function (c) { return "<td>" + row[c] + "</td>"; }).join("") + "</tr>";
-      })
-      .join("");
+  function renderTable(selectedId) {
+    window.opncaTableRender.render(tableContainer, filteredProfiles(selectedId), { emptyMessage: "No points." });
+  }
+
+  function renderAll(selectedId) {
+    renderChart(selectedId);
+    renderTable(selectedId);
   }
 
   form.addEventListener("submit", async function (event) {
@@ -61,15 +70,34 @@
         params.set(key, value);
       }
     });
+    var submitButton = form.querySelector('button[type="submit"]');
     try {
+      window.opncaSetBusy(submitButton, true);
       window.opncaSetStatus("Loading profiles...");
       var data = await window.opncaApi.getJson("/api/v1/dataset/profiles?" + params.toString());
       lastProfiles = data.profiles;
-      renderChart(lastProfiles);
-      renderTable(lastProfiles);
+
+      var ids = Object.keys(groupById(lastProfiles));
+      selectorContainer.hidden = false;
+      if (!selector) {
+        selector = window.opncaProfileSelector.mount(selectorContainer, {
+          ids: ids,
+          includeAll: true,
+          allLabel: "All profiles",
+          onChange: function (selected) {
+            renderAll(selected);
+          }
+        });
+      } else {
+        selector.setIds(ids);
+      }
+
+      renderAll(selector.getSelected());
       window.opncaSetStatus("Loaded " + lastProfiles.length + " points.");
     } catch (err) {
       window.opncaSetStatus("Could not load profiles: " + err.message, true);
+    } finally {
+      window.opncaSetBusy(submitButton, false);
     }
   });
 

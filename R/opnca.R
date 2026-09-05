@@ -702,6 +702,11 @@ print.opnca_be <- function(x, ...) {
 #' @param rules An [point_outlier_rules()] object configuring statistical thresholds.
 #' @param trajectory_quantile Quantile threshold for trajectory Mahalanobis outlier detection (default 0.90).
 #' @param metrics Character vector of scalar metrics to screen (default `c("auclast", "cmax")`).
+#' @param run_observation Run Tier 1 observation-level point-rule screening (default `TRUE`).
+#' @param run_trajectory Run Tier 2 trajectory-level Mahalanobis screening (default `TRUE`).
+#'   Requires at least 3 profiles; set `FALSE` to screen a smaller cohort with only the
+#'   other tiers.
+#' @param run_metric Run Tier 3 scalar metric-outlier screening (default `TRUE`).
 #' @param loto_sensitivity Compute Leave-One-Timepoint-Out (LOTO) sensitivity and derivatives (default `TRUE`).
 #' @param bias_sensitivity Compute design-independent cohort geometric/arithmetic mean
 #'   bias-sensitivity per metric (default `TRUE`). Unlike
@@ -728,6 +733,9 @@ screen_outliers <- function(data,
                             rules = point_outlier_rules(),
                             trajectory_quantile = 0.90,
                             metrics = c("auclast", "cmax"),
+                            run_observation = TRUE,
+                            run_trajectory = TRUE,
+                            run_metric = TRUE,
                             loto_sensitivity = TRUE,
                             bias_sensitivity = TRUE,
                             engine = c("tensor", "reference")) {
@@ -756,6 +764,9 @@ screen_outliers <- function(data,
     max_curvature = rules$max_curvature,
     trajectory_quantile = as.double(trajectory_quantile),
     metrics = metrics,
+    run_observation = isTRUE(run_observation),
+    run_trajectory = isTRUE(run_trajectory),
+    run_metric = isTRUE(run_metric),
     loto_sensitivity = isTRUE(loto_sensitivity),
     bias_sensitivity = isTRUE(bias_sensitivity),
     engine = engine
@@ -1411,6 +1422,8 @@ print.opnca_metabolite <- function(x, ...) {
 #'     \item \code{cohort_parameters}: Data frame of population parameter typical values and IIV screening recommendations.
 #'     \item \code{subject_winners}: Data frame of per-subject winning model structures and diagnostics.
 #'     \item \code{initial_estimates}: List containing NONMEM `$THETA`, Monolix `[POPULATION]`, Pumas `@init`, and nlmixr2 `ini({})` syntax blocks.
+#'     \item \code{observed} (`mode = "profile"` only): Data frame of that profile's own observed `time`/`concentration` pairs.
+#'     \item \code{fitted_curve} (`mode = "profile"` only): Data frame of a dense `time`/`concentration` curve from the winning fit's own model, for plotting a fitted-curve-vs-observed overlay.
 #'   }
 #' @examples
 #' \donttest{
@@ -1508,6 +1521,16 @@ opnca_fim <- function(
   } else if (mode == "profile") {
     raw_res$ranked_candidates <- as.data.frame(raw_res$ranked_candidates, stringsAsFactors = FALSE)
     raw_res$parameter_estimates <- as.data.frame(raw_res$parameter_estimates, stringsAsFactors = FALSE)
+    raw_res$observed <- data.frame(
+      time = raw_res$observed_time, concentration = raw_res$observed_concentration
+    )
+    raw_res$fitted_curve <- data.frame(
+      time = raw_res$fitted_time, concentration = raw_res$fitted_concentration
+    )
+    raw_res$observed_time <- NULL
+    raw_res$observed_concentration <- NULL
+    raw_res$fitted_time <- NULL
+    raw_res$fitted_concentration <- NULL
   } else {
     raw_res$refined_parameters <- as.data.frame(raw_res$refined_parameters, stringsAsFactors = FALSE)
   }

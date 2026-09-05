@@ -22,9 +22,10 @@
 
   <nav class="tabs" aria-label="App sections">
     <button type="button" class="tab-button" data-tab="profiles" aria-selected="true">Profiles</button>
-    <button type="button" class="tab-button" data-tab="codegen" aria-selected="false">Code Generator</button>
+    <button type="button" class="tab-button" data-tab="codegen" aria-selected="false">NCA</button>
     <button type="button" class="tab-button" data-tab="morphometry" aria-selected="false">Morphometry</button>
     <button type="button" class="tab-button" data-tab="fim" aria-selected="false">FIM</button>
+    <button type="button" class="tab-button" data-tab="outliers" aria-selected="false">Outliers</button>
   </nav>
 
   <div id="status" role="status" aria-live="polite" class="status-region"></div>
@@ -44,14 +45,15 @@
       <button type="button" id="profiles-log-toggle" aria-pressed="false">Log scale</button>
       <button type="button" id="profiles-table-toggle" aria-pressed="false">View as table</button>
     </form>
+    <div id="profiles-profile-selector" class="profile-selector-mount" hidden></div>
     <div id="profiles-chart"></div>
     <div id="profiles-table-wrapper" hidden>
-      <table id="profiles-table"><thead></thead><tbody></tbody></table>
+      <div id="profiles-table" class="table-scroll"></div>
     </div>
   </main>
 
   <main id="panel-codegen" class="tab-panel" hidden>
-    <h2 tabindex="-1">Code Generator</h2>
+    <h2 tabindex="-1">NCA</h2>
     <p>Builds a copy-pasteable <code>opnca()</code> call from the dataset's
       columns and the options below. Building the code itself never calls
       the server - it is plain text templating in your browser. "Preview
@@ -67,39 +69,67 @@
         <label>Concentration <select name="concentration" data-role="concentration"></select></label>
         <label>Dose <select name="dose" data-role="dose"><option value="">(none)</option></select></label>
         <label>Route <select name="route" data-role="route"><option value="">(none)</option></select></label>
+        <label>Excluded (optional) <select name="excluded" data-role="excluded"><option value="">(none)</option></select></label>
       </fieldset>
       <fieldset>
         <legend>Metrics</legend>
-        <label><input type="checkbox" name="metric_cmax" checked /> Cmax</label>
-        <label><input type="checkbox" name="metric_tmax" checked /> Tmax</label>
-        <label><input type="checkbox" name="metric_cmin" /> Cmin</label>
-        <label><input type="checkbox" name="metric_tmin" /> Tmin</label>
-        <label><input type="checkbox" name="metric_clast" /> Clast</label>
-        <label><input type="checkbox" name="metric_tlast" /> Tlast</label>
-        <label><input type="checkbox" name="metric_auclast" checked /> AUClast</label>
-        <label><input type="checkbox" name="metric_auctau" /> AUCtau</label>
-        <label><input type="checkbox" name="metric_aumclast" /> AUMClast</label>
-        <label><input type="checkbox" name="metric_lambda_z" checked /> lambda_z</label>
-        <label><input type="checkbox" name="metric_half_life" checked /> Half-life</label>
-        <label><input type="checkbox" name="metric_aucinf_obs" /> AUCinf (obs)</label>
-        <label><input type="checkbox" name="metric_aucinf_pred" /> AUCinf (pred)</label>
-        <label><input type="checkbox" name="metric_pct_auc_extrapolated" /> % AUC extrapolated</label>
-        <label><input type="checkbox" name="metric_terminal_span" /> Terminal span</label>
-        <label><input type="checkbox" name="metric_number_terminal_half_lives" /> N terminal half-lives</label>
-        <label><input type="checkbox" name="metric_cl" /> CL</label>
-        <label><input type="checkbox" name="metric_vz" /> Vz</label>
-        <label><input type="checkbox" name="metric_cl_f" /> CL/F</label>
-        <label><input type="checkbox" name="metric_vz_f" /> Vz/F</label>
-        <label><input type="checkbox" name="metric_mrt_inf" /> MRTinf</label>
-        <label><input type="checkbox" name="metric_vss" /> Vss</label>
-        <label><input type="checkbox" name="metric_mrt_system" /> MRT (system)</label>
-        <label><input type="checkbox" name="metric_cavgss" /> Cavg,ss</label>
-        <label><input type="checkbox" name="metric_fluctuation_pct" /> Fluctuation %</label>
-        <label><input type="checkbox" name="metric_swing_pct" /> Swing %</label>
-        <label><input type="checkbox" name="metric_peak_trough_ratio" /> Peak/trough ratio</label>
-        <label><input type="checkbox" name="metric_racc_auc" /> Racc (AUC)</label>
-        <label><input type="checkbox" name="metric_cmax_dose_normalized" /> Cmax (dose-norm)</label>
-        <label><input type="checkbox" name="metric_auclast_dose_normalized" /> AUClast (dose-norm)</label>
+        <div class="param-groups">
+          <div class="param-group">
+            <h4>Exposure &amp; peak</h4>
+            <div class="param-group-grid">
+              <label><input type="checkbox" name="metric_cmax" checked /> Cmax</label>
+              <label><input type="checkbox" name="metric_tmax" checked /> Tmax</label>
+              <label><input type="checkbox" name="metric_cmin" /> Cmin</label>
+              <label><input type="checkbox" name="metric_tmin" /> Tmin</label>
+              <label><input type="checkbox" name="metric_clast" /> Clast</label>
+              <label><input type="checkbox" name="metric_tlast" /> Tlast</label>
+              <label><input type="checkbox" name="metric_auclast" checked /> AUClast</label>
+              <label><input type="checkbox" name="metric_auctau" /> AUCtau</label>
+              <label><input type="checkbox" name="metric_aumclast" /> AUMClast</label>
+            </div>
+          </div>
+          <div class="param-group">
+            <h4>Terminal phase</h4>
+            <div class="param-group-grid">
+              <label><input type="checkbox" name="metric_lambda_z" checked /> lambda_z</label>
+              <label><input type="checkbox" name="metric_half_life" checked /> Half-life</label>
+              <label><input type="checkbox" name="metric_aucinf_obs" /> AUCinf (obs)</label>
+              <label><input type="checkbox" name="metric_aucinf_pred" /> AUCinf (pred)</label>
+              <label><input type="checkbox" name="metric_pct_auc_extrapolated" /> % AUC extrapolated</label>
+              <label><input type="checkbox" name="metric_terminal_span" /> Terminal span</label>
+              <label><input type="checkbox" name="metric_number_terminal_half_lives" /> N terminal half-lives</label>
+            </div>
+          </div>
+          <div class="param-group">
+            <h4>Clearance &amp; volume</h4>
+            <div class="param-group-grid">
+              <label><input type="checkbox" name="metric_cl" /> CL</label>
+              <label><input type="checkbox" name="metric_vz" /> Vz</label>
+              <label><input type="checkbox" name="metric_cl_f" /> CL/F</label>
+              <label><input type="checkbox" name="metric_vz_f" /> Vz/F</label>
+              <label><input type="checkbox" name="metric_mrt_inf" /> MRTinf</label>
+              <label><input type="checkbox" name="metric_vss" /> Vss</label>
+              <label><input type="checkbox" name="metric_mrt_system" /> MRT (system)</label>
+            </div>
+          </div>
+          <div class="param-group">
+            <h4>Steady-state</h4>
+            <div class="param-group-grid">
+              <label><input type="checkbox" name="metric_cavgss" /> Cavg,ss</label>
+              <label><input type="checkbox" name="metric_fluctuation_pct" /> Fluctuation %</label>
+              <label><input type="checkbox" name="metric_swing_pct" /> Swing %</label>
+              <label><input type="checkbox" name="metric_peak_trough_ratio" /> Peak/trough ratio</label>
+              <label><input type="checkbox" name="metric_racc_auc" /> Racc (AUC)</label>
+            </div>
+          </div>
+          <div class="param-group">
+            <h4>Dose-normalized</h4>
+            <div class="param-group-grid">
+              <label><input type="checkbox" name="metric_cmax_dose_normalized" /> Cmax (dose-norm)</label>
+              <label><input type="checkbox" name="metric_auclast_dose_normalized" /> AUClast (dose-norm)</label>
+            </div>
+          </div>
+        </div>
       </fieldset>
       <fieldset>
         <legend>Options</legend>
@@ -136,7 +166,8 @@
     <pre id="codegen-output" aria-live="polite"></pre>
     <button type="button" id="codegen-copy">Copy to clipboard</button>
     <button type="button" id="codegen-preview">Preview results</button>
-    <div id="codegen-preview-wrapper"></div>
+    <div id="codegen-preview-profile-selector" class="profile-selector-mount" hidden></div>
+    <div id="codegen-preview-wrapper" class="table-scroll"></div>
   </main>
 
   <main id="panel-morphometry" class="tab-panel" hidden>
@@ -151,14 +182,39 @@
         <label>Route <select name="route" data-role="route"></select></label>
       </fieldset>
       <fieldset>
-        <legend>Tuning (defaults match opnca_morphometry())</legend>
-        <label>Base smoothing penalty <input type="number" step="any" name="base_smoothing_penalty" value="16.0" /></label>
-        <label>MCMC draws <input type="number" step="1" name="mcmc_draws" value="20" /></label>
-        <label>Dense points <input type="number" step="1" name="dense_points" value="100" /></label>
-        <label>Assay CV <input type="number" step="any" name="assay_cv" value="0.10" /></label>
+        <legend>Optional columns</legend>
+        <label>Nominal time <select name="nominal_time" data-role="nominal_time"><option value="">(none)</option></select></label>
+        <label>Infusion duration <select name="infusion_duration" data-role="infusion_duration"><option value="">(none)</option></select></label>
+        <label>LLOQ <select name="lloq" data-role="lloq"><option value="">(none)</option></select></label>
+        <label>BLQ <select name="blq" data-role="blq"><option value="">(none)</option></select></label>
+        <label>Missing <select name="missing" data-role="missing"><option value="">(none)</option></select></label>
+        <label>Excluded <select name="excluded" data-role="excluded"><option value="">(none)</option></select></label>
       </fieldset>
+      <fieldset>
+        <legend>Assay &amp; smoothing prior</legend>
+        <label>Assay CV <input type="number" step="any" min="0" name="assay_cv" value="0.10" /></label>
+        <label>Base smoothing penalty <input type="number" step="any" min="0" name="base_smoothing_penalty" value="16.0" /></label>
+        <label>Prior smoothing scale <input type="number" step="any" min="0" name="prior_smoothing_scale" value="0.10" /></label>
+        <label>Correlation length scale <input type="number" step="any" min="0" name="correlation_length_scale" value="0.20" /></label>
+        <label>BLQ penalty weight <input type="number" step="any" min="0" name="blq_penalty_weight" value="1.0" /></label>
+      </fieldset>
+      <fieldset>
+        <legend>Cohort feature detection</legend>
+        <label>Cohort feature relaxation <input type="number" step="any" min="0" max="1" name="cohort_feature_relaxation" value="0.85" /></label>
+        <label>Cohort evidence threshold <input type="number" step="any" min="0" name="cohort_evidence_threshold" value="0.20" /></label>
+        <label>Spike Z-score threshold <input type="number" step="any" min="0" name="spike_z_threshold" value="3.5" /></label>
+      </fieldset>
+      <fieldset>
+        <legend>MCMC &amp; output</legend>
+        <label>MCMC step size <input type="number" step="any" min="0" name="mcmc_step_size" value="0.12" /></label>
+        <label>MCMC draws <input type="number" step="1" min="1" name="mcmc_draws" value="20" /></label>
+        <label>Dense points <input type="number" step="1" min="2" name="dense_points" value="100" /></label>
+      </fieldset>
+      <pre id="morphometry-code-output" aria-live="polite"></pre>
+      <button type="button" id="morphometry-code-copy">Copy to clipboard</button>
       <button type="submit">Run morphometry</button>
     </form>
+    <div id="morphometry-profile-selector" class="profile-selector-mount" hidden></div>
     <div id="morphometry-chart"></div>
     <div id="morphometry-tables"></div>
   </main>
@@ -175,28 +231,168 @@
         <label>Route <select name="route" data-role="route"></select></label>
       </fieldset>
       <fieldset>
+        <legend>Optional columns</legend>
+        <label>Infusion duration <select name="infusion_duration" data-role="infusion_duration"><option value="">(none)</option></select></label>
+        <label>LLOQ <select name="lloq" data-role="lloq"><option value="">(none)</option></select></label>
+        <label>Excluded <select name="excluded_col" data-role="excluded"><option value="">(none)</option></select></label>
+        <p class="muted fieldset-note">opnca_fim() has no native excluded-observation concept; when set, excluded rows are dropped from the data before fitting.</p>
+      </fieldset>
+      <fieldset>
+        <legend>Residual error model</legend>
+        <label>Error model
+          <select name="error_model">
+            <option value="lognormal">lognormal</option>
+            <option value="additive">additive</option>
+            <option value="proportional">proportional</option>
+            <option value="combined">combined</option>
+          </select>
+        </label>
+        <label>Sigma (lognormal SD) <input type="number" step="any" min="0" name="sigma" value="0.10" /></label>
+        <label>Sigma, additive <input type="number" step="any" min="0" name="sigma_add" value="0.0" /></label>
+        <label>Sigma, proportional <input type="number" step="any" min="0" name="sigma_prop" value="0.0" /></label>
+        <p class="muted fieldset-note">Sigma applies under <code>lognormal</code>; the additive/proportional sigmas apply under <code>additive</code>/<code>proportional</code>/<code>combined</code>.</p>
+      </fieldset>
+      <fieldset>
+        <legend>Candidate search</legend>
+        <label>Target model (optional) <input type="text" name="target_model" placeholder="(search all candidates)" /></label>
+        <label>Max iterations <input type="number" step="1" min="1" name="max_iterations" value="25" /></label>
+        <label>Tolerance <input type="number" step="any" min="0" name="tolerance" value="0.0001" /></label>
+      </fieldset>
+      <fieldset>
+        <legend>Cohort IIV screening (<code>cohort</code> mode)</legend>
+        <label>Min. cohort coverage <input type="number" step="any" min="0" max="1" name="min_coverage" value="0.80" /></label>
+        <label>Delta-GIC margin <input type="number" step="any" min="0" name="delta_gic" value="2.0" /></label>
+        <label>Min. subjects for IIV <input type="number" step="1" min="1" name="iiv_min_subjects" value="6" /></label>
+        <label>Cochran's Q alpha <input type="number" step="any" min="0" max="1" name="iiv_alpha" value="0.05" /></label>
+        <label>Min. I&sup2; % for IIV <input type="number" step="any" min="0" max="100" name="iiv_min_i_squared" value="25.0" /></label>
+        <label>Min. practical CV % for IIV <input type="number" step="any" min="0" name="iiv_min_variability" value="10.0" /></label>
+      </fieldset>
+      <fieldset>
+        <legend>Initial estimates</legend>
+        <label><input type="checkbox" name="export_ie" checked /> Export NONMEM/Monolix/Pumas/nlmixr2 blocks</label>
+      </fieldset>
+      <fieldset>
         <legend>Mode</legend>
         <label>
-          <select name="mode">
+          <select name="mode" id="fim-mode-select">
             <option value="cohort">cohort</option>
             <option value="profile">profile</option>
             <option value="initial_estimates">initial_estimates</option>
           </select>
         </label>
       </fieldset>
+      <div id="fim-profile-selector" class="profile-selector-mount" hidden></div>
+      <pre id="fim-code-output" aria-live="polite"></pre>
+      <button type="button" id="fim-code-copy">Copy to clipboard</button>
       <button type="submit">Run FIM analysis</button>
     </form>
+    <div id="fim-chart"></div>
     <div id="fim-tables"></div>
+  </main>
+
+  <main id="panel-outliers" class="tab-panel" hidden>
+    <h2 tabindex="-1">Outliers</h2>
+    <p>Runs <code>screen_outliers()</code>. Each tier below can be switched
+      off independently - e.g. a small cohort that can't support Tier 2's
+      3-profile minimum can still run Tier 1/3 screening alone rather than
+      erroring - and the settings each tier actually reads are grouped with
+      it (some, like the point-rule thresholds, are read by more than one
+      tier, so they're called out as shared rather than nested under just
+      one).</p>
+    <form id="outliers-form" class="column-form">
+      <fieldset>
+        <legend>Columns</legend>
+        <label>Subject ID <select name="id" data-role="id"></select></label>
+        <label>Time <select name="time" data-role="time"></select></label>
+        <label>Concentration <select name="concentration" data-role="concentration"></select></label>
+        <label>Dose <select name="dose" data-role="dose"></select></label>
+        <label>Route <select name="route" data-role="route"></select></label>
+      </fieldset>
+      <fieldset>
+        <legend>BLQ / missing / excluded (optional)</legend>
+        <label>LLOQ <select name="lloq_col" data-role="lloq"><option value="">(none)</option></select></label>
+        <label>BLQ <select name="blq_col" data-role="blq"><option value="">(none)</option></select></label>
+        <label>Missing <select name="missing_col" data-role="missing"><option value="">(none)</option></select></label>
+        <label>Excluded <select name="excluded_col" data-role="excluded"><option value="">(none)</option></select></label>
+      </fieldset>
+      <fieldset>
+        <legend>Tiers to run</legend>
+        <label><input type="checkbox" name="run_observation" checked /> Tier 1 - Observation-level point rules</label>
+        <label><input type="checkbox" name="run_trajectory" checked /> Tier 2 - Trajectory-level (whole-profile)</label>
+        <label><input type="checkbox" name="run_metric" checked /> Tier 3 - Scalar metric outliers</label>
+        <label><input type="checkbox" name="loto_sensitivity" checked /> Tier 4 - LOTO (leave-one-time-out) sensitivity</label>
+        <label><input type="checkbox" name="bias_sensitivity" checked /> Tier 5 - Cohort mean bias sensitivity</label>
+      </fieldset>
+      <fieldset>
+        <legend>Point-rule thresholds (Tiers 1 &amp; 3)</legend>
+        <label>Scale
+          <select name="scale">
+            <option value="identity">identity</option>
+            <option value="log">log</option>
+          </select>
+        </label>
+        <label>Z-score threshold <input type="number" step="any" min="0" name="zscore" value="3.0" placeholder="(disabled)" /></label>
+        <label>MAD threshold <input type="number" step="any" min="0" name="mad" value="3.0" placeholder="(disabled)" /></label>
+        <label>IQR multiplier <input type="number" step="any" min="0" name="iqr" value="1.5" placeholder="(disabled)" /></label>
+        <label>Dixon's Q alpha <input type="number" step="any" min="0" max="1" name="dixon_alpha" value="0.05" placeholder="(disabled)" /></label>
+        <label>Grubbs' alpha <input type="number" step="any" min="0" max="1" name="grubbs_alpha" value="0.05" placeholder="(disabled)" /></label>
+        <label>Max curvature (KineticCurvature) <input type="number" step="any" min="0" name="max_curvature" value="50.0" placeholder="(disabled)" /></label>
+        <p class="muted fieldset-note">Clear any threshold to disable just that one rule everywhere it's used, rather than a whole tier. Scale also applies to Tier 2.</p>
+      </fieldset>
+      <fieldset class="tier-fieldset" data-tier-toggle="run_trajectory">
+        <legend>Trajectory tuning (Tier 2 only)</legend>
+        <label>Trajectory quantile <input type="number" step="any" min="0" max="1" name="trajectory_quantile" value="0.90" /></label>
+        <p class="muted fieldset-note">Regularized Mahalanobis distance across whole profiles; requires at least 3 profiles.</p>
+      </fieldset>
+      <fieldset>
+        <legend>Metrics (Tiers 3, 4 &amp; 5)</legend>
+        <label><input type="checkbox" name="metric_auclast" value="auclast" checked /> AUClast</label>
+        <label><input type="checkbox" name="metric_cmax" value="cmax" checked /> Cmax</label>
+        <label><input type="checkbox" name="metric_tmax" value="tmax" /> Tmax</label>
+      </fieldset>
+      <fieldset>
+        <legend>Engine</legend>
+        <label>Engine
+          <select name="engine">
+            <option value="tensor">tensor</option>
+            <option value="reference">reference</option>
+          </select>
+        </label>
+      </fieldset>
+      <pre id="outliers-code-output" aria-live="polite"></pre>
+      <button type="button" id="outliers-code-copy">Copy to clipboard</button>
+      <button type="submit">Screen for outliers</button>
+    </form>
+    <div id="outliers-summary" class="muted"></div>
+    <div id="outliers-apply-section" hidden>
+      <h3>Apply to dataset</h3>
+      <p class="muted">Marks flagged rows in a shared <code>OPNCA_EXCLUDED</code> column on the
+        loaded dataset, which the NCA, Morphometry, and FIM tabs' own "Excluded" column picker
+        already auto-selects - so a screening result here can actually change what those tabs compute,
+        not just be read on its own.</p>
+      <button type="button" id="outliers-apply-observation">Exclude Tier 1 triggers</button>
+      <button type="button" id="outliers-apply-trajectory">Exclude Tier 2 flagged profiles</button>
+      <button type="button" id="outliers-apply-metric">Exclude Tier 3 flagged profiles</button>
+      <button type="button" id="outliers-clear-exclusions">Clear all applied exclusions</button>
+      <div id="outliers-apply-status" class="muted"></div>
+    </div>
+    <div id="outliers-profile-selector" class="profile-selector-mount" hidden></div>
+    <div id="outliers-chart"></div>
+    <div id="outliers-tables"></div>
   </main>
 
   <noscript>This app needs JavaScript enabled to run.</noscript>
 
   <script src="api.js"></script>
   <script src="tabs.js"></script>
+  <script src="profile-selector.js"></script>
+  <script src="table-render.js"></script>
+  <script src="r-code.js"></script>
   <script src="profiles.js"></script>
   <script src="codegen.js"></script>
   <script src="morphometry.js"></script>
   <script src="fim.js"></script>
+  <script src="outliers.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

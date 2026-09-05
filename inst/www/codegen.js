@@ -11,6 +11,9 @@
   var copyButton = document.getElementById("codegen-copy");
   var previewButton = document.getElementById("codegen-preview");
   var previewWrapper = document.getElementById("codegen-preview-wrapper");
+  var selectorContainer = document.getElementById("codegen-preview-profile-selector");
+  var lastPreviewRows = null;
+  var previewSelector = null;
 
   var TERMINAL_DEFAULTS = {
     min_points: 3,
@@ -53,6 +56,7 @@
       concentration: formData.get("concentration"),
       dose: formData.get("dose"),
       route: formData.get("route"),
+      excluded: formData.get("excluded"),
       engine: formData.get("engine"),
       blq_method: formData.get("blq_method"),
       metrics: selectedMetrics(formData),
@@ -66,18 +70,26 @@
 
   function render() {
     var config = buildConfig();
-    var lines = ["fit <- opnca(", "  data,"];
-    if (config.id) lines.push('  id = "' + config.id + '",');
-    if (config.time) lines.push('  time = "' + config.time + '",');
-    if (config.concentration) lines.push('  concentration = "' + config.concentration + '",');
-    if (config.dose) lines.push('  dose = "' + config.dose + '",');
-    if (config.route) lines.push('  route = "' + config.route + '",');
+    // Collected without trailing commas, then joined with ",\n" - R's parser
+    // actually accepts a trailing comma before a closing paren (unlike a
+    // syntax error in most C-like languages), but it's parsed as a real
+    // extra empty argument, not simply ignored: calling a function with no
+    // `...` in its signature (true of every function this app generates
+    // code for) then fails at call time with "unused argument (alist())".
+    // Verified directly against a real R session before fixing this.
+    var argLines = ["data"];
+    if (config.id) argLines.push('id = "' + config.id + '"');
+    if (config.time) argLines.push('time = "' + config.time + '"');
+    if (config.concentration) argLines.push('concentration = "' + config.concentration + '"');
+    if (config.dose) argLines.push('dose = "' + config.dose + '"');
+    if (config.route) argLines.push('route = "' + config.route + '"');
+    if (config.excluded) argLines.push('excluded = "' + config.excluded + '"');
     if (config.metrics.length > 0) {
-      lines.push("  metrics = " + rVector(config.metrics) + ",");
+      argLines.push("metrics = " + rVector(config.metrics));
     }
-    if (config.engine && config.engine !== "tensor") lines.push('  engine = "' + config.engine + '",');
+    if (config.engine && config.engine !== "tensor") argLines.push('engine = "' + config.engine + '"');
     if (config.blq_method && config.blq_method !== "conventional") {
-      lines.push('  model = blq_model("' + config.blq_method + '"),');
+      argLines.push('model = blq_model("' + config.blq_method + '")');
     }
 
     var t = config.terminal;
@@ -96,25 +108,17 @@
     if (t.compatibility !== TERMINAL_DEFAULTS.compatibility) terminalArgs.push('compatibility = "' + t.compatibility + '"');
 
     if (terminalArgs.length > 0) {
-      lines.push("  terminal = terminal_rules(" + terminalArgs.join(", ") + "),");
+      argLines.push("terminal = terminal_rules(" + terminalArgs.join(", ") + ")");
     }
-    lines.push(")");
-    output.textContent = lines.join("\n");
+    output.textContent = "fit <- opnca(\n" + argLines.map(function (line) { return "  " + line; }).join(",\n") + "\n)";
   }
 
-  function renderPreviewTable(rows) {
-    if (!rows || rows.length === 0) {
-      previewWrapper.innerHTML = '<p class="muted">No results.</p>';
-      return;
+  function renderPreviewTable(selectedProfileId) {
+    var rows = lastPreviewRows;
+    if (selectedProfileId && rows) {
+      rows = rows.filter(function (row) { return row.profile_id === selectedProfileId; });
     }
-    var columns = Object.keys(rows[0]);
-    var head = "<tr>" + columns.map(function (c) { return "<th>" + c + "</th>"; }).join("") + "</tr>";
-    var body = rows
-      .map(function (row) {
-        return "<tr>" + columns.map(function (c) { return "<td>" + row[c] + "</td>"; }).join("") + "</tr>";
-      })
-      .join("");
-    previewWrapper.innerHTML = "<table><thead>" + head + "</thead><tbody>" + body + "</tbody></table>";
+    window.opncaTableRender.render(previewWrapper, rows, { emptyMessage: "No results." });
   }
 
   form.addEventListener("input", render);
@@ -132,13 +136,32 @@
 
   previewButton.addEventListener("click", async function () {
     try {
+      window.opncaSetBusy(previewButton, true);
       window.opncaSetStatus("Running opnca() with these options...");
       var config = buildConfig();
       var data = await window.opncaApi.postJson("/api/v1/analysis/calculate", config);
-      renderPreviewTable(data.results);
+      lastPreviewRows = data.results;
+
+      var ids = Array.from(new Set((lastPreviewRows || []).map(function (row) { return row.profile_id; })));
+      selectorContainer.hidden = false;
+      if (!previewSelector) {
+        previewSelector = window.opncaProfileSelector.mount(selectorContainer, {
+          ids: ids,
+          includeAll: true,
+          allLabel: "All profiles",
+          onChange: function (selected) {
+            renderPreviewTable(selected);
+          }
+        });
+      } else {
+        previewSelector.setIds(ids);
+      }
+      renderPreviewTable(previewSelector.getSelected());
       window.opncaSetStatus("Preview complete.");
     } catch (err) {
       window.opncaSetStatus("Preview failed: " + err.message, true);
+    } finally {
+      window.opncaSetBusy(previewButton, false);
     }
   });
 })();

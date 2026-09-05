@@ -156,6 +156,12 @@ test_that("every analysis/profiles route 404s with NO_DATASET when no dataset is
   expect_false(result4$ok)
   expect_identical(response4$status, 404L)
   expect_identical(result4$error$code, "NO_DATASET")
+
+  response5 <- fake_response()
+  result5 <- .opnca_route_analysis_outliers(fake_request(headers = valid_host()), response5, list(), PORT, empty_dataset_env())
+  expect_false(result5$ok)
+  expect_identical(response5$status, 404L)
+  expect_identical(result5$error$code, "NO_DATASET")
 })
 
 test_that(".opnca_build_api constructs a real plumber2 api object without binding a socket", {
@@ -167,6 +173,82 @@ test_that(".opnca_route_dataset_profiles returns tidy records with default colum
   result <- .opnca_route_dataset_profiles(fake_request(headers = valid_host()), fake_response(), PORT, profile_env())
   expect_true(result$ok)
   expect_equal(nrow(result$data$profiles), 2L)
+})
+
+test_that(".opnca_route_dataset_exclude handles a real JSON-round-tripped body, not just a plain R list", {
+  # A hand-built R list of point_ids/point_times (as every other test in
+  # this file uses) can't catch a real class of bug: reqres/jsonlite's
+  # default JSON body parsing auto-simplifies a JSON *array of same-shaped
+  # objects* into a data.frame rather than a list of named lists. An
+  # earlier version of this route took a `points = [{id, time}, ...]`
+  # shape and worked fine against a hand-built list in every unit test,
+  # but 500'd the first time it was driven from a real browser - this test
+  # round-trips through jsonlite::toJSON()/fromJSON() the same way a real
+  # HTTP request body does, specifically to catch that class of bug again
+  # if it recurs. The route's actual wire shape (parallel point_ids/
+  # point_times vectors) was chosen specifically to sidestep it.
+  env <- profile_env()
+  json <- jsonlite::toJSON(
+    list(id = "USUBJID", time = "ACTUAL_TIME", point_ids = c("S1", "S1"), point_times = c(0, 1)),
+    auto_unbox = TRUE
+  )
+  parsed_body <- jsonlite::fromJSON(json, simplifyVector = TRUE)
+
+  result <- .opnca_route_dataset_exclude(fake_request(headers = valid_host()), fake_response(), parsed_body, PORT, env)
+  expect_true(result$ok)
+  expect_identical(result$data$excluded_count, 2L)
+})
+
+test_that(".opnca_route_dataset_exclude marks matching points/profiles, is additive, and clears cleanly", {
+  env <- profile_env()
+  env$data <- rbind(env$data, data.frame(
+    USUBJID = c("S2", "S2"), ACTUAL_TIME = c(0, 1), CONC = c(0, 6), DOSE = c(100, 100), ROUTE = c("oral", "oral"),
+    stringsAsFactors = FALSE
+  ))
+
+  result1 <- .opnca_route_dataset_exclude(
+    fake_request(headers = valid_host()), fake_response(),
+    list(id = "USUBJID", time = "ACTUAL_TIME", point_ids = "S1", point_times = 1),
+    PORT, env
+  )
+  expect_true(result1$ok)
+  expect_identical(result1$data$column, "OPNCA_EXCLUDED")
+  expect_identical(result1$data$excluded_count, 1L)
+  expect_true("OPNCA_EXCLUDED" %in% names(env$data))
+  expect_identical(env$data$OPNCA_EXCLUDED, c(FALSE, TRUE, FALSE, FALSE))
+
+  # Additive: applying a whole-profile exclusion afterward keeps the
+  # earlier point-level mark rather than resetting the column.
+  result2 <- .opnca_route_dataset_exclude(
+    fake_request(headers = valid_host()), fake_response(),
+    list(id = "USUBJID", profiles = list("S2")),
+    PORT, env
+  )
+  expect_true(result2$ok)
+  expect_identical(result2$data$excluded_count, 3L)
+  expect_identical(env$data$OPNCA_EXCLUDED, c(FALSE, TRUE, TRUE, TRUE))
+
+  result3 <- .opnca_route_dataset_exclude(
+    fake_request(headers = valid_host()), fake_response(), list(clear = TRUE), PORT, env
+  )
+  expect_true(result3$ok)
+  expect_false("OPNCA_EXCLUDED" %in% names(env$data))
+})
+
+test_that(".opnca_route_dataset_exclude 404s with no dataset and 400s on an unknown column", {
+  response1 <- fake_response()
+  result1 <- .opnca_route_dataset_exclude(fake_request(headers = valid_host()), response1, list(), PORT, empty_dataset_env())
+  expect_false(result1$ok)
+  expect_identical(response1$status, 404L)
+  expect_identical(result1$error$code, "NO_DATASET")
+
+  response2 <- fake_response()
+  result2 <- .opnca_route_dataset_exclude(
+    fake_request(headers = valid_host()), response2, list(id = "NOPE"), PORT, profile_env()
+  )
+  expect_false(result2$ok)
+  expect_identical(response2$status, 400L)
+  expect_identical(result2$error$code, "UNKNOWN_COLUMN")
 })
 
 test_that(".opnca_route_dataset_profiles 400s on an unknown column", {
@@ -249,6 +331,96 @@ test_that(".opnca_route_analysis_fim runs opnca_fim(), reports a bad column, and
   testthat::local_mocked_bindings(opnca_fim = function(...) stop("engine exploded"))
   response3 <- fake_response()
   result3 <- .opnca_route_analysis_fim(fake_request(headers = valid_host()), response3, list(), PORT, cohort)
+  expect_false(result3$ok)
+  expect_identical(response3$status, 422L)
+  expect_identical(result3$error$code, "ANALYSIS_FAILED")
+})
+
+test_that(".opnca_route_analysis_fim's profile_id filters mode = \"profile\" down to one subject, or 400s for an unknown id", {
+  cohort <- new.env(parent = emptyenv())
+  cohort$data <- data.frame(
+    USUBJID = c(rep("P1", 6), rep("P2", 6)),
+    ACTUAL_TIME = rep(c(0, 0.5, 1, 2, 4, 8), 2),
+    CONC = c(0, 8.9, 6.6, 4.1, 1.6, 0.4, 0, 9.5, 7.1, 4.6, 1.9, 0.5),
+    DOSE = rep(100, 12), ROUTE = rep("oral", 12), stringsAsFactors = FALSE
+  )
+
+  response <- fake_response()
+  result <- .opnca_route_analysis_fim(
+    fake_request(headers = valid_host()), response, list(mode = "profile", profile_id = "P2"), PORT, cohort
+  )
+  expect_true(result$ok)
+  expect_identical(result$data$mode, "profile")
+  expect_identical(result$data$profile_id, "P2")
+
+  response2 <- fake_response()
+  result2 <- .opnca_route_analysis_fim(
+    fake_request(headers = valid_host()), response2, list(mode = "profile", profile_id = "NOPE"), PORT, cohort
+  )
+  expect_false(result2$ok)
+  expect_identical(response2$status, 400L)
+  expect_identical(result2$error$code, "UNKNOWN_PROFILE")
+})
+
+test_that(".opnca_route_analysis_fim drops excluded rows before fitting, via excluded_col", {
+  # opnca_fim() itself has no excluded-observation argument - the route
+  # filters `data` down before ever calling it (opnca-r issue #5's
+  # apply-exclusions-from-Outliers follow-up).
+  cohort <- new.env(parent = emptyenv())
+  cohort$data <- data.frame(
+    USUBJID = rep("P1", 6),
+    ACTUAL_TIME = c(0, 0.5, 1, 2, 4, 8),
+    CONC = c(0, 8.9, 6.6, 4.1, 1.6, 0.4),
+    DOSE = rep(100, 6), ROUTE = rep("oral", 6),
+    EXCL = c(FALSE, FALSE, FALSE, FALSE, TRUE, FALSE),
+    stringsAsFactors = FALSE
+  )
+
+  result <- .opnca_route_analysis_fim(
+    fake_request(headers = valid_host()), fake_response(),
+    list(mode = "profile", excluded_col = "EXCL", max_iterations = 5), PORT, cohort
+  )
+  expect_true(result$ok)
+  expect_false(4 %in% result$data$observed$time)
+  expect_identical(nrow(result$data$observed), 5L)
+})
+
+test_that(".opnca_route_analysis_outliers runs screen_outliers(), reports a bad column, and surfaces an engine failure", {
+  # screen_outliers()'s trajectory-outlier tier requires at least 3 profiles
+  # (a Mahalanobis-distance screen needs a cohort to compare against), so
+  # this fixture needs a third subject beyond what the FIM/morphometry route
+  # tests above use for their own, non-trajectory-screening purposes.
+  cohort <- new.env(parent = emptyenv())
+  cohort$data <- data.frame(
+    USUBJID = c(rep("P1", 6), rep("P2", 6), rep("P3", 6)),
+    ACTUAL_TIME = rep(c(0, 0.5, 1, 2, 4, 8), 3),
+    CONC = c(
+      0, 8.9, 6.6, 4.1, 1.6, 0.4,
+      0, 9.5, 400, 4.6, 1.9, 0.5,
+      0, 8.2, 6.1, 3.8, 1.5, 0.3
+    ),
+    DOSE = rep(100, 18), ROUTE = rep("oral", 18), stringsAsFactors = FALSE
+  )
+
+  response <- fake_response()
+  result <- .opnca_route_analysis_outliers(
+    fake_request(headers = valid_host()), response, list(metrics = list("auclast")), PORT, cohort
+  )
+  expect_true(result$ok)
+  expect_true(is.data.frame(result$data$observation_outliers))
+  expect_true(is.data.frame(result$data$trajectory_outliers))
+
+  response2 <- fake_response()
+  result2 <- .opnca_route_analysis_outliers(
+    fake_request(headers = valid_host()), response2, list(id = "NOPE"), PORT, cohort
+  )
+  expect_false(result2$ok)
+  expect_identical(response2$status, 400L)
+  expect_identical(result2$error$code, "UNKNOWN_COLUMN")
+
+  testthat::local_mocked_bindings(screen_outliers = function(...) stop("engine exploded"))
+  response3 <- fake_response()
+  result3 <- .opnca_route_analysis_outliers(fake_request(headers = valid_host()), response3, list(), PORT, cohort)
   expect_false(result3$ok)
   expect_identical(response3$status, 422L)
   expect_identical(result3$error$code, "ANALYSIS_FAILED")

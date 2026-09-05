@@ -1,8 +1,88 @@
 # opnca
 
-# opnca 0.2.0
+# opnca 0.2.0.9000
 
 ## New features
+
+* `opnca_app()`: closes #5.
+  * A shared profile selector (dropdown plus Prev/Next stepper) lets the
+    Profiles chart/table, the Code Generator's preview table, and the
+    Morphometry chart isolate one profile's/subject's data instead of only
+    an all-profiles overlay.
+  * The FIM tab now plots results: a candidate-structure coverage/mean
+    delta-GIC chart in `cohort` mode, and a fitted-curve-vs-observed
+    overlay in `profile` mode (which now also gets its own profile
+    selector - `opnca_fim(mode = "profile")` has no "which profile"
+    argument of its own, so the app narrows the dataset to the chosen
+    subject before calling it).
+  * `opnca_fim(mode = "profile")` gained `observed`/`fitted_curve` data
+    frames (that profile's own observed points, and a dense curve from the
+    winning fit's own model) - what the app's new profile-mode plot reads,
+    also usable directly from R.
+  * New Outliers tab, running `screen_outliers()`: a concentration-time
+    chart with observation-level triggers marked, plus the observation/
+    trajectory/metric/sensitivity tables the function returns.
+  * The Code Generator's preview table (and every other results table in
+    the app) is now a shared, styled component: alternating row shading,
+    right-aligned/formatted numeric columns, and click-to-sort columns.
+    Cell values are HTML-escaped everywhere now, closing a latent
+    unescaped-`innerHTML` gap in three of the four tables that predated
+    this shared renderer.
+  * A new bundled demo dataset, `theoph_full.csv` (all 12 subjects from
+    R's built-in `datasets::Theoph`), alongside the existing single-subject
+    `theoph_sample.csv` and the synthetic `cohort_sample.csv`.
+  * A fuller visual redesign: card-style panels, a refined spacing/type
+    scale, pill-style tabs, better table/button states, and
+    `prefers-color-scheme: dark` support.
+  * Follow-up polish: the Code Generator tab is renamed "NCA" and its
+    Metrics checklist is now grouped into labeled sub-sections (exposure,
+    terminal phase, clearance/volume, steady-state, dose-normalized)
+    instead of one long unorganized grid.
+  * `screen_outliers()` gained `run_observation`/`run_trajectory`/
+    `run_metric`, letting each of Tiers 1-3 be skipped independently (a
+    real skip, not just a display filter - useful for a cohort too small
+    for Tier 2's 3-profile minimum). The Outliers tab exposes all three,
+    plus every `point_outlier_rules()` threshold (shared by Tiers 1 and 3)
+    and the trajectory quantile (Tier 2), each pre-filled with its real
+    default rather than left blank.
+  * The FIM and Morphometry tabs now expose every tunable parameter their
+    underlying function accepts (previously a small, not-very-representative
+    subset), organized into labeled fieldsets, each pre-filled with its
+    real default.
+  * The NCA, Morphometry, FIM, and Outliers tabs each show a copyable,
+    live-updating generated-code panel for the function they run
+    (`opnca()`, `opnca_morphometry()`, `opnca_fim()`, `screen_outliers()`
+    respectively) - previously only the NCA tab had this.
+  * The Outliers tab can now "apply" a screening result: buttons mark
+    flagged Tier 1 points or Tier 2/3 flagged profiles as excluded in a
+    shared `OPNCA_EXCLUDED` column on the loaded dataset, which the NCA,
+    Morphometry, and FIM tabs' own "Excluded" column picker automatically
+    selects - closing the loop from "found an outlier" to "excluded it"
+    without leaving the app. `opnca_fim()` has no native excluded-
+    observation concept, so the FIM route filters excluded rows out of the
+    data itself before calling it.
+  * The FIM tab's profile selector now cycles like Morphometry's: after the
+    first run, changing the selected profile (dropdown or Prev/Next)
+    automatically re-runs the analysis for the newly chosen profile, rather
+    than requiring "Run FIM analysis" to be clicked again each time. Unlike
+    Morphometry (one call covers every subject), `opnca_fim(mode =
+    "profile")` fits exactly one profile per call, so this is a real
+    re-run, not a client-side filter.
+  * The FIM tab's "Cohort parameters" table now states which recommended
+    structure its typical values/IIV recommendations belong to.
+  * Every generated-code results section is now a collapsed-by-default
+    `<details>` element, so a FIM cohort-mode run (which can produce up to
+    seven sections at once) stays scannable.
+  * Fixed a real bug in the generated-code panels (NCA, Morphometry, FIM,
+    Outliers): every omitted-if-default argument line ended in a trailing
+    comma, including the last one before the closing `)`. R's parser
+    accepts a trailing comma before `)` (unlike a syntax error in most
+    C-like languages) but parses it as a genuine extra empty argument -
+    verified directly against a real R session - so copy-pasting the
+    generated code into a function with no `...` (true of every function
+    these panels generate code for) failed with "unused argument
+    (alist())". Argument lines are now joined with `,\n` instead of each
+    carrying its own trailing comma.
 
 * Add `check_data_format()`/`suggest_opnca_args()` to detect whether input
   data follows ADaM PC/EX, NONMEM-style, or opnca-native column conventions
