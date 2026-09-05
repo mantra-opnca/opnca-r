@@ -3,6 +3,17 @@
 # creates/refreshes a GitHub release and tag, and syncs DESCRIPTION/NEWS.md
 # to match VERSION.
 #
+# Triggers on every push to main (no `paths` filter), matching every sibling
+# repo this was ported from (deckifyr/quartifyr/xpose.xtras/lenguar) - a
+# `paths: [VERSION]` filter was mistakenly added when this was first ported
+# here, which meant ordinary commits to main (version unchanged) never
+# refreshed the release tarball/changelog at all, only an actual VERSION
+# bump did. sync-release-metadata.R already handles both cases correctly
+# (action = "new" vs. "refresh"); it just needs to actually run on every
+# push for the "refresh" half to do anything. The bot's own metadata-sync
+# commit below is pushed with the default GITHUB_TOKEN, which GitHub Actions
+# never uses to re-trigger workflows - so this doesn't loop.
+#
 # Unlike the same-shaped workflow in jprybylski/lenguar or jprybylski/xpose.xtras,
 # this repo's `main` has no branch protection (confirmed via the GitHub API), so
 # there's no need for an SSH deploy key to push past a ruleset - the default
@@ -11,8 +22,6 @@
 on:
   push:
     branches: [main]
-    paths:
-      - VERSION
   workflow_dispatch:
     inputs:
       dry_run:
