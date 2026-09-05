@@ -1,6 +1,6 @@
 # opnca
 
-# opnca 0.2.0.9000
+# opnca (development version)
 
 ## New features
 
@@ -83,6 +83,10 @@
     these panels generate code for) failed with "unused argument
     (alist())". Argument lines are now joined with `,\n` instead of each
     carrying its own trailing comma.
+
+# opnca 0.2.0
+
+## New features
 
 * Add `check_data_format()`/`suggest_opnca_args()` to detect whether input
   data follows ADaM PC/EX, NONMEM-style, or opnca-native column conventions
