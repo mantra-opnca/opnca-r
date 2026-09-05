@@ -20,6 +20,19 @@
 
   var profileSelector = null;
   var hasRunOnce = false;
+  // Unlike Morphometry (one call already covers every subject, so cycling
+  // is a pure client-side filter of data already in hand), opnca_fim(mode
+  // = "profile") only ever fits one profile per call - there is no "fit
+  // every subject at once" request to make instead. This cache is the
+  // compromise: the first visit to a given profile still costs a real fit,
+  // but revisiting one already computed under the current settings is
+  // instant, matching Morphometry's own re-visit behavior without
+  // pretending FIM can do a single all-subjects call it can't.
+  var profileResultCache = {};
+
+  function invalidateProfileCache() {
+    profileResultCache = {};
+  }
 
   var DEFAULTS = {
     error_model: "lognormal", sigma: 0.10, sigma_add: 0.0, sigma_prop: 0.0,
@@ -52,18 +65,24 @@
         profileSelector = window.opncaProfileSelector.mount(selectorContainer, {
           ids: ids,
           includeAll: false,
-          // opnca_fim(mode = "profile") fits exactly one profile per call
-          // (unlike Morphometry, which fits every subject in one call and
-          // only filters client-side) - so "cycling through" profiles here
-          // means re-running the analysis for whichever one is newly
-          // selected, once the user has already run it at least once. The
-          // very first selection (right after the dropdown is populated)
-          // must not auto-run - that would fire a fit before the user has
-          // even seen/confirmed the rest of the form.
-          onChange: function () {
-            if (hasRunOnce) {
-              runFimAnalysis();
+          // Cycling through profiles re-runs the analysis for whichever one
+          // is newly selected, once the user has already run it at least
+          // once - unless that profile's result (under the current
+          // settings) is already cached, in which case it's rendered
+          // instantly with no network call. The very first selection
+          // (right after the dropdown is populated) must not auto-run -
+          // that would fire a fit before the user has even seen/confirmed
+          // the rest of the form.
+          onChange: function (selected) {
+            if (!hasRunOnce) {
+              return;
             }
+            if (selected && profileResultCache[selected]) {
+              renderFimResult(profileResultCache[selected]);
+              window.opncaSetStatus("Showing the already-computed FIM result for " + selected + ".");
+              return;
+            }
+            runFimAnalysis();
           }
         });
       } else {
@@ -87,6 +106,11 @@
     renderCode();
   });
   document.addEventListener("opnca:schema", function () {
+    // A different dataset (new upload, or switching the demo picker) makes
+    // every cached profile result meaningless - the same profile_id could
+    // now refer to entirely different observations, or not exist at all.
+    invalidateProfileCache();
+    hasRunOnce = false;
     if (modeSelect.value === "profile") {
       refreshProfileIds();
     }
@@ -156,7 +180,18 @@
     codeOutput.textContent = code;
   }
 
-  form.addEventListener("input", renderCode);
+  form.addEventListener("input", function (event) {
+    renderCode();
+    // Any real opnca_fim() argument changing invalidates every cached
+    // profile result (they were fit under the old settings). The profile
+    // selector's own control and the mode select are the two exceptions:
+    // neither changes what a given profile's fit would produce.
+    var fromProfileSelector = selectorContainer.contains(event.target);
+    var fromModeSelect = event.target === modeSelect;
+    if (!fromProfileSelector && !fromModeSelect) {
+      invalidateProfileCache();
+    }
+  });
   renderCode();
 
   codeCopyButton.addEventListener("click", async function () {
@@ -168,37 +203,19 @@
     }
   });
 
-  // Every results section is a collapsed-by-default <details> - a FIM run
-  // (especially cohort mode) produces several sections at once, and
-  // collapsing them keeps the page scannable without hiding anything: the
-  // summary text is always the section title, never conditional on state.
-  function appendSection(container, title, buildContent) {
-    var details = document.createElement("details");
-    var summary = document.createElement("summary");
-    summary.textContent = title;
-    details.appendChild(summary);
-    var body = document.createElement("div");
-    details.appendChild(body);
-    container.appendChild(details);
-    buildContent(body);
-  }
+  // Every results section is a collapsed-by-default <details>, via the
+  // shared table-render.js helper (also used by Morphometry) - a FIM
+  // cohort-mode run alone can produce seven sections at once, and
+  // collapsing them keeps the page scannable without hiding anything.
+  var appendSection = window.opncaTableRender.renderSection;
+  var appendTableSection = window.opncaTableRender.renderTableSection;
 
-  function renderTable(container, rows, emptyMessage) {
+  function renderNamedValues(container, obj, emptyMessage) {
+    var rows = obj ? Object.keys(obj).map(function (key) { return { parameter: key, value: obj[key] }; }) : [];
     var wrapper = document.createElement("div");
     wrapper.className = "table-scroll";
     container.appendChild(wrapper);
     window.opncaTableRender.render(wrapper, rows, { emptyMessage: emptyMessage });
-  }
-
-  function renderNamedValues(container, obj, emptyMessage) {
-    var rows = obj ? Object.keys(obj).map(function (key) { return { parameter: key, value: obj[key] }; }) : [];
-    renderTable(container, rows, emptyMessage);
-  }
-
-  function appendTableSection(container, title, rows, emptyMessage) {
-    appendSection(container, title, function (body) {
-      renderTable(body, rows, emptyMessage);
-    });
   }
 
   function appendCodeSection(container, title, text) {
@@ -269,6 +286,47 @@
     );
   }
 
+  function renderFimResult(result) {
+    tablesDiv.innerHTML = "";
+    chartDiv.innerHTML = "";
+
+    if (result.mode === "cohort") {
+      renderCohortChart(result);
+      appendTableSection(tablesDiv, "Candidate support", result.candidate_support, "No candidates.");
+      appendSection(tablesDiv, "Cohort parameters", function (body) {
+        appendNote(body, "Typical values and IIV recommendations for the recommended cohort structure: " + result.recommended_structure);
+        var wrapper = document.createElement("div");
+        wrapper.className = "table-scroll";
+        body.appendChild(wrapper);
+        window.opncaTableRender.render(wrapper, result.cohort_parameters, { emptyMessage: "No parameters." });
+      });
+      appendTableSection(tablesDiv, "Subject winners", result.subject_winners, "No subjects.");
+      if (result.initial_estimates) {
+        appendCodeSection(tablesDiv, "NONMEM", result.initial_estimates.nonmem);
+        appendCodeSection(tablesDiv, "Monolix", result.initial_estimates.monolix);
+        appendCodeSection(tablesDiv, "Pumas", result.initial_estimates.pumas);
+        appendCodeSection(tablesDiv, "nlmixr2", result.initial_estimates.nlmixr2);
+      }
+    } else if (result.mode === "profile") {
+      renderProfileChart(result);
+      appendTableSection(tablesDiv, "Ranked candidates", result.ranked_candidates, "No candidates.");
+      appendTableSection(tablesDiv, "Parameter estimates", result.parameter_estimates, "No parameters.");
+    } else {
+      appendSection(tablesDiv, "NCA anchors", function (body) {
+        renderNamedValues(body, result.nca_anchors, "No anchors.");
+      });
+      appendTableSection(tablesDiv, "Refined parameters", result.refined_parameters, "No parameters.");
+      appendCodeSection(tablesDiv, "NONMEM", result.nonmem_theta_block);
+      appendCodeSection(tablesDiv, "Monolix", result.monolix_block);
+      appendCodeSection(tablesDiv, "Pumas", result.pumas_block);
+      appendCodeSection(tablesDiv, "nlmixr2", result.nlmixr2_block);
+    }
+
+    if (tablesDiv.children.length === 0 && !chartDiv.hasChildNodes()) {
+      tablesDiv.innerHTML = '<p class="muted">No results to show.</p>';
+    }
+  }
+
   async function runFimAnalysis(busyTarget) {
     var config = buildConfig();
     var submitButton = form.querySelector('button[type="submit"]');
@@ -277,41 +335,9 @@
       window.opncaSetBusy(busyButton, true);
       window.opncaSetStatus("Running FIM analysis...");
       var result = await window.opncaApi.postJson("/api/v1/analysis/fim", config);
-
-      tablesDiv.innerHTML = "";
-      chartDiv.innerHTML = "";
-
-      if (result.mode === "cohort") {
-        renderCohortChart(result);
-        appendTableSection(tablesDiv, "Candidate support", result.candidate_support, "No candidates.");
-        appendSection(tablesDiv, "Cohort parameters", function (body) {
-          appendNote(body, "Typical values and IIV recommendations for the recommended cohort structure: " + result.recommended_structure);
-          renderTable(body, result.cohort_parameters, "No parameters.");
-        });
-        appendTableSection(tablesDiv, "Subject winners", result.subject_winners, "No subjects.");
-        if (result.initial_estimates) {
-          appendCodeSection(tablesDiv, "NONMEM", result.initial_estimates.nonmem);
-          appendCodeSection(tablesDiv, "Monolix", result.initial_estimates.monolix);
-          appendCodeSection(tablesDiv, "Pumas", result.initial_estimates.pumas);
-          appendCodeSection(tablesDiv, "nlmixr2", result.initial_estimates.nlmixr2);
-        }
-      } else if (result.mode === "profile") {
-        renderProfileChart(result);
-        appendTableSection(tablesDiv, "Ranked candidates", result.ranked_candidates, "No candidates.");
-        appendTableSection(tablesDiv, "Parameter estimates", result.parameter_estimates, "No parameters.");
-      } else {
-        appendSection(tablesDiv, "NCA anchors", function (body) {
-          renderNamedValues(body, result.nca_anchors, "No anchors.");
-        });
-        appendTableSection(tablesDiv, "Refined parameters", result.refined_parameters, "No parameters.");
-        appendCodeSection(tablesDiv, "NONMEM", result.nonmem_theta_block);
-        appendCodeSection(tablesDiv, "Monolix", result.monolix_block);
-        appendCodeSection(tablesDiv, "Pumas", result.pumas_block);
-        appendCodeSection(tablesDiv, "nlmixr2", result.nlmixr2_block);
-      }
-
-      if (tablesDiv.children.length === 0 && !chartDiv.hasChildNodes()) {
-        tablesDiv.innerHTML = '<p class="muted">No results to show.</p>';
+      renderFimResult(result);
+      if (result.mode === "profile" && result.profile_id) {
+        profileResultCache[result.profile_id] = result;
       }
       hasRunOnce = true;
       window.opncaSetStatus("FIM analysis complete.");

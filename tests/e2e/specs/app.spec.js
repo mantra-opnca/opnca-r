@@ -121,6 +121,9 @@ test("runs cohort morphometry on the multi-subject demo dataset", async ({ page 
   await expect(page.locator("#status")).toHaveText(/Morphometry complete\./, { timeout: 30000 });
   await expect(page.locator("#morphometry-tables")).toContainText("Exposures");
   await expect(page.locator("#morphometry-chart svg").first()).toBeVisible();
+  // The reconstructed curve is plotted alongside the actual observed
+  // points, not just the mean/interval lines.
+  await expect(page.locator("#morphometry-chart").getByText(/\(observed\)/).first()).toBeVisible();
 });
 
 test("runs a cohort-mode FIM analysis on the multi-subject demo dataset", async ({ page }) => {
@@ -176,6 +179,21 @@ test("FIM's profile mode reveals a profile selector and plots a fitted-curve-vs-
   const body = await response.json();
   expect(body.data.profile_id).toBe("cohort-04");
   await expect(page.locator("#status")).toHaveText(/FIM analysis complete\./, { timeout: 60000 });
+
+  // Revisiting cohort-03 - already fit once above - renders instantly from
+  // a client-side cache rather than issuing a third real fit, unlike
+  // opnca_fim(mode = "profile") itself, which has no way to return every
+  // profile's fit from one call the way Morphometry's own single call
+  // already does for every subject.
+  let fimRequestCount = 0;
+  page.on("request", (request) => {
+    if (request.url().includes("/api/v1/analysis/fim") && request.method() === "POST") {
+      fimRequestCount++;
+    }
+  });
+  await profileSelect.selectOption("cohort-03");
+  await expect(page.locator("#status")).toContainText("already-computed FIM result for cohort-03");
+  expect(fimRequestCount).toBe(0);
 });
 
 test("screens for outliers on the multi-subject demo dataset and marks flagged points on the chart", async ({ page }) => {

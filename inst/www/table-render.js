@@ -93,5 +93,29 @@ window.opncaTableRender = (function () {
     draw();
   }
 
-  return { render: render, escapeHtml: escapeHtml };
+  // Collapsed-by-default <details> section, shared so a multi-section
+  // results view (FIM, Morphometry) always looks and behaves the same way
+  // rather than each tab growing its own slightly different convention.
+  function renderSection(container, title, buildContent) {
+    var details = document.createElement("details");
+    var summary = document.createElement("summary");
+    summary.textContent = title;
+    details.appendChild(summary);
+    var body = document.createElement("div");
+    details.appendChild(body);
+    container.appendChild(details);
+    buildContent(body);
+    return details;
+  }
+
+  function renderTableSection(container, title, rows, emptyMessage) {
+    return renderSection(container, title, function (body) {
+      var wrapper = document.createElement("div");
+      wrapper.className = "table-scroll";
+      body.appendChild(wrapper);
+      render(wrapper, rows, { emptyMessage: emptyMessage });
+    });
+  }
+
+  return { render: render, escapeHtml: escapeHtml, renderSection: renderSection, renderTableSection: renderTableSection };
 })();

@@ -1,8 +1,10 @@
 // Cohort morphometry visualization: one call to POST
 // /api/v1/analysis/morphometry (which itself makes exactly one call to
-// opnca_morphometry()), rendered as a reconstructed mean +/- interval curve
-// per subject plus the exposures/attributions tables. Reuses the shared
-// profile selector (opnca-r issue #5 item 4) to isolate one subject's curve
+// opnca_morphometry()), rendered as observed points plus a reconstructed
+// mean +/- interval curve per subject, alongside the exposures/
+// attributions tables (each a collapsed-by-default <details> section,
+// matching the FIM tab's own convention). Reuses the shared profile
+// selector (opnca-r issue #5 item 4) to isolate one subject's curve
 // instead of only the all-subjects overlay. Every opnca_morphometry()
 // tuning parameter is exposed and reflected in the generated, copyable
 // call - a prior version of this tab only exposed 4 of its 13 tunable
@@ -29,12 +31,21 @@
     curves.forEach(function (row) {
       var key = row.subject;
       if (!bySubject[key]) {
-        bySubject[key] = { time: [], mean: [], lower: [], upper: [] };
+        bySubject[key] = { time: [], mean: [], lower: [], upper: [], observedTime: [], observedConcentration: [] };
       }
       bySubject[key].time.push(row.actual_time);
       bySubject[key].mean.push(row.reconstructed_mean);
       bySubject[key].lower.push(row.reconstructed_interval_lower);
       bySubject[key].upper.push(row.reconstructed_interval_upper);
+      // `curves` is opnca_morphometry()'s dense reconstruction grid, but
+      // each row still carries observed_concentration when that exact
+      // time is one of the subject's real samples (null otherwise) - no
+      // second request needed to overlay the actual data, consistent with
+      // FIM's profile-mode chart also showing Observed alongside Fitted.
+      if (row.observed_concentration !== null && row.observed_concentration !== undefined) {
+        bySubject[key].observedTime.push(row.actual_time);
+        bySubject[key].observedConcentration.push(row.observed_concentration);
+      }
     });
     return bySubject;
   }
@@ -47,6 +58,10 @@
       if (!s) {
         return;
       }
+      traces.push({
+        x: s.observedTime, y: s.observedConcentration, mode: "markers",
+        name: subject + " (observed)", marker: { size: 7 }
+      });
       traces.push({ x: s.time, y: s.mean, mode: "lines", name: subject + " (mean)" });
       traces.push({ x: s.time, y: s.upper, mode: "lines", line: { dash: "dot" }, name: subject + " (upper)", showlegend: false });
       traces.push({ x: s.time, y: s.lower, mode: "lines", line: { dash: "dot" }, name: subject + " (lower)", showlegend: false });
@@ -60,11 +75,12 @@
   }
 
   function renderTables(exposures, attributions) {
-    tablesDiv.innerHTML =
-      '<h3>Exposures</h3><div class="table-scroll" id="morphometry-exposures-table"></div>' +
-      '<h3>Attributions</h3><div class="table-scroll" id="morphometry-attributions-table"></div>';
-    window.opncaTableRender.render(document.getElementById("morphometry-exposures-table"), exposures, { emptyMessage: "No exposures." });
-    window.opncaTableRender.render(document.getElementById("morphometry-attributions-table"), attributions, { emptyMessage: "No attributions." });
+    tablesDiv.innerHTML = "";
+    // Collapsed-by-default <details> sections, matching the FIM tab's own
+    // results convention (opnca-r issue #5 follow-up: "better consistency
+    // between the morphometry and FIM output").
+    window.opncaTableRender.renderTableSection(tablesDiv, "Exposures", exposures, "No exposures.");
+    window.opncaTableRender.renderTableSection(tablesDiv, "Attributions", attributions, "No attributions.");
   }
 
   function buildConfig() {
