@@ -5,6 +5,11 @@
 # runs in, is what actually gets this logic real coverage. The full-stack
 # HTTP tests in test-app-server.R remain the ones that prove the real
 # wiring (serializer, plumber2 dispatch, actual sockets) works end to end.
+#
+# plumber2/reqres are opnca_app()'s Suggests-only, opt-in dependencies - skip
+# cleanly rather than error on a check environment that doesn't have them.
+testthat::skip_if_not_installed("plumber2")
+testthat::skip_if_not_installed("reqres")
 
 fake_request <- function(headers = list(), query = list()) {
   list(get_header = function(name) headers[[name]], query = query)

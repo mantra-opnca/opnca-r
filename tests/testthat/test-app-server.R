@@ -4,11 +4,32 @@
 # only way to exercise the route chain, serializer, and Host-header
 # middleware together as real request/response cycles.
 skip_if_not_installed("httr2")
+# opnca_app()'s own dependencies are Suggests-only (opt-in feature) - skip
+# cleanly rather than error on a check environment that doesn't have them.
+for (pkg in .opnca_app_required_packages()) {
+  skip_if_not_installed(pkg)
+}
 
-local_app <- function(data = NULL) {
-  session <- opnca_app(data = data, browse = FALSE)
-  withr::defer(session$stop(), envir = parent.frame())
-  session
+# opnca_app()'s port selection has a documented, accepted small TOCTOU race
+# (see .opnca_app_find_free_port()'s own comment in R/app-serve.R): the port
+# it picks is confirmed free at check time, but nothing stops another
+# process - including a nearby test in this same suite launching its own
+# opnca_app() - from grabbing it first. Retrying with a fresh port on that
+# specific failure keeps this suite from being flaky without touching that
+# documented, accepted product behavior itself (same pattern already used
+# for the direct httpuv binding in test-app-serve.R's start_test_server()).
+local_app <- function(data = NULL, tries = 5L) {
+  for (i in seq_len(tries)) {
+    session <- tryCatch(opnca_app(data = data, browse = FALSE), error = function(e) e)
+    if (!inherits(session, "error")) {
+      withr::defer(session$stop(), envir = parent.frame())
+      return(session)
+    }
+    if (!grepl("already in use", conditionMessage(session))) {
+      stop(session)
+    }
+  }
+  stop("local_app: could not start opnca_app() after ", tries, " attempts.", call. = FALSE)
 }
 
 req <- function(session, path) {

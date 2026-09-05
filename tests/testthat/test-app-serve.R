@@ -1,3 +1,8 @@
+# httpuv/processx are opnca_app()'s Suggests-only, opt-in dependencies - skip
+# cleanly rather than error on a check environment that doesn't have them.
+testthat::skip_if_not_installed("httpuv")
+testthat::skip_if_not_installed("processx")
+
 # .opnca_app_find_free_port() has a documented, accepted small TOCTOU race
 # (see its own comment in R/app-serve.R): the port it returns is confirmed
 # free at check time, but nothing stops another process - including a

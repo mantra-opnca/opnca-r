@@ -1,10 +1,21 @@
-# Public entry points for opnca_app() (opnca-r issue #3). All of the actual
-# app's dependencies (plumber2, httpuv, processx, jsonlite, R6, reqres) are
+# Public entry points for opnca_app() (opnca-r issue #3). Most of the app's
+# dependencies (plumber2, httpuv, processx, jsonlite, reqres) are
 # Suggests-only - the app is an opt-in feature, matching how knitr/rmarkdown
-# are already Suggests-only for vignette building.
+# are already Suggests-only for vignette building. R6 is the one exception,
+# promoted to a hard Imports dependency (see DESCRIPTION) - it has zero
+# dependencies of its own and is already present in virtually any R
+# environment (testthat and devtools both pull it in transitively), and
+# unlike the other packages here, OpncaAppSession's construction below is
+# *top-level* package code, not something deferred inside a function body.
+# R's lazy-loading database evaluates and freezes top-level bindings once,
+# at `R CMD INSTALL` time - a `requireNamespace("R6")` guard here would only
+# reflect whatever was true in that one install subprocess, not whatever is
+# actually true in a user's later session, so an unconditional dependency is
+# the only way to make this genuinely reliable rather than sometimes
+# silently frozen as NULL.
 
 .opnca_app_required_packages <- function() {
-  c("plumber2", "httpuv", "processx", "jsonlite", "R6", "reqres")
+  c("plumber2", "httpuv", "processx", "jsonlite", "reqres")
 }
 
 .opnca_app_check_packages_installed <- function(packages = .opnca_app_required_packages()) {
@@ -23,10 +34,10 @@
 #'
 #' Wraps the background `processx` server process.
 #'
+#' @importFrom R6 R6Class
 #' @importFrom utils browseURL tail
 #' @export
-OpncaAppSession <- if (requireNamespace("R6", quietly = TRUE)) {
-  R6::R6Class(
+OpncaAppSession <- R6::R6Class(
   "opnca_app_session",
   public = list(
     #' @description Create a session. Not normally called directly; use
@@ -97,10 +108,7 @@ OpncaAppSession <- if (requireNamespace("R6", quietly = TRUE)) {
     host_ = NULL,
     port_ = NULL
   )
-  )
-} else {
-  NULL
-}
+)
 
 #' Launch the local opnca interactive app
 #'

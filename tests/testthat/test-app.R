@@ -1,3 +1,12 @@
+# opnca_app()'s dependencies are Suggests-only (opt-in feature) - a CRAN-style
+# check legitimately runs without them present (_R_CHECK_FORCE_SUGGESTS_ is
+# off in this package's own CI for exactly this reason). Every test in this
+# file that actually exercises OpncaAppSession/opnca_app()/.run_app_server()
+# needs all of them, so skip cleanly rather than error when they're absent.
+for (pkg in .opnca_app_required_packages()) {
+  testthat::skip_if_not_installed(pkg)
+}
+
 test_that(".opnca_app_check_packages_installed passes when every dependency is present", {
   expect_true(.opnca_app_check_packages_installed())
 })

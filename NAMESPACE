@@ -39,6 +39,7 @@ export(suggest_opnca_args)
 export(terminal_candidates)
 export(terminal_rules)
 export(validate_engines)
+importFrom(R6,R6Class)
 importFrom(utils,
   browseURL,
   head,
