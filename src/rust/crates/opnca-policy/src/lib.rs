@@ -22,6 +22,27 @@ pub enum IntegrationMethod {
     LinearUpLogDown,
 }
 
+/// How the first-moment (AUMC) contribution of a *linearly* integrated segment is
+/// formed. Log-integrated segments are unaffected: their moment is always the exact
+/// `A⁻·E_log + H²·C⁻·φ₂(q)` (spec §5.5), which is algebraically identical to the
+/// Phoenix WinNonlin / PKNCA logarithmic AUMC formula.
+///
+/// The two linear rules differ per segment by exactly `H²·(C⁺ − C⁻)/6`, so they agree
+/// only across constant-concentration segments; under `LinearUpLogDown` the choice
+/// affects every rising (absorption-phase) segment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum AumcLinearRule {
+    /// Linear trapezoid applied to the sampled moment curve `(t, t·C)`:
+    /// `H/2·(A⁻C⁻ + A⁺C⁺)`. This is the Phoenix WinNonlin / PKNCA convention and the
+    /// default, so `aumclast`/`aumcinf`/MRT/Vss match those tools on the same data.
+    #[default]
+    TrapezoidOnMoment,
+    /// Exact `∫ t·C(t) dt` for piecewise-linear `C`:
+    /// `H/6·[(2A⁻+A⁺)C⁻ + (A⁻+2A⁺)C⁺]` (spec §5.5). Exact for a genuinely linear
+    /// concentration ramp, but not what standard NCA tools report.
+    ExactPiecewiseLinear,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntegrationPolicy {
     pub method: IntegrationMethod,
@@ -29,6 +50,11 @@ pub struct IntegrationPolicy {
     /// unusable (spec §5.1, §8.2).
     pub bridge_missing: bool,
     pub actual_time_required: bool,
+    /// Linear-segment AUMC formula (see [`AumcLinearRule`]). `#[serde(default)]` so
+    /// plans/configs serialized before this field existed still deserialize, taking the
+    /// comparator-convention default.
+    #[serde(default)]
+    pub aumc_linear_rule: AumcLinearRule,
 }
 
 impl Default for IntegrationPolicy {
@@ -37,6 +63,7 @@ impl Default for IntegrationPolicy {
             method: IntegrationMethod::LinearUpLogDown,
             bridge_missing: true,
             actual_time_required: true,
+            aumc_linear_rule: AumcLinearRule::default(),
         }
     }
 }
@@ -259,6 +286,7 @@ mod tests {
                 method: IntegrationMethod::LinearUpLogDown,
                 bridge_missing: true,
                 actual_time_required: true,
+                aumc_linear_rule: AumcLinearRule::default(),
             },
             terminal: TerminalSelectionPolicy {
                 min_points: 3,

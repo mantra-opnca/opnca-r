@@ -8,10 +8,10 @@
 
 use ndarray::{Array2, Array3};
 use opnca_backend_api::{ExposureMetricsTensorSet, TerminalSelectionTensorSet};
-use opnca_policy::{CompatibilityMode, TerminalSelectionPolicy};
+use opnca_policy::{AumcLinearRule, CompatibilityMode, TerminalSelectionPolicy};
 
 use crate::error::NdarrayBackendError;
-use crate::numerics::stable_phi1_phi2;
+use crate::numerics::{linear_moment, stable_phi1_phi2};
 use crate::{NdarrayBackend, NO_INDEX};
 
 /// Transpose a profile-major `[N, T]` array to a contiguous time-major `[T, N]` array.
@@ -104,6 +104,7 @@ pub fn exposure_metrics_time_major(
     conc_tm: &Array2<f64>,
     usable_tm: &Array2<bool>,
     barrier_tm: &Array2<bool>,
+    aumc_linear_rule: AumcLinearRule,
 ) -> Result<ExposureMetricsTensorSet<NdarrayBackend>, NdarrayBackendError> {
     let (n_time, n_profiles) = conc_tm.dim();
     if time_tm.dim() != (n_time, n_profiles)
@@ -163,9 +164,8 @@ pub fn exposure_metrics_time_major(
             if has_prev[p] {
                 let h = cur_t - prev_time[p];
                 let linear_e = h * (prev_conc[p] + cur_c) / 2.0;
-                let linear_m = (h / 6.0)
-                    * ((2.0 * prev_time[p] + cur_t) * prev_conc[p]
-                        + (prev_time[p] + 2.0 * cur_t) * cur_c);
+                let linear_m =
+                    linear_moment(aumc_linear_rule, prev_time[p], cur_t, prev_conc[p], cur_c);
                 auc_linear[[p, 0]] += linear_e;
                 aumc_linear[[p, 0]] += linear_m;
 
@@ -221,6 +221,7 @@ pub fn exposure_metrics_blocked_aosoa<const L: usize>(
     usable_blocked: &Array3<bool>,
     barrier_blocked: &Array3<bool>,
     original_n: usize,
+    aumc_linear_rule: AumcLinearRule,
 ) -> Result<ExposureMetricsTensorSet<NdarrayBackend>, NdarrayBackendError> {
     let (n_blocks, n_time, lane_dim) = conc_blocked.dim();
     if lane_dim != L || time_blocked.dim() != conc_blocked.dim() {
@@ -283,9 +284,13 @@ pub fn exposure_metrics_blocked_aosoa<const L: usize>(
                 if has_previous[lane] {
                     let h = current_time - previous_time[lane];
                     let linear_e = h * (previous_conc[lane] + current_conc) / 2.0;
-                    let linear_m = (h / 6.0)
-                        * ((2.0 * previous_time[lane] + current_time) * previous_conc[lane]
-                            + (previous_time[lane] + 2.0 * current_time) * current_conc);
+                    let linear_m = linear_moment(
+                        aumc_linear_rule,
+                        previous_time[lane],
+                        current_time,
+                        previous_conc[lane],
+                        current_conc,
+                    );
                     local_auc_linear[lane] += linear_e;
                     local_aumc_linear[lane] += linear_m;
 
@@ -654,22 +659,35 @@ mod tests {
 
         let backend = NdarrayBackend;
         let pm = backend
-            .exposure_metrics(&time, &conc, &usable, &barrier)
+            .exposure_metrics(&time, &conc, &usable, &barrier, AumcLinearRule::default())
             .unwrap();
 
         let time_tm = to_time_major(&time);
         let conc_tm = to_time_major(&conc);
         let usable_tm = to_time_major_bool(&usable);
         let barrier_tm = to_time_major_bool(&barrier);
-        let tm = exposure_metrics_time_major(&time_tm, &conc_tm, &usable_tm, &barrier_tm).unwrap();
+        let tm = exposure_metrics_time_major(
+            &time_tm,
+            &conc_tm,
+            &usable_tm,
+            &barrier_tm,
+            AumcLinearRule::default(),
+        )
+        .unwrap();
 
         let (time_b, orig_n) = to_blocked_aosoa::<4>(&time);
         let (conc_b, _) = to_blocked_aosoa::<4>(&conc);
         let (usable_b, _) = to_blocked_aosoa_bool::<4>(&usable);
         let (barrier_b, _) = to_blocked_aosoa_bool::<4>(&barrier);
-        let blk =
-            exposure_metrics_blocked_aosoa::<4>(&time_b, &conc_b, &usable_b, &barrier_b, orig_n)
-                .unwrap();
+        let blk = exposure_metrics_blocked_aosoa::<4>(
+            &time_b,
+            &conc_b,
+            &usable_b,
+            &barrier_b,
+            orig_n,
+            AumcLinearRule::default(),
+        )
+        .unwrap();
 
         for i in 0..3 {
             assert_eq!(pm.cmax[[i, 0]], tm.cmax[[i, 0]]);

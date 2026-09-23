@@ -14,6 +14,8 @@
 //! §5.5's explicit truncated series ($O(q^4)$ and $O(q^3)$ respectively) below a small
 //! `|q|` threshold, since `phi2`'s `expm1`-based form still subtracts two same-order
 //! terms and can lose a digit or two in that regime.
+use opnca_policy::AumcLinearRule;
+
 const SERIES_THRESHOLD: f64 = 1e-3;
 
 /// `phi1(q) = (1 - e^-q) / q`, the log-trapezoidal segment's stable log-mean factor
@@ -53,6 +55,29 @@ pub fn stable_phi1_phi2(q: f64) -> (f64, f64) {
         let exp_m1 = (-q).exp_m1();
         let exp = exp_m1 + 1.0;
         (-exp_m1 / q, (-exp_m1 - q * exp) / (q * q))
+    }
+}
+
+/// First-moment (AUMC) contribution of one *linearly* integrated segment from
+/// `(a_minus, c_minus)` to `(a_plus, c_plus)`, under the caller's
+/// [`AumcLinearRule`]. Pure per-segment arithmetic shared by this crate's fused
+/// kernels and layout variants only — `opnca-reference-engine` writes its own copy.
+#[inline]
+pub fn linear_moment(
+    rule: AumcLinearRule,
+    a_minus: f64,
+    a_plus: f64,
+    c_minus: f64,
+    c_plus: f64,
+) -> f64 {
+    let h = a_plus - a_minus;
+    match rule {
+        // Trapezoid on the sampled moment curve (t, t·C): Phoenix/PKNCA convention.
+        AumcLinearRule::TrapezoidOnMoment => h * (a_minus * c_minus + a_plus * c_plus) / 2.0,
+        // Exact ∫ t·C(t) dt for piecewise-linear C (spec §5.5).
+        AumcLinearRule::ExactPiecewiseLinear => {
+            (h / 6.0) * ((2.0 * a_minus + a_plus) * c_minus + (a_minus + 2.0 * a_plus) * c_plus)
+        }
     }
 }
 

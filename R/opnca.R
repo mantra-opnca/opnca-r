@@ -155,6 +155,11 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #' @param reference_terminal `"rolling"` (default) or `"refit"` - only used when
 #'   `engine = "reference"`.
 #' @param integration `"linear-up-log-down"` (default), `"linear"`, or `"log-down"`.
+#' @param aumc_linear_rule Linear-segment AUMC formula: `"trapezoid-on-moment"`
+#'   (default; the trapezoid applied to the sampled `t * C` points, matching Phoenix
+#'   WinNonlin and PKNCA) or `"exact-piecewise-linear"` (the exact integral of
+#'   `t * C(t)` for linearly interpolated `C`). Log-integrated segments are unaffected;
+#'   the two rules differ per segment by exactly `dt^2 * (C_next - C_prev) / 6`.
 #' @param metrics Character vector of metric tokens (see `opnca_metrics()`).
 #' @param terminal A [terminal_rules()] object.
 #' @param route_require_identifiable_systemic_volume Route identifiability switch
@@ -202,6 +207,7 @@ opnca <- function(data,
                    engine = c("tensor", "reference"),
                    reference_terminal = c("rolling", "refit"),
                    integration = c("linear-up-log-down", "linear", "log-down"),
+                   aumc_linear_rule = c("trapezoid-on-moment", "exact-piecewise-linear"),
                    metrics = c("cmax", "tmax", "auclast", "lambda_z", "half_life"),
                    terminal = terminal_rules(),
                    route_require_identifiable_systemic_volume = TRUE,
@@ -210,6 +216,7 @@ opnca <- function(data,
   engine <- match.arg(engine)
   reference_terminal <- match.arg(reference_terminal)
   integration <- match.arg(integration)
+  aumc_linear_rule <- match.arg(aumc_linear_rule)
   missingness <- match.arg(missingness)
   if (!inherits(model, "opnca_blq_model")) {
     stop("model must be constructed with blq_model()", call. = FALSE)
@@ -254,6 +261,7 @@ opnca <- function(data,
     engine = engine,
     reference_terminal = reference_terminal,
     integration_method = integration,
+    aumc_linear_rule = aumc_linear_rule,
     terminal_min_points = terminal$min_points,
     terminal_adjusted_r2_tolerance = terminal$adjusted_r2_tolerance,
     terminal_exclude_tmax = terminal$exclude_tmax,
@@ -293,7 +301,8 @@ opnca <- function(data,
         blq_terminal = blq_terminal, missingness = missingness,
         model = model, imputation = imputation,
         engine = engine, reference_terminal = reference_terminal,
-        integration = integration, metrics = metrics, terminal = terminal,
+        integration = integration, aumc_linear_rule = aumc_linear_rule,
+        metrics = metrics, terminal = terminal,
         route_require_identifiable_systemic_volume =
           route_require_identifiable_systemic_volume,
         max_memory_mb = max_memory_mb,

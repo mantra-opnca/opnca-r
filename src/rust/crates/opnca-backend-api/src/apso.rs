@@ -7,7 +7,7 @@
 //!   extrema, linear and log AUC/AUMC, counts, and barrier states via a 2-cocycle bridge.
 //! - [`OrderedSummary`]: General trait for ordered associative pharmacokinetic monoids.
 
-use opnca_policy::IntegrationPolicy;
+use opnca_policy::{AumcLinearRule, IntegrationPolicy};
 
 /// An atomic concentration-time observation for associative operators.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -77,7 +77,9 @@ pub struct ApsoExposureSummary {
     pub tmin: f64,
     /// Linear trapezoidal AUC.
     pub auc_linear: f64,
-    /// Linear trapezoidal AUMC.
+    /// Linear-method AUMC. The linear-segment moment formula follows the
+    /// `IntegrationPolicy::aumc_linear_rule` passed to `merge_ordered`
+    /// (trapezoid-on-moment by default, exact piecewise-linear as opt-in).
     pub aumc_linear: f64,
     /// Linear-up / log-down trapezoidal AUC.
     pub auc_hybrid: f64,
@@ -133,15 +135,26 @@ impl ApsoExposureSummary {
 
     /// Calculate the 2-cocycle bridge contributions between a left-last point and a right-first point.
     #[inline]
-    fn calculate_bridge(t1: f64, c1: f64, t2: f64, c2: f64) -> (f64, f64, f64, f64) {
+    fn calculate_bridge(
+        t1: f64,
+        c1: f64,
+        t2: f64,
+        c2: f64,
+        aumc_linear_rule: AumcLinearRule,
+    ) -> (f64, f64, f64, f64) {
         let dt = t2 - t1;
         if dt <= 0.0 {
             return (0.0, 0.0, 0.0, 0.0);
         }
 
-        // Linear trapezoidal AUC & AUMC
+        // Linear trapezoidal AUC; linear-segment AUMC per the configured rule.
         let auc_lin = 0.5 * (c1 + c2) * dt;
-        let aumc_lin = (dt / 6.0) * ((2.0 * t1 + t2) * c1 + (t1 + 2.0 * t2) * c2);
+        let aumc_lin = match aumc_linear_rule {
+            AumcLinearRule::TrapezoidOnMoment => 0.5 * (t1 * c1 + t2 * c2) * dt,
+            AumcLinearRule::ExactPiecewiseLinear => {
+                (dt / 6.0) * ((2.0 * t1 + t2) * c1 + (t1 + 2.0 * t2) * c2)
+            }
+        };
 
         // Linear-up / log-down trapezoidal AUC & AUMC
         let (auc_hyb, aumc_hyb) = if c1 > c2 && c2 > 0.0 {
@@ -217,7 +230,7 @@ impl OrderedSummary for ApsoExposureSummary {
     }
 
     #[inline]
-    fn merge_ordered(&self, other: &Self, _policy: &IntegrationPolicy) -> Self {
+    fn merge_ordered(&self, other: &Self, policy: &IntegrationPolicy) -> Self {
         if self.is_empty {
             return *other;
         }
@@ -334,11 +347,11 @@ impl OrderedSummary for ApsoExposureSummary {
         // `bridge_missing` is false. Re-consulting `policy.bridge_missing`
         // here would double-apply that policy and (under the common
         // `bridge_missing = true` default) unconditionally bridge across
-        // cells that must never bridge. `_policy` is unused in this impl —
-        // kept only to satisfy the `OrderedSummary` trait signature; unlike
-        // some ordered summaries, `calculate_bridge` below is policy-free
-        // (both linear and hybrid variants are always computed, matching
-        // `compute_exposure_metrics`'s own "method is ignored" convention).
+        // cells that must never bridge. The only policy field this impl reads
+        // is `aumc_linear_rule`, which `calculate_bridge` needs to form the
+        // linear-segment first moment the same way the fused kernel does;
+        // `method` is still ignored (both linear and hybrid variants are always
+        // computed, matching `compute_exposure_metrics`'s own convention).
         let can_bridge = !(self.trailing_barrier || other.leading_barrier);
         // `has_segment` mirrors the production fused kernel's own sticky
         // per-lane flag: it becomes true the first time two usable-bearing
@@ -353,6 +366,7 @@ impl OrderedSummary for ApsoExposureSummary {
                 self.last_conc,
                 other.first_time,
                 other.first_conc,
+                policy.aumc_linear_rule,
             )
         } else {
             (0.0, 0.0, 0.0, 0.0)
@@ -430,8 +444,20 @@ mod tests {
 
         // Linear AUC = 0.5 * (10 + 4) * 2 = 14
         assert!((merged.auc_linear - 14.0).abs() < 1e-12);
-        // Linear AUMC = (2/6) * (2*0 + 2)*10 + (0 + 2*2)*4 = (1/3) * (20 + 16) = 12
-        assert!((merged.aumc_linear - 12.0).abs() < 1e-12);
+        // Default rule is the trapezoid on the (t, t*C) points (Phoenix/PKNCA):
+        // AUMC = 0.5 * (0*10 + 2*4) * 2 = 8
+        assert!((merged.aumc_linear - 8.0).abs() < 1e-12);
+
+        // Opt-in exact piecewise-linear moment:
+        // AUMC = (2/6) * ((2*0 + 2)*10 + (0 + 2*2)*4) = (1/3) * (20 + 16) = 12
+        let exact_policy = IntegrationPolicy {
+            aumc_linear_rule: AumcLinearRule::ExactPiecewiseLinear,
+            ..IntegrationPolicy::default()
+        };
+        let merged_exact = p1.merge_ordered(&p2, &exact_policy);
+        assert!((merged_exact.aumc_linear - 12.0).abs() < 1e-12);
+        // The two rules differ by exactly h^2 * (c2 - c1) / 6 = 4 * (4 - 10) / 6 = -4.
+        assert!((merged.aumc_linear - merged_exact.aumc_linear - (-4.0)).abs() < 1e-12);
 
         // Log decline: q = ln(10/4)
         let q = (10.0_f64 / 4.0).ln();

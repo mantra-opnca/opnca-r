@@ -223,13 +223,17 @@ pub trait FusedNcaKernels: TensorNcaBackend {
     ///
     /// This is intentionally a panel-level kernel: callers needing segment exposure
     /// or cumulative AUC must use [`Self::integrate_segments`] instead. `usable` and
-    /// `barrier` have the same semantics as `integrate_segments`.
+    /// `barrier` have the same semantics as `integrate_segments`. `aumc_linear_rule`
+    /// selects the linear-segment first-moment formula (both the linear and the
+    /// linear-up/log-down AUMC outputs apply it to their linearly-integrated segments;
+    /// log-integrated segments are unaffected).
     fn exposure_metrics(
         &self,
         time: &Self::FloatTensor,
         conc: &Self::FloatTensor,
         usable: &Self::BoolTensor,
         barrier: &Self::BoolTensor,
+        aumc_linear_rule: opnca_policy::AumcLinearRule,
     ) -> Result<ExposureMetricsTensorSet<Self>, Self::Error>
     where
         Self: Sized;

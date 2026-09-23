@@ -22,6 +22,7 @@ fn default_policy() -> IntegrationPolicy {
         method: IntegrationMethod::LinearUpLogDown,
         bridge_missing: true,
         actual_time_required: true,
+        aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
     }
 }
 
@@ -504,11 +505,21 @@ proptest! {
     fn apso_wiring_matches_fused_exposure_metrics_batch(
         profiles in arbitrary_batch_observations(1, 6, 4, 12),
         bridge_missing in proptest::bool::ANY,
+        exact_aumc in proptest::bool::ANY,
     ) {
+        // Both linear-segment AUMC rules: the APSO bridge and the fused kernel each
+        // read `aumc_linear_rule` independently, so this also pins that they agree
+        // on which formula the policy selects.
+        let aumc_linear_rule = if exact_aumc {
+            opnca_policy::AumcLinearRule::ExactPiecewiseLinear
+        } else {
+            opnca_policy::AumcLinearRule::TrapezoidOnMoment
+        };
         let policy = IntegrationPolicy {
             method: IntegrationMethod::LinearUpLogDown,
             bridge_missing,
             actual_time_required: true,
+            aumc_linear_rule,
         };
         let batch = multi_profile_batch_from_observations(&profiles);
         let tensor = TensorEngine::new(NdarrayBackend);
@@ -615,6 +626,7 @@ fn soft_missing_gap_blocks_bridge_when_bridge_missing_false() {
         method: IntegrationMethod::LinearUpLogDown,
         bridge_missing: false,
         actual_time_required: true,
+        aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
     };
     let times = [0.0, 1.0, 2.0];
     let concs = [10.0, 0.0, 6.0];
@@ -731,6 +743,7 @@ fn early_barrier_does_not_suppress_unrelated_later_gap() {
         method: IntegrationMethod::LinearUpLogDown,
         bridge_missing: false,
         actual_time_required: true,
+        aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
     };
     let times = [0.0, 1.0, 2.0, 3.0, 4.0];
     let concs = [10.0, 0.0, 8.0, 0.0, 4.0];

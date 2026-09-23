@@ -21,6 +21,9 @@ screen_outliers(
   rules = point_outlier_rules(),
   trajectory_quantile = 0.9,
   metrics = c("auclast", "cmax"),
+  run_observation = TRUE,
+  run_trajectory = TRUE,
+  run_metric = TRUE,
   loto_sensitivity = TRUE,
   bias_sensitivity = TRUE,
   engine = c("tensor", "reference")
@@ -60,6 +63,14 @@ that run's fence-fitting rather than logged, and never flagged.}
 \item{trajectory_quantile}{Quantile threshold for trajectory Mahalanobis outlier detection (default 0.90).}
 
 \item{metrics}{Character vector of scalar metrics to screen (default \code{c("auclast", "cmax")}).}
+
+\item{run_observation}{Run Tier 1 observation-level point-rule screening (default \code{TRUE}).}
+
+\item{run_trajectory}{Run Tier 2 trajectory-level Mahalanobis screening (default \code{TRUE}).
+Requires at least 3 profiles; set \code{FALSE} to screen a smaller cohort with only the
+other tiers.}
+
+\item{run_metric}{Run Tier 3 scalar metric-outlier screening (default \code{TRUE}).}
 
 \item{loto_sensitivity}{Compute Leave-One-Timepoint-Out (LOTO) sensitivity and derivatives (default \code{TRUE}).}
 

@@ -4,7 +4,7 @@
 
 use ndarray::Array2;
 use opnca_backend_ndarray::NdarrayBackend;
-use opnca_policy::{IntegrationMethod, IntegrationPolicy};
+use opnca_policy::{AumcLinearRule, IntegrationMethod, IntegrationPolicy};
 use opnca_reference_engine::{ReferenceEngine, ReferenceTerminalMode};
 use opnca_tensor_engine::TensorEngine;
 use opnca_validation::strategies::arbitrary_batch;
@@ -29,23 +29,36 @@ fn linear_policy() -> IntegrationPolicy {
         method: IntegrationMethod::Linear,
         bridge_missing: true,
         actual_time_required: true,
+        aumc_linear_rule: AumcLinearRule::default(),
     }
+}
+
+fn arbitrary_aumc_rule() -> impl Strategy<Value = AumcLinearRule> {
+    prop_oneof![
+        Just(AumcLinearRule::TrapezoidOnMoment),
+        Just(AumcLinearRule::ExactPiecewiseLinear),
+    ]
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(200))]
 
+    /// Both engines under both linear-segment AUMC rules (the reference engine's
+    /// trapezoid/exact arms are independently written, so this is a real
+    /// cross-check of each rule, not one formula copied twice).
     #[test]
     fn tensor_and_reference_agree_on_exposure_metrics(
-        batch in arbitrary_batch(4, 7)
+        batch in arbitrary_batch(4, 7),
+        aumc_linear_rule in arbitrary_aumc_rule(),
     ) {
+        let policy = IntegrationPolicy { aumc_linear_rule, ..linear_policy() };
         let reference = ReferenceEngine::new(ReferenceTerminalMode::RefitEachSuffix);
-        let reference_results = reference.compute_exposure_metrics(&batch);
+        let reference_results = reference.compute_exposure_metrics_with_policy(&batch, &policy);
 
         let tensor = TensorEngine::new(NdarrayBackend);
-        let tensor_results = tensor.compute_exposure_metrics(&batch, &linear_policy()).unwrap();
+        let tensor_results = tensor.compute_exposure_metrics(&batch, &policy).unwrap();
         let eager_results = tensor
-            .compute_exposure_metrics_eager(&batch, &linear_policy())
+            .compute_exposure_metrics_eager(&batch, &policy)
             .unwrap();
 
         for (i, r) in reference_results.iter().enumerate() {

@@ -564,6 +564,14 @@ pub struct IntegrationSection {
     pub bridge_missing: bool,
     #[serde(default = "default_true")]
     pub actual_time_required: bool,
+    /// `"trapezoid-on-moment"` (default) or `"exact-piecewise-linear"`; see
+    /// [`opnca_policy::AumcLinearRule`].
+    #[serde(default = "default_aumc_linear_rule")]
+    pub aumc_linear_rule: String,
+}
+
+fn default_aumc_linear_rule() -> String {
+    "trapezoid-on-moment".to_string()
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -745,6 +753,19 @@ pub fn parse_integration_method(raw: &str) -> Result<IntegrationMethod, IoError>
     }
 }
 
+pub fn parse_aumc_linear_rule(raw: &str) -> Result<opnca_policy::AumcLinearRule, IoError> {
+    match raw {
+        "trapezoid-on-moment" => Ok(opnca_policy::AumcLinearRule::TrapezoidOnMoment),
+        "exact-piecewise-linear" => Ok(opnca_policy::AumcLinearRule::ExactPiecewiseLinear),
+        other => Err(IoError::InvalidValue {
+            column: "integration.aumc_linear_rule".into(),
+            row: 0,
+            value: other.into(),
+            reason: "expected trapezoid-on-moment or exact-piecewise-linear".into(),
+        }),
+    }
+}
+
 pub fn parse_compatibility(raw: &str) -> Result<CompatibilityMode, IoError> {
     match raw {
         "pknca" => Ok(CompatibilityMode::Pknca),
@@ -764,6 +785,7 @@ impl IntegrationSection {
             method: parse_integration_method(&self.method)?,
             bridge_missing: self.bridge_missing,
             actual_time_required: self.actual_time_required,
+            aumc_linear_rule: parse_aumc_linear_rule(&self.aumc_linear_rule)?,
         })
     }
 }

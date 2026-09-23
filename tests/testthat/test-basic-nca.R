@@ -97,3 +97,34 @@ test_that("benchmark_opnca executes without error", {
   expect_true(nrow(bench) >= 1)
   expect_true(all(bench$elapsed_ms > 0))
 })
+
+test_that("aumc_linear_rule defaults to the PKNCA/Phoenix trapezoid and the exact rule differs by h^2 dC / 6", {
+  times <- c(0, 0.5, 1, 2, 4, 8)
+  conc <- c(0, 4, 7, 9, 6, 2)
+  pk_data <- data.frame(
+    USUBJID = "P1", ACTUAL_TIME = times, CONC = conc, DOSE = 100,
+    ROUTE = "extravascular", stringsAsFactors = FALSE
+  )
+  value_of <- function(fit) {
+    df <- as.data.frame(fit)
+    df$value[df$metric == "aumclast"]
+  }
+  fit_default <- opnca(pk_data, integration = "linear", metrics = "aumclast")
+  fit_trap <- opnca(pk_data, integration = "linear", metrics = "aumclast",
+                    aumc_linear_rule = "trapezoid-on-moment")
+  fit_exact <- opnca(pk_data, integration = "linear", metrics = "aumclast",
+                     aumc_linear_rule = "exact-piecewise-linear")
+  fit_ref_exact <- opnca(pk_data, integration = "linear", metrics = "aumclast",
+                         aumc_linear_rule = "exact-piecewise-linear", engine = "reference")
+
+  h <- diff(times)
+  trapezoid <- sum(h * (head(times, -1) * head(conc, -1) + tail(times, -1) * tail(conc, -1)) / 2)
+  gap <- sum(h^2 * diff(conc) / 6)
+
+  expect_identical(fit_default$call_args$aumc_linear_rule, "trapezoid-on-moment")
+  expect_equal(value_of(fit_default), trapezoid, tolerance = 1e-12)
+  expect_equal(value_of(fit_trap), value_of(fit_default))
+  expect_equal(value_of(fit_trap) - value_of(fit_exact), gap, tolerance = 1e-12)
+  expect_equal(value_of(fit_exact), value_of(fit_ref_exact), tolerance = 1e-12)
+  expect_error(opnca(pk_data, metrics = "aumclast", aumc_linear_rule = "simpson"))
+})

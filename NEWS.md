@@ -1,5 +1,19 @@
 # opnca
 
+# opnca (development version)
+
+## Bug fixes
+
+* `opnca()` gained an `aumc_linear_rule` parameter. Linear-segment AUMC now
+  defaults to the trapezoid applied to the sampled `(t, t*C)` points, matching
+  PKNCA and Phoenix WinNonlin; the previous exact-integral formula is still
+  available as `aumc_linear_rule = "exact-piecewise-linear"`. This changes
+  `aumclast`, `aumcinf_obs`/`aumcinf_pred`, `mrt_inf`, `mrt_system`, and `vss`
+  on any profile with a non-constant linearly-integrated segment (every rising
+  segment under the default `linear-up-log-down` integration method).
+  `aumclast`/`aumcinf`/`mrt_inf`/`vss` are now checked against PKNCA for the
+  first time.
+
 # opnca 0.2.0
 
 ## New features

@@ -232,6 +232,7 @@ fn assess_mechanism(
         method: IntegrationMethod::Linear,
         bridge_missing: true,
         actual_time_required: true,
+        aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
     };
     let prepared = engine.apply_conventional_policies(
         &batch,

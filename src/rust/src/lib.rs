@@ -70,6 +70,10 @@ fn parse_integration(raw: &str) -> extendr_api::Result<IntegrationMethod> {
     input::parse_integration_method(raw).map_err(|e| Error::from(e.to_string()))
 }
 
+fn parse_aumc_rule(raw: &str) -> extendr_api::Result<opnca_policy::AumcLinearRule> {
+    input::parse_aumc_linear_rule(raw).map_err(|e| Error::from(e.to_string()))
+}
+
 fn parse_compat(raw: &str) -> extendr_api::Result<CompatibilityMode> {
     input::parse_compatibility(raw).map_err(|e| Error::from(e.to_string()))
 }
@@ -574,6 +578,7 @@ fn rust_calculate(
     engine: &str,
     reference_terminal: &str,
     integration_method: &str,
+    aumc_linear_rule: &str,
     terminal_min_points: i32,
     terminal_adjusted_r2_tolerance: f64,
     terminal_exclude_tmax: bool,
@@ -637,6 +642,7 @@ fn rust_calculate(
         method: parse_integration(integration_method)?,
         bridge_missing: true,
         actual_time_required: true,
+        aumc_linear_rule: parse_aumc_rule(aumc_linear_rule)?,
     };
     let terminal = build_terminal_policy(
         terminal_min_points,
@@ -871,6 +877,7 @@ fn rust_validate_engines(
         method: IntegrationMethod::LinearUpLogDown,
         bridge_missing: true,
         actual_time_required: true,
+        aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
     };
     let terminal = build_terminal_policy(3, 1e-4, false, true, None, None, None, compatibility)?;
     let route_policy = RoutePolicy {
@@ -1059,6 +1066,7 @@ fn rust_benchmark_opnca(
         method: IntegrationMethod::LogDown,
         bridge_missing: true,
         actual_time_required: true,
+        aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
     };
     let terminal = TerminalSelectionPolicy {
         min_points: 3,
@@ -2162,6 +2170,7 @@ fn rust_morphometry(
             method: IntegrationMethod::LinearUpLogDown,
             bridge_missing: true,
             actual_time_required: true,
+            aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
         },
         terminal: TerminalSelectionPolicy {
             min_points: 3,

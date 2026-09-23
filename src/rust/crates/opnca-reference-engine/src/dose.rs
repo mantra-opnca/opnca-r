@@ -409,6 +409,7 @@ mod tests {
             method: IntegrationMethod::LogDown,
             bridge_missing: true,
             actual_time_required: true,
+            aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
         }
     }
 
@@ -498,6 +499,7 @@ mod tests {
             method: IntegrationMethod::Linear,
             bridge_missing: true,
             actual_time_required: true,
+            aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
         };
         let out = engine.compute_steady_state_metrics(&b, &linear);
         let r = out[0];

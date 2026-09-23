@@ -16,7 +16,7 @@ use opnca_backend_ndarray::layout::{
     to_time_major_bool,
 };
 use opnca_backend_ndarray::NdarrayBackend;
-use opnca_policy::{CompatibilityMode, TerminalEstimator, TerminalSelectionPolicy};
+use opnca_policy::{AumcLinearRule, CompatibilityMode, TerminalEstimator, TerminalSelectionPolicy};
 use opnca_reference_engine::{ReferenceEngine, ReferenceTerminalMode};
 use opnca_types::BatchInput;
 use opnca_validation::strategies::arbitrary_batch;
@@ -77,7 +77,7 @@ fn analytical_constant_concentration_backend_differential() {
     // 1. Standard NdarrayBackend
     let backend = NdarrayBackend;
     let pm = backend
-        .exposure_metrics(&time, &conc, &usable, &barrier)
+        .exposure_metrics(&time, &conc, &usable, &barrier, AumcLinearRule::default())
         .unwrap();
 
     // 2. Time-Major
@@ -85,15 +85,29 @@ fn analytical_constant_concentration_backend_differential() {
     let conc_tm = to_time_major(&conc);
     let usable_tm = to_time_major_bool(&usable);
     let barrier_tm = to_time_major_bool(&barrier);
-    let tm = exposure_metrics_time_major(&time_tm, &conc_tm, &usable_tm, &barrier_tm).unwrap();
+    let tm = exposure_metrics_time_major(
+        &time_tm,
+        &conc_tm,
+        &usable_tm,
+        &barrier_tm,
+        AumcLinearRule::default(),
+    )
+    .unwrap();
 
     // 3. Blocked AoSoA
     let (time_b, orig_n) = to_blocked_aosoa::<4>(&time);
     let (conc_b, _) = to_blocked_aosoa::<4>(&conc);
     let (usable_b, _) = to_blocked_aosoa_bool::<4>(&usable);
     let (barrier_b, _) = to_blocked_aosoa_bool::<4>(&barrier);
-    let blk = exposure_metrics_blocked_aosoa::<4>(&time_b, &conc_b, &usable_b, &barrier_b, orig_n)
-        .unwrap();
+    let blk = exposure_metrics_blocked_aosoa::<4>(
+        &time_b,
+        &conc_b,
+        &usable_b,
+        &barrier_b,
+        orig_n,
+        AumcLinearRule::default(),
+    )
+    .unwrap();
 
     // Expected exact analytical values:
     // Profile 0: AUC = 5 * 4 = 20, AUMC = 5 * (4^2)/2 = 40
@@ -192,27 +206,27 @@ proptest! {
 
         // 1. NdarrayBackend
         let backend = NdarrayBackend;
-        let pm = backend.exposure_metrics(&batch.actual_time, &batch.concentration, &usable, &barrier).unwrap();
+        let pm = backend.exposure_metrics(&batch.actual_time, &batch.concentration, &usable, &barrier, AumcLinearRule::default()).unwrap();
 
         // 2. Time-Major Layout
         let time_tm = to_time_major(&batch.actual_time);
         let conc_tm = to_time_major(&batch.concentration);
         let usable_tm = to_time_major_bool(&usable);
         let barrier_tm = to_time_major_bool(&barrier);
-        let tm = exposure_metrics_time_major(&time_tm, &conc_tm, &usable_tm, &barrier_tm).unwrap();
+        let tm = exposure_metrics_time_major(&time_tm, &conc_tm, &usable_tm, &barrier_tm, AumcLinearRule::default()).unwrap();
 
         // 3. Blocked AoSoA Layout (L=4 and L=8)
         let (time_b4, orig_n) = to_blocked_aosoa::<4>(&batch.actual_time);
         let (conc_b4, _) = to_blocked_aosoa::<4>(&batch.concentration);
         let (usable_b4, _) = to_blocked_aosoa_bool::<4>(&usable);
         let (barrier_b4, _) = to_blocked_aosoa_bool::<4>(&barrier);
-        let blk4 = exposure_metrics_blocked_aosoa::<4>(&time_b4, &conc_b4, &usable_b4, &barrier_b4, orig_n).unwrap();
+        let blk4 = exposure_metrics_blocked_aosoa::<4>(&time_b4, &conc_b4, &usable_b4, &barrier_b4, orig_n, AumcLinearRule::default()).unwrap();
 
         let (time_b8, _) = to_blocked_aosoa::<8>(&batch.actual_time);
         let (conc_b8, _) = to_blocked_aosoa::<8>(&batch.concentration);
         let (usable_b8, _) = to_blocked_aosoa_bool::<8>(&usable);
         let (barrier_b8, _) = to_blocked_aosoa_bool::<8>(&barrier);
-        let blk8 = exposure_metrics_blocked_aosoa::<8>(&time_b8, &conc_b8, &usable_b8, &barrier_b8, orig_n).unwrap();
+        let blk8 = exposure_metrics_blocked_aosoa::<8>(&time_b8, &conc_b8, &usable_b8, &barrier_b8, orig_n, AumcLinearRule::default()).unwrap();
 
         // 4. Reference Engine
         let reference = ReferenceEngine::new(ReferenceTerminalMode::RollingSufficientStatistics);
@@ -281,7 +295,7 @@ proptest! {
         let (n_profiles, _) = batch.concentration.dim();
 
         let backend = NdarrayBackend;
-        let pm_exp = backend.exposure_metrics(&batch.actual_time, &batch.concentration, &usable, &usable.map(|&u| !u)).unwrap();
+        let pm_exp = backend.exposure_metrics(&batch.actual_time, &batch.concentration, &usable, &usable.map(|&u| !u), AumcLinearRule::default()).unwrap();
 
         // Eligibility: usable & conc > 0
         let mut eligible = Array2::<bool>::from_elem(batch.concentration.dim(), false);

@@ -8,7 +8,7 @@
 //! means, so cross-engine agreement is actually informative.
 
 use ndarray::Array2;
-use opnca_policy::{IntegrationMethod, IntegrationPolicy};
+use opnca_policy::{AumcLinearRule, IntegrationMethod, IntegrationPolicy};
 use opnca_types::BatchInput;
 
 use crate::ReferenceEngine;
@@ -41,6 +41,7 @@ fn segment_exposure_and_moment(
     t1: f64,
     c1: f64,
     method: IntegrationMethod,
+    aumc_linear_rule: AumcLinearRule,
 ) -> (f64, f64) {
     let h = t1 - t0;
     let use_log = match method {
@@ -66,7 +67,15 @@ fn segment_exposure_and_moment(
         (e, m)
     } else {
         let e = h * (c0 + c1) / 2.0;
-        let m = (h / 6.0) * ((2.0 * t0 + t1) * c0 + (t0 + 2.0 * t1) * c1);
+        let m = match aumc_linear_rule {
+            // Ordinary trapezoid on the sampled (t, t*C) points — the Phoenix/PKNCA
+            // convention.
+            AumcLinearRule::TrapezoidOnMoment => h * (t0 * c0 + t1 * c1) / 2.0,
+            // Exact moment of a linearly interpolated concentration (spec §5.5).
+            AumcLinearRule::ExactPiecewiseLinear => {
+                (h / 6.0) * ((2.0 * t0 + t1) * c0 + (t0 + 2.0 * t1) * c1)
+            }
+        };
         (e, m)
     }
 }
@@ -75,7 +84,7 @@ impl ReferenceEngine {
     /// Compute every Phase 3 exposure/extrema metric for every profile, one profile at
     /// a time (this crate's entire reason to exist per spec §11.5).
     pub fn compute_exposure_metrics(&self, batch: &BatchInput) -> Vec<ExposureMetrics> {
-        self.compute_exposure_metrics_impl(batch, true)
+        self.compute_exposure_metrics_impl(batch, true, AumcLinearRule::default())
     }
 
     /// Policy-aware exposure path used by production gathering. Missing cells may
@@ -85,13 +94,14 @@ impl ReferenceEngine {
         batch: &BatchInput,
         policy: &IntegrationPolicy,
     ) -> Vec<ExposureMetrics> {
-        self.compute_exposure_metrics_impl(batch, policy.bridge_missing)
+        self.compute_exposure_metrics_impl(batch, policy.bridge_missing, policy.aumc_linear_rule)
     }
 
     fn compute_exposure_metrics_impl(
         &self,
         batch: &BatchInput,
         bridge_missing: bool,
+        aumc_linear_rule: AumcLinearRule,
     ) -> Vec<ExposureMetrics> {
         let (n_profiles, n_time) = batch.concentration.dim();
         let mut results = Vec::with_capacity(n_profiles);
@@ -143,6 +153,7 @@ impl ReferenceEngine {
                         time,
                         conc,
                         IntegrationMethod::Linear,
+                        aumc_linear_rule,
                     );
                     let (e_hyb, m_hyb) = segment_exposure_and_moment(
                         prev_time,
@@ -150,6 +161,7 @@ impl ReferenceEngine {
                         time,
                         conc,
                         IntegrationMethod::LinearUpLogDown,
+                        aumc_linear_rule,
                     );
                     auc_lin += e_lin;
                     aumc_lin += m_lin;
@@ -242,7 +254,14 @@ impl ReferenceEngine {
                         break;
                     }
                     if boundary >= t1 {
-                        let (e, _m) = segment_exposure_and_moment(t0, c0, t1, c1, method);
+                        let (e, _m) = segment_exposure_and_moment(
+                            t0,
+                            c0,
+                            t1,
+                            c1,
+                            method,
+                            AumcLinearRule::default(),
+                        );
                         auc += e;
                     } else {
                         // Boundary interpolation always uses a linear fraction,
@@ -335,6 +354,7 @@ mod tests {
                 b.actual_time[[0, w.1]],
                 b.concentration[[0, w.1]],
                 IntegrationMethod::LogDown,
+                AumcLinearRule::default(),
             );
             sum += e;
         }

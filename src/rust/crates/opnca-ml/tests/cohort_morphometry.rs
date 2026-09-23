@@ -222,6 +222,7 @@ fn test_end_to_end_model_assisted_nca_readout() {
             method: IntegrationMethod::Linear,
             bridge_missing: false,
             actual_time_required: true,
+            aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
         },
         terminal: TerminalSelectionPolicy {
             min_points: 3,
@@ -342,6 +343,7 @@ fn test_synthetic_corpus_missing_and_blq_handling() {
             method: IntegrationMethod::Linear,
             bridge_missing: false,
             actual_time_required: true,
+            aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
         },
         terminal: TerminalSelectionPolicy {
             min_points: 3,

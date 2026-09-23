@@ -1,9 +1,9 @@
 //! `opnca validate` support (spec §13.4): a built-in tensor-vs-reference differential
 //! battery (reusing `opnca-validation::strategies`, Layer 2 of spec §14.1) plus a
-//! JSON-fixture runner for exact closed-form fixtures (Layer 1). PKNCA-based Layer 3
-//! fixture *generation* is out of scope this phase (needs R + PKNCA installed and a
-//! generation script) — `validation/pknca-fixtures/` stays empty, a documented gap,
-//! not silently dropped.
+//! JSON-fixture runner for closed-form fixtures (Layer 1, `validation/analytical/`)
+//! and independently generated PKNCA comparator fixtures (Layer 3,
+//! `validation/pknca-fixtures/`, each with an adjacent R generation script that is
+//! the only place PKNCA is ever executed).
 
 use std::path::Path;
 
@@ -394,11 +394,19 @@ pub fn run_fixture(fixture: &Fixture) -> Result<CaseReport, IoError> {
         .transpose()?
         .unwrap_or(MissingnessPolicy::ExcludeAndBridge);
 
-    let metrics: Vec<MetricId> = fixture.profiles[0]
-        .expected
-        .keys()
-        .filter_map(|k| metric_id::parse(k))
-        .collect();
+    // Union of every profile's expected keys, so a multi-profile fixture can pin
+    // route-gated metrics (cl / vz / vss) on only the profiles where they're
+    // identifiable without those metrics silently going unrequested.
+    let mut metrics: Vec<MetricId> = Vec::new();
+    for profile in &fixture.profiles {
+        for key in profile.expected.keys() {
+            if let Some(metric) = metric_id::parse(key) {
+                if !metrics.contains(&metric) {
+                    metrics.push(metric);
+                }
+            }
+        }
+    }
 
     let tensor_engine = TensorEngine::new(NdarrayBackend);
     let reference_engine = ReferenceEngine::new(ReferenceTerminalMode::RollingSufficientStatistics);
@@ -556,6 +564,7 @@ mod tests {
             method: opnca_policy::IntegrationMethod::LinearUpLogDown,
             bridge_missing: true,
             actual_time_required: true,
+            aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
         };
         let terminal = TerminalSelectionPolicy {
             min_points: 3,

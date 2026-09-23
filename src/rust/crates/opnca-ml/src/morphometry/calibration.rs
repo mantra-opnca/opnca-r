@@ -324,6 +324,7 @@ fn exposure_metric_config() -> (
             method: IntegrationMethod::Linear,
             bridge_missing: true,
             actual_time_required: true,
+            aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
         },
         TerminalSelectionPolicy {
             min_points: 3,

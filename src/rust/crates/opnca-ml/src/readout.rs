@@ -366,6 +366,7 @@ mod tests {
                 method: IntegrationMethod::Linear,
                 bridge_missing: false,
                 actual_time_required: true,
+                aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
             },
             terminal: TerminalSelectionPolicy {
                 min_points: 3,

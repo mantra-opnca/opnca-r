@@ -28,6 +28,7 @@ opnca(
   engine = c("tensor", "reference"),
   reference_terminal = c("rolling", "refit"),
   integration = c("linear-up-log-down", "linear", "log-down"),
+  aumc_linear_rule = c("trapezoid-on-moment", "exact-piecewise-linear"),
   metrics = c("cmax", "tmax", "auclast", "lambda_z", "half_life"),
   terminal = terminal_rules(),
   route_require_identifiable_systemic_volume = TRUE,
@@ -72,6 +73,12 @@ independently implemented comparison engine, spec section 13.1).}
 \code{engine = "reference"}.}
 
 \item{integration}{\code{"linear-up-log-down"} (default), \code{"linear"}, or \code{"log-down"}.}
+
+\item{aumc_linear_rule}{Linear-segment AUMC formula: \code{"trapezoid-on-moment"}
+(default; the trapezoid applied to the sampled \code{t * C} points, matching Phoenix
+WinNonlin and PKNCA) or \code{"exact-piecewise-linear"} (the exact integral of
+\code{t * C(t)} for linearly interpolated \code{C}). Log-integrated segments are unaffected;
+the two rules differ per segment by exactly \code{dt^2 * (C_next - C_prev) / 6}.}
 
 \item{metrics}{Character vector of metric tokens (see \code{opnca_metrics()}).}
 

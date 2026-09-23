@@ -14,12 +14,12 @@ pub mod numerics;
 
 use error::NdarrayBackendError;
 use ndarray::{Array1, Array2, Axis, Zip};
-use numerics::stable_phi1_phi2;
+use numerics::{linear_moment, stable_phi1_phi2};
 use opnca_backend_api::{
     ExposureMetricsTensorSet, ExposureOutputs, ExposureTensorSet, FusedNcaKernels,
     TensorNcaBackend, TerminalSelectionTensorSet, TerminalStatistics,
 };
-use opnca_policy::{CompatibilityMode, IntegrationMethod, IntegrationPolicy};
+use opnca_policy::{AumcLinearRule, CompatibilityMode, IntegrationMethod, IntegrationPolicy};
 
 /// The Phase 1 CPU backend. Stateless: all state lives in the tensors passed to each
 /// call.
@@ -217,6 +217,7 @@ impl FusedNcaKernels for NdarrayBackend {
         conc: &Self::FloatTensor,
         usable: &Self::BoolTensor,
         barrier: &Self::BoolTensor,
+        aumc_linear_rule: AumcLinearRule,
     ) -> Result<ExposureMetricsTensorSet<Self>, Self::Error> {
         check_same_shape(time, usable)?;
         check_same_shape(conc, usable)?;
@@ -289,9 +290,13 @@ impl FusedNcaKernels for NdarrayBackend {
                     if has_previous[lane] {
                         let h = current_time - previous_time[lane];
                         let linear_e = h * (previous_conc[lane] + current_conc) / 2.0;
-                        let linear_m = (h / 6.0)
-                            * ((2.0 * previous_time[lane] + current_time) * previous_conc[lane]
-                                + (previous_time[lane] + 2.0 * current_time) * current_conc);
+                        let linear_m = linear_moment(
+                            aumc_linear_rule,
+                            previous_time[lane],
+                            current_time,
+                            previous_conc[lane],
+                            current_conc,
+                        );
                         local_auc_linear[lane] += linear_e;
                         local_aumc_linear[lane] += linear_m;
 
@@ -447,8 +452,8 @@ impl FusedNcaKernels for NdarrayBackend {
                     (e, m)
                 } else {
                     let e = h * (c_minus + c_plus) / 2.0;
-                    let m = (h / 6.0)
-                        * ((2.0 * a_minus + a_plus) * c_minus + (a_minus + 2.0 * a_plus) * c_plus);
+                    let m =
+                        linear_moment(policy.aumc_linear_rule, a_minus, a_plus, c_minus, c_plus);
                     (e, m)
                 };
                 segment_exposure[[i, j]] = e;
@@ -1011,6 +1016,7 @@ mod tests {
             method: IntegrationMethod::Linear,
             bridge_missing: true,
             actual_time_required: true,
+            aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
         };
         let out = backend
             .integrate_segments(
@@ -1047,6 +1053,7 @@ mod tests {
             method: IntegrationMethod::LogDown,
             bridge_missing: true,
             actual_time_required: true,
+            aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
         };
         let out = backend
             .integrate_segments(

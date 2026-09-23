@@ -92,6 +92,8 @@ An object of class \code{opnca_fim} containing:
 \item \code{cohort_parameters}: Data frame of population parameter typical values and IIV screening recommendations.
 \item \code{subject_winners}: Data frame of per-subject winning model structures and diagnostics.
 \item \code{initial_estimates}: List containing NONMEM \verb{$THETA}, Monolix \verb{[POPULATION]}, Pumas \verb{@init}, and nlmixr2 \code{ini({})} syntax blocks.
+\item \code{observed} (\code{mode = "profile"} only): Data frame of that profile's own observed \code{time}/\code{concentration} pairs.
+\item \code{fitted_curve} (\code{mode = "profile"} only): Data frame of a dense \code{time}/\code{concentration} curve from the winning fit's own model, for plotting a fitted-curve-vs-observed overlay.
 }
 }
 \description{

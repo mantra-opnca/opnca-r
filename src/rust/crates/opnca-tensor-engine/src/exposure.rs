@@ -59,8 +59,9 @@ where
 {
     /// Compute every Phase 3 exposure/extrema metric for the whole batch at once.
     /// `integration`'s `method` field is ignored here — both the linear and the
-    /// linear-up/log-down variants are always produced — only `bridge_missing` and
-    /// `actual_time_required` are taken from the caller's policy.
+    /// linear-up/log-down variants are always produced — only `bridge_missing`,
+    /// `actual_time_required`, and `aumc_linear_rule` are taken from the caller's
+    /// policy.
     #[inline]
     pub fn compute_exposure_metrics(
         &self,
@@ -74,6 +75,7 @@ where
             &batch.concentration,
             &usable,
             &barrier,
+            integration.aumc_linear_rule,
         )?;
 
         Ok(ExposureMetricsBatch {
@@ -478,6 +480,7 @@ mod tests {
             method: IntegrationMethod::Linear,
             bridge_missing: true,
             actual_time_required: true,
+            aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
         }
     }
 

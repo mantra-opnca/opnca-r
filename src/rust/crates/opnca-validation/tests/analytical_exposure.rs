@@ -4,7 +4,7 @@
 
 use ndarray::Array2;
 use opnca_backend_ndarray::NdarrayBackend;
-use opnca_policy::{IntegrationMethod, IntegrationPolicy};
+use opnca_policy::{AumcLinearRule, IntegrationMethod, IntegrationPolicy};
 use opnca_reference_engine::{ReferenceEngine, ReferenceTerminalMode};
 use opnca_tensor_engine::TensorEngine;
 use opnca_types::{AxisLayout, BatchInput, BatchMetadata, ProfileId, Route, UnitSpecification};
@@ -50,6 +50,14 @@ fn linear_policy() -> IntegrationPolicy {
         method: IntegrationMethod::Linear,
         bridge_missing: true,
         actual_time_required: true,
+        aumc_linear_rule: AumcLinearRule::default(),
+    }
+}
+
+fn linear_policy_with_rule(rule: AumcLinearRule) -> IntegrationPolicy {
+    IntegrationPolicy {
+        aumc_linear_rule: rule,
+        ..linear_policy()
     }
 }
 
@@ -79,10 +87,11 @@ fn constant_concentration_matches_exact_auc_and_aumc_on_both_engines() {
 }
 
 /// Linear concentration ramp `C(t) = a + b*t`: linear trapezoidal integration is exact
-/// for a genuinely linear integrand, so `AUC = a*T + b*T^2/2` and
-/// `AUMC = a*T^2/2 + b*T^3/3` exactly, for any sampling grid (spec §14.2's "Linear
-/// concentration, with exact piecewise-linear AUC and moment"). Uses an irregular grid
-/// to also exercise unequal actual-time spacing.
+/// for a genuinely linear integrand, so `AUC = a*T + b*T^2/2` and — under the
+/// opt-in `AumcLinearRule::ExactPiecewiseLinear` — `AUMC = a*T^2/2 + b*T^3/3`
+/// exactly, for any sampling grid (spec §14.2's "Linear concentration, with exact
+/// piecewise-linear AUC and moment"). Uses an irregular grid to also exercise unequal
+/// actual-time spacing.
 #[test]
 fn linear_ramp_matches_exact_auc_and_aumc_on_an_irregular_grid() {
     let a = 2.0;
@@ -93,18 +102,62 @@ fn linear_ramp_matches_exact_auc_and_aumc_on_an_irregular_grid() {
     let t = *times.last().unwrap();
     let expected_auc = a * t + b_coeff * t * t / 2.0;
     let expected_aumc = a * t * t / 2.0 + b_coeff * t * t * t / 3.0;
+    let policy = linear_policy_with_rule(AumcLinearRule::ExactPiecewiseLinear);
+
+    let tensor = TensorEngine::new(NdarrayBackend);
+    let out = tensor.compute_exposure_metrics(&batch_in, &policy).unwrap();
+    assert!((out.auc_last_linear[[0, 0]] - expected_auc).abs() < 1e-9);
+    assert!((out.aumc_last_linear[[0, 0]] - expected_aumc).abs() < 1e-9);
+
+    let reference = ReferenceEngine::new(ReferenceTerminalMode::RefitEachSuffix);
+    let r = reference.compute_exposure_metrics_with_policy(&batch_in, &policy)[0];
+    assert!((r.auc_last_linear.unwrap() - expected_auc).abs() < 1e-9);
+    assert!((r.aumc_last_linear.unwrap() - expected_aumc).abs() < 1e-9);
+}
+
+/// The same linear ramp under the default `AumcLinearRule::TrapezoidOnMoment`
+/// (Phoenix WinNonlin / PKNCA convention): the trapezoid is applied to the sampled
+/// `(t, t*C)` points, which for a genuinely linear `C` is *not* exact — `t*C` is
+/// quadratic in `t`. The closed-form expectation is the hand-summed piecewise
+/// trapezoid, and it exceeds the exact integral by exactly `Σ h_i^2 (C_{i+1}-C_i)/6`.
+/// Both engines (and the no-policy reference entry point, which uses the default
+/// rule) must agree with it.
+#[test]
+fn linear_ramp_matches_moment_trapezoid_under_default_rule() {
+    let a = 2.0;
+    let b_coeff = 3.0;
+    let times = [0.0, 0.3, 1.0, 1.4, 2.5];
+    let concentrations: Vec<f64> = times.iter().map(|&t| a + b_coeff * t).collect();
+    let batch_in = batch(&times, &concentrations);
+    let t = *times.last().unwrap();
+    let exact_aumc = a * t * t / 2.0 + b_coeff * t * t * t / 3.0;
+    let mut expected_aumc = 0.0;
+    let mut expected_gap = 0.0;
+    for w in times.windows(2).zip(concentrations.windows(2)) {
+        let (t0, t1) = (w.0[0], w.0[1]);
+        let (c0, c1) = (w.1[0], w.1[1]);
+        let h = t1 - t0;
+        expected_aumc += h * (t0 * c0 + t1 * c1) / 2.0;
+        expected_gap += h * h * (c1 - c0) / 6.0;
+    }
+    assert!(expected_gap > 0.0);
+    assert!((expected_aumc - exact_aumc - expected_gap).abs() < 1e-9);
+    assert_eq!(
+        linear_policy().aumc_linear_rule,
+        AumcLinearRule::TrapezoidOnMoment
+    );
 
     let tensor = TensorEngine::new(NdarrayBackend);
     let out = tensor
         .compute_exposure_metrics(&batch_in, &linear_policy())
         .unwrap();
-    assert!((out.auc_last_linear[[0, 0]] - expected_auc).abs() < 1e-9);
     assert!((out.aumc_last_linear[[0, 0]] - expected_aumc).abs() < 1e-9);
 
     let reference = ReferenceEngine::new(ReferenceTerminalMode::RefitEachSuffix);
     let r = reference.compute_exposure_metrics(&batch_in)[0];
-    assert!((r.auc_last_linear.unwrap() - expected_auc).abs() < 1e-9);
     assert!((r.aumc_last_linear.unwrap() - expected_aumc).abs() < 1e-9);
+    let r_policy = reference.compute_exposure_metrics_with_policy(&batch_in, &linear_policy())[0];
+    assert!((r_policy.aumc_last_linear.unwrap() - expected_aumc).abs() < 1e-9);
 }
 
 /// Monoexponential decline `C(t) = C0*e^{-lambda*t}`: log-trapezoidal ("log-down")

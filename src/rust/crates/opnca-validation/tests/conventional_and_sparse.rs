@@ -109,6 +109,7 @@ fn bridge_and_no_bridge_preserve_raw_axis_and_change_only_gap_edges() {
         method: IntegrationMethod::Linear,
         bridge_missing: true,
         actual_time_required: true,
+        aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
     };
     let no_bridge = IntegrationPolicy {
         bridge_missing: false,
