@@ -1,6 +1,6 @@
 # opnca
 
-# opnca (development version)
+# opnca 0.2.1
 
 ## Bug fixes
 
