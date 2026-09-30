@@ -149,14 +149,14 @@ fn usable_mask(batch: &BatchInput) -> Array2<bool> {
         .map_collect(|&o, &s, &b, &m, &e| o && !s && !b && !m && !e)
 }
 
-/// Semantic segment barriers (spec §5.1, §8.2): structural padding and explicit
-/// exclusions are never bridgeable; ordinary missing cells are barriers only under
-/// the no-bridge policy.
+/// Semantic segment barriers (spec §5.1, §8.2): structural padding is never
+/// bridgeable; explicit exclusions and ordinary missing cells are barriers only
+/// under the no-bridge policy.
 fn barrier_mask(batch: &BatchInput, bridge_missing: bool) -> Array2<bool> {
     Zip::from(&batch.structural)
         .and(&batch.excluded)
         .and(&batch.missing)
-        .map_collect(|&s, &e, &m| s || e || (!bridge_missing && m))
+        .map_collect(|&s, &e, &m| s || (!bridge_missing && (e || m)))
 }
 
 fn index_is_valid(index: &Array2<i64>) -> Array2<bool> {

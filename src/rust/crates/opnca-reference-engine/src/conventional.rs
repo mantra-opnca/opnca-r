@@ -111,7 +111,9 @@ impl ReferenceEngine {
                         || batch.blq[[p, t]]
                         || batch.excluded[[p, t]]
                         || batch.structural[[p, t]];
-                    barrier |= batch.structural[[p, t]] || batch.excluded[[p, t]];
+                    barrier |= batch.structural[[p, t]]
+                        || (missingness != MissingnessPolicy::ExcludeAndBridge
+                            && batch.excluded[[p, t]]);
                 }
             }
             provenance.push(info);

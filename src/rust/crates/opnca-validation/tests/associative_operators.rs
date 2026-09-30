@@ -45,8 +45,8 @@ fn batch_from_observations(obs: &[ApsoObservation]) -> BatchInput {
     let concentration = ndarray::Array2::from_shape_vec((1, t_len), concs).unwrap();
     let observed = ndarray::Array2::from_shape_vec((1, t_len), usable).unwrap();
     let missing = ndarray::Array2::from_elem((1, t_len), false);
-    let excluded = ndarray::Array2::from_shape_vec((1, t_len), barrier).unwrap();
-    let structural = ndarray::Array2::from_elem((1, t_len), false);
+    let excluded = ndarray::Array2::from_elem((1, t_len), false);
+    let structural = ndarray::Array2::from_shape_vec((1, t_len), barrier).unwrap();
     let blq = ndarray::Array2::from_elem((1, t_len), false);
 
     BatchInput {
@@ -80,7 +80,7 @@ fn batch_from_observations(obs: &[ApsoObservation]) -> BatchInput {
 /// Build a single-profile `BatchInput` from raw per-cell mask columns, for
 /// fixtures that need to distinguish `excluded`/`structural`/`missing`
 /// directly (unlike [`batch_from_observations`], which always maps
-/// `ApsoObservation.barrier` onto `excluded`).
+/// `ApsoObservation.barrier` onto `structural`).
 fn batch_from_raw(
     times: &[f64],
     concs: &[f64],
@@ -129,9 +129,9 @@ fn batch_from_raw(
 
 /// The `barrier` value a correctly-behaving caller would compute for a given
 /// cell and policy, matching `opnca_tensor_engine`'s private `barrier_mask`
-/// exactly (`structural || excluded || (!bridge_missing && missing)`).
+/// exactly (`structural || (!bridge_missing && (excluded || missing))`).
 fn expected_barrier(structural: bool, excluded: bool, missing: bool, bridge_missing: bool) -> bool {
-    structural || excluded || (!bridge_missing && missing)
+    structural || (!bridge_missing && (excluded || missing))
 }
 
 /// The `usable` value a correctly-behaving caller would compute for a given
@@ -193,7 +193,7 @@ fn arbitrary_observations_of_len(len: usize) -> impl Strategy<Value = Vec<ApsoOb
                 // usable=true, barrier=true observation is therefore not
                 // a state `batch_from_observations` can faithfully
                 // reproduce as a `BatchInput` (it maps `barrier` onto
-                // `excluded`, which would independently force
+                // `structural`, which would independently force
                 // `usable_mask` false regardless of the `usable` flag) —
                 // force barrier off whenever usable is set, so generated
                 // cases stay representable and comparable against
@@ -265,8 +265,8 @@ fn multi_profile_batch_from_observations(profiles: &[Vec<ApsoObservation>]) -> B
     let concentration = ndarray::Array2::from_shape_vec((n_profiles, t_len), concs).unwrap();
     let observed = ndarray::Array2::from_shape_vec((n_profiles, t_len), usable).unwrap();
     let missing = ndarray::Array2::from_elem((n_profiles, t_len), false);
-    let excluded = ndarray::Array2::from_shape_vec((n_profiles, t_len), barrier).unwrap();
-    let structural = ndarray::Array2::from_elem((n_profiles, t_len), false);
+    let excluded = ndarray::Array2::from_elem((n_profiles, t_len), false);
+    let structural = ndarray::Array2::from_shape_vec((n_profiles, t_len), barrier).unwrap();
     let blq = ndarray::Array2::from_elem((n_profiles, t_len), false);
 
     BatchInput {
@@ -575,20 +575,20 @@ proptest! {
     }
 }
 
-/// A hard barrier (an explicit exclusion) must block bridging even under the
+/// A hard barrier (structural padding) must block bridging even under the
 /// default `bridge_missing = true` policy — `barrier_mask` treats structural
-/// padding and explicit exclusions as unconditional, regardless of the
+/// padding as unconditional, regardless of the
 /// missingness-bridging policy (spec §5.1/§8.2). Before the
 /// `leading_barrier`/`trailing_barrier` fix, `merge_ordered`'s
 /// `can_bridge = policy.bridge_missing || !has_barrier` made this
 /// unconditionally `true` whenever `bridge_missing = true`, silently
-/// bridging straight across the excluded cell.
+/// bridging straight across the structural cell.
 #[test]
 fn hard_barrier_blocks_bridge_under_bridge_missing_true() {
     let policy = default_policy();
     let obs = [
         ApsoObservation::new(0.0, 10.0, true, false),
-        ApsoObservation::new(1.0, 0.0, false, true), // excluded: hard barrier
+        ApsoObservation::new(1.0, 0.0, false, true), // structural: hard barrier
         ApsoObservation::new(2.0, 6.0, true, false),
         ApsoObservation::new(3.0, 3.0, true, false),
     ];

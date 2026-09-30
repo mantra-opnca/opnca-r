@@ -106,8 +106,8 @@ impl<B> TensorEngine<B> {
             .map_collect(|&b, &e, &s| b && e && !s);
         let blq_excluded = original_count(&blq_excluded);
 
-        // Gap scan over the retained raw axis. Explicit exclusions and structural
-        // cells are barriers under both policies; ordinary missing cells bridge only
+        // Gap scan over the retained raw axis. Structural cells are barriers under
+        // both policies; explicit exclusions and ordinary missing cells bridge only
         // under ExcludeAndBridge.
         let bridge_missing = missingness == MissingnessPolicy::ExcludeAndBridge;
         let usable = crate::usable_mask(&batch);
@@ -134,7 +134,8 @@ impl<B> TensorEngine<B> {
                         || batch.blq[[p, t]]
                         || batch.excluded[[p, t]]
                         || batch.structural[[p, t]];
-                    saw_barrier[p] |= batch.structural[[p, t]] || batch.excluded[[p, t]];
+                    saw_barrier[p] |=
+                        batch.structural[[p, t]] || (!bridge_missing && batch.excluded[[p, t]]);
                 }
             }
         }
