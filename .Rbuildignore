@@ -13,3 +13,4 @@
 ^changelog\.md$
 ^tests/e2e$
 ^vignettes/articles$
+^LICENSE$
