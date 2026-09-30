@@ -271,13 +271,11 @@ of this tier". Exclusions made here are the same ones you make by hand on the
 Profiles view: they carry their source, are drawn struck out everywhere, and can
 be reviewed there or restored from here.
 
-> **A known engine issue.** With the current engine, a point that is excluded
-> in the *middle* of a profile drops the area of the interval around it from
-> AUClast and AUCinf, instead of bridging across it the way a deleted row or a
-> `missing` flag does. Cmax, Tmax and the half-life are not affected. It is
-> tracked as [opnca#48](https://github.com/jprybylski/opnca/issues/48); until
-> it is resolved, prefer to check the AUC of any profile whose interior
-> points you exclude.
+An excluded observation is treated as absent: AUClast and AUCinf over the
+remaining points are the same as if the row had been deleted, including when the
+excluded point is in the middle of the profile (the engine bridges across it;
+the `exclude-no-bridge` missingness policy would instead block integration over
+the adjacent intervals).
 
 ## 7. Reconstruct curves with morphometry
 
@@ -295,7 +293,7 @@ observations are excluded (and warns if the tool's own *Excluded* column is set
 to none, in which case they would still be used); a subject whose samples were
 left out carries a badge in the strip.
 
-![One subject whose last sample was excluded: the curve is reconstructed without it, the cross shows what was left out, and the tables list only this subject.](img/morphometry-excluded.png)
+![One subject whose big peak was excluded: the curve is reconstructed without it, the cross shows what was left out, and the tables list only this subject. The measured exposures follow the remaining points.](img/morphometry-excluded.png)
 
 Pick a subject to see its observed points, reconstructed curve and interval,
 with the excluded observation drawn as a grey cross. The *Exposures* and

@@ -1048,3 +1048,38 @@ test("morphometry: excluded observations are left out of the reconstruction, sho
   await expect(page.locator("#morphometry-stale")).toBeVisible();
   await healthy(page, monitor, "morphometry run marked stale");
 });
+
+test("an excluded interior point is bridged: the Results AUClast equals the deleted-row value, and Morphometry agrees", async ({ page }) => {
+  // jprybylski/opnca#48: the engine used to drop the adjacent interval's area, halving AUClast.
+  const monitor = await open(page);
+  const auclastOf = async (id) => {
+    const col = await page.locator("#rs-params th", { hasText: "AUClast" }).evaluate((th) => th.cellIndex);
+    return Number((await page.locator("#rs-params tbody tr", { hasText: id }).locator("td").nth(col).textContent()).replace(/,/g, ""));
+  };
+
+  await runStandard(page, "results");
+  expect(await auclastOf("cohort-03")).toBeGreaterThan(1000);   // with the 265 peak: about 1111
+
+  // Exclude the peak (an interior point) through the app's own route, as the Profiles/Outliers views do.
+  const base = baseUrl.replace(/\/$/, "");
+  const res = await page.request.post(base + "/api/v1/dataset/exclude", {
+    data: { id: "USUBJID", time: "ACTUAL_TIME", point_ids: ["cohort-03"], point_times: [4], source: "manual" }
+  });
+  expect(res.ok()).toBeTruthy();
+  await page.evaluate(() => window.opncaRefreshSchema());   // what the views do after changing exclusions
+  await nav(page, "data");
+  await expect(page.locator('[data-mapping-role="excluded"]')).toHaveValue("OPNCA_EXCLUDED");
+  await runStandard(page, "results");
+  // 636.4845 when bridged (325.47 before the fix); the table shows four significant digits.
+  expect(await auclastOf("cohort-03")).toBeCloseTo(636.5, 0);
+  await healthy(page, monitor, "results with an interior exclusion");
+
+  await runTool(page, "morphometry");
+  const gap = await page.locator("#morphometry-summary .stat", { hasText: "exposure gap" }).locator("dd").textContent();
+  expect(parseFloat(gap)).toBeLessThan(20);   // the cohort-wide maximum; it was 87.5% before the fix
+  await page.locator("#morphometry-profile-selector .subject-chip", { hasText: "cohort-03" }).click();
+  const row = page.locator("#morphometry-tables tbody tr", { hasText: "AucLast" }).first();
+  const observed = Number((await row.locator("td").nth(2).textContent()).replace(/,/g, ""));
+  expect(observed).toBeCloseTo(636.5, 0);   // measured from the remaining points, interval bridged (325.5 before)
+  await healthy(page, monitor, "morphometry with an interior exclusion");
+});

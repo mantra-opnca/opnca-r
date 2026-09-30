@@ -2,6 +2,16 @@
 
 # opnca (development version)
 
+## Engine
+
+* Re-synced the core Rust crates to opnca 0.1.2. An interior observation
+  flagged through `excluded` is now bridged like a `missing` one (and like a
+  deleted row) under the default `missingness = "exclude-and-bridge"`, so
+  AUClast, AUCinf and AUMC no longer lose the area of the adjacent interval;
+  `"exclude-no-bridge"` still blocks integration. Previously such an exclusion
+  could roughly halve AUClast (jprybylski/opnca#48). The help for the
+  `missing`/`excluded` arguments now says how they are treated.
+
 ## Interactive app
 
 * Outliers gains a per-profile review: a strip of profiles with flagged-point

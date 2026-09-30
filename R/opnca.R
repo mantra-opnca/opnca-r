@@ -141,7 +141,12 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #' @param infusion_duration Optional column name holding IV infusion durations.
 #' @param lloq Optional column name holding the lower limit of quantification.
 #' @param blq,missing,excluded Optional logical state-mask column names. These states
-#'   remain orthogonal; structural padding is created only after batching.
+#'   remain orthogonal; structural padding is created only after batching. An interior
+#'   `missing` or `excluded` observation is treated as absent: under the default
+#'   `missingness = "exclude-and-bridge"` integration bridges across it, so AUClast,
+#'   AUCinf and AUMC equal those of the same profile with that row deleted; under
+#'   `"exclude-no-bridge"` it blocks integration over the adjacent intervals. An
+#'   excluded or missing final observation is simply not part of the profile.
 #' @param blq_predose,blq_postdose,blq_terminal Deterministic BLQ rules: one of
 #'   `"exclude"`, `"zero"`, `"half-lloq"`, or `"lloq-over-sqrt2"`.
 #' @param missingness `"exclude-and-bridge"` (default), `"exclude-no-bridge"`, or
@@ -704,7 +709,9 @@ print.opnca_be <- function(x, ...) {
 #' @param lloq_col Optional lower limit of quantification column name.
 #' @param blq_col Optional below-limit-of-quantification logical column name.
 #' @param missing_col Optional missing-observation logical column name.
-#' @param excluded_col Optional analytical-exclusion logical column name.
+#' @param excluded_col Optional analytical-exclusion logical column name. Excluded
+#'   observations are left out of the screening statistics and of the exposures derived
+#'   from the remaining points (an interior exclusion is bridged, as in [opnca()]).
 #' @param scale Scale for Tier 1/2/3 screening statistics: `"identity"` (default) or
 #'   `"log"`. Under `"log"`, a non-positive (true zero or BLQ) point is excluded from
 #'   that run's fence-fitting rather than logged, and never flagged.
@@ -853,7 +860,9 @@ print.opnca_outliers <- function(x, ...) {
 #' @param lloq Optional Lower Limit of Quantification column name.
 #' @param blq Optional Below Limit of Quantification boolean column name.
 #' @param missing Optional missing observation boolean column name.
-#' @param excluded Optional excluded observation boolean column name.
+#' @param excluded Optional excluded observation boolean column name. Excluded
+#'   observations are not used in the reconstruction, and the `observed_value` of the
+#'   exposures is computed from the remaining points (an interior exclusion is bridged).
 #' @param base_smoothing_penalty Base Riemannian curvature smoothness penalty lambda_0 (default 16.0).
 #' @param cohort_feature_relaxation Relaxation factor alpha_relax near cohort features (default 0.85).
 #' @param correlation_length_scale Spatial correlation length rho for Matern-5/2 covariance (default 0.20).

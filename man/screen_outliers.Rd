@@ -52,7 +52,9 @@ screen_outliers(
 
 \item{missing_col}{Optional missing-observation logical column name.}
 
-\item{excluded_col}{Optional analytical-exclusion logical column name.}
+\item{excluded_col}{Optional analytical-exclusion logical column name. Excluded
+observations are left out of the screening statistics and of the exposures derived
+from the remaining points (an interior exclusion is bridged, as in \code{\link[=opnca]{opnca()}}).}
 
 \item{scale}{Scale for Tier 1/2/3 screening statistics: \code{"identity"} (default) or
 \code{"log"}. Under \code{"log"}, a non-positive (true zero or BLQ) point is excluded from

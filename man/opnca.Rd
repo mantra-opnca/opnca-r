@@ -52,7 +52,12 @@ sparse analyses; ordinary NCA continues to use actual \code{time}.}
 \item{lloq}{Optional column name holding the lower limit of quantification.}
 
 \item{blq, missing, excluded}{Optional logical state-mask column names. These states
-remain orthogonal; structural padding is created only after batching.}
+remain orthogonal; structural padding is created only after batching. An interior
+\code{missing} or \code{excluded} observation is treated as absent: under the default
+\code{missingness = "exclude-and-bridge"} integration bridges across it, so AUClast,
+AUCinf and AUMC equal those of the same profile with that row deleted; under
+\code{"exclude-no-bridge"} it blocks integration over the adjacent intervals. An
+excluded or missing final observation is simply not part of the profile.}
 
 \item{blq_predose, blq_postdose, blq_terminal}{Deterministic BLQ rules: one of
 \code{"exclude"}, \code{"zero"}, \code{"half-lloq"}, or \code{"lloq-over-sqrt2"}.}
