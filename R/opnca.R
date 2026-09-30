@@ -1659,7 +1659,7 @@ print.opnca_fim <- function(x, ...) {
 #' IVIVE data), using projected-gradient-descent on an analytically
 #' differentiable composite objective. This is a pharmacokinetically
 #' specialized composition of established ideas (see
-#' `vignette("17_optimal_sampling_design")` / the CLI guide chapter for the
+#' [the optimal sampling design article](https://jprybylski.github.io/opnca-r/articles/optimal-sampling-design.html) / the CLI guide chapter for the
 #' full comparison to D'Argenio & Katz 1983, Hughes et al. 2019, and
 #' general-purpose optimal-design software such as PFIM/PopED) -- not a claim
 #' of general optimal-design novelty.

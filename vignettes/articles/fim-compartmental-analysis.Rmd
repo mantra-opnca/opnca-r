@@ -1,10 +1,5 @@
 ---
 title: "FIM compartmental analysis"
-output: rmarkdown::html_vignette
-vignette: >
-  %\VignetteIndexEntry{FIM compartmental analysis}
-  %\VignetteEngine{knitr::rmarkdown}
-  %\VignetteEncoding{UTF-8}
 ---
 
 ```{r, include = FALSE}

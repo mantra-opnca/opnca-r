@@ -1,10 +1,5 @@
 ---
 title: "Data format conventions"
-output: rmarkdown::html_vignette
-vignette: >
-  %\VignetteIndexEntry{Data format conventions}
-  %\VignetteEngine{knitr::rmarkdown}
-  %\VignetteEncoding{UTF-8}
 ---
 
 ```{r, include = FALSE}

@@ -1,10 +1,5 @@
 ---
 title: "Validation and benchmarking"
-output: rmarkdown::html_vignette
-vignette: >
-  %\VignetteIndexEntry{Validation and benchmarking}
-  %\VignetteEngine{knitr::rmarkdown}
-  %\VignetteEncoding{UTF-8}
 ---
 
 ```{r, include = FALSE}

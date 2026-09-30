@@ -273,7 +273,7 @@
 #'
 #' Inspects a data frame's column names, basic types, and any concentration/
 #' dose unit labels found against opnca's own native convention
-#' (`USUBJID`/`ACTUAL_TIME`/`CONC`/...; see `vignette("a08-data-format-conventions")`
+#' (`USUBJID`/`ACTUAL_TIME`/`CONC`/...; see [the data format conventions article](https://jprybylski.github.io/opnca-r/articles/data-format-conventions.html)
 #' and the monorepo's `docs/guide/03_data_formats.md`), CDISC ADaM PC/EX, and a
 #' common NONMEM-style layout - and reports which one the data looks like,
 #' what's missing or mismatched, and what unit labels (if any) were found.
@@ -362,7 +362,7 @@ check_data_format <- function(data, standard = c("auto", "opnca", "adam", "nonme
 #' for `dose` even though NONMEM's per-dosing-event-row convention generally
 #' needs to be reshaped into opnca's per-observation-row convention first
 #' (see the issues reported by [check_data_format()] and
-#' `vignette("a08-data-format-conventions")`).
+#' [the data format conventions article](https://jprybylski.github.io/opnca-r/articles/data-format-conventions.html)).
 #'
 #' @param report An `opnca_format_report` from [check_data_format()].
 #' @return A named list of arguments suitable for [opnca()].

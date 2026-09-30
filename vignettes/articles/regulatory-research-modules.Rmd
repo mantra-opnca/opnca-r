@@ -1,10 +1,5 @@
 ---
 title: "Regulatory research modules: C-QTc, dose-proportionality, metabolite/unbound"
-output: rmarkdown::html_vignette
-vignette: >
-  %\VignetteIndexEntry{Regulatory research modules: C-QTc, dose-proportionality, metabolite/unbound}
-  %\VignetteEngine{knitr::rmarkdown}
-  %\VignetteEncoding{UTF-8}
 ---
 
 ```{r, include = FALSE}

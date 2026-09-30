@@ -23,7 +23,7 @@ This is a starting point, not a guarantee of correctness: it maps column
 for \code{dose} even though NONMEM's per-dosing-event-row convention generally
 needs to be reshaped into opnca's per-observation-row convention first
 (see the issues reported by \code{\link[=check_data_format]{check_data_format()}} and
-\code{vignette("a08-data-format-conventions")}).
+\href{https://jprybylski.github.io/opnca-r/articles/data-format-conventions.html}{the data format conventions article}).
 }
 \examples{
 theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))

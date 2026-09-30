@@ -1,5 +1,14 @@
 # opnca
 
+# opnca (development version)
+
+## Documentation
+
+* Only three articles are built as package vignettes (getting started,
+  bioequivalence and outliers, interactive app); the rest are pkgdown articles,
+  grouped in the site's Articles menu, with the app tour listed first
+  (jprybylski/opnca-r#7). Help pages now link to those articles by URL.
+
 # opnca 0.2.2
 
 ## Engine
