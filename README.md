@@ -1,71 +1,98 @@
-# opnca for R
+# opnca
 
 <!-- badges: start -->
 [![R-CMD-check](https://github.com/jprybylski/opnca-r/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/jprybylski/opnca-r/actions/workflows/R-CMD-check.yaml)
 [![Codecov test coverage](https://codecov.io/gh/jprybylski/opnca-r/branch/main/graph/badge.svg)](https://codecov.io/gh/jprybylski/opnca-r)
 <!-- badges: end -->
 
-This directory contains the `opnca` R package, implemented with `extendr` over the
-same batch-level Rust core used by the command-line interface.
+**opnca** is an R package for non-compartmental analysis (NCA) of
+concentration-time data. It calculates exposure and terminal-phase parameters for
+whole datasets at once, with explicit, configurable policies for terminal-phase
+selection, below-quantification-limit (BLQ) values, missing observations and
+excluded points. The numerical work is done by a compiled Rust engine, so large
+batches are fast, and the R functions only prepare the data and shape the results.
 
-Each exported analysis entry point sends a complete dataset to Rust in one call.
-Vectors are copied into a Rust `BatchInput`; the package does not claim zero-copy R
-matrix interoperability. The R interface does not reimplement the scientific
-calculations.
+It also includes bioequivalence summaries, outlier screening, cohort morphometry,
+compartmental model comparison, sampling-design tools, and a point-and-click
+web app (`opnca_app()`) for exploring a dataset without writing code.
 
-Full documentation, including a getting-started guide and a vignette for every
-module, lives at **<https://jprybylski.github.io/opnca-r/>**.
+Documentation, a getting-started guide and an article for every module are at
+**<https://jprybylski.github.io/opnca-r/>**.
 
-## Install and test
-
-From the repository root:
+## Installation
 
 ```r
-install.packages("bindings/r", repos = NULL, type = "source")
+# install.packages("remotes")
+remotes::install_github("jprybylski/opnca-r")
 library(opnca)
 ```
 
-For package development:
+Building from source needs a Rust toolchain (`cargo` and `rustc`, see
+<https://rustup.rs/>).
+
+## A first analysis
 
 ```r
-devtools::load_all("bindings/r")
-devtools::test("bindings/r")
+library(opnca)
+
+fit <- opnca(
+  data,
+  id = "USUBJID", time = "TIME", concentration = "CONC",
+  dose = "DOSE", route = "ROUTE"
+)
+fit
 ```
 
-Build a source package with vendored Cargo dependencies for offline or CRAN-style
-checks:
+Arguments name the columns in your data. `suggest_opnca_args()` proposes arguments for your data, and `check_data_format()`
+reports problems before you run anything. The getting-started article walks
+through both.
 
-```bash
-bash bindings/r/tools/build_cran_package.sh
+## The web app
+
+```r
+opnca_app()
 ```
 
-## Main interfaces
+opens an interactive workspace in your browser: load a CSV (or a demo dataset),
+map columns, inspect each profile, choose terminal-phase rules, review the
+results and export tables, figures and a reproducible R script. Every analysis
+step shows the equivalent R code. Outliers can be excluded by rule or by
+clicking points, and the exclusions carry through to every analysis. The app
+runs locally and needs no internet connection. See the
+[app article](https://jprybylski.github.io/opnca-r/articles/app.html) for a
+walk-through with screenshots.
+
+## Main functions
 
 | Function | Purpose |
 |---|---|
-| `opnca()` | Batch NCA calculations with configurable terminal, BLQ, and missingness policies. |
-| `opnca_bioequivalence()` | Built-in or custom-design bioequivalence and rBA summaries. |
-| `screen_outliers()` | Point, trajectory, metric, crossover-delta, and leverage diagnostics. |
-| `diagnostics()` | Selected suffix, model-fit, optimizer, and imputation diagnostics. |
-| `validate_engines()` | Tensor/reference differential validation. |
+| `opnca()` | Batch NCA with configurable terminal, BLQ, missing-value and exclusion policies. |
+| `opnca_bioequivalence()` | Built-in or custom-design bioequivalence and relative-bioavailability summaries. |
+| `screen_outliers()` | Point, trajectory, metric, crossover-delta and leverage diagnostics. |
+| `opnca_morphometry()` | Cohort-level shape summaries of concentration-time profiles. |
+| `opnca_fim()` | Compartmental structure ranking and identifiability per subject or cohort. |
+| `opnca_sampling_design()` | Optimal sampling design. |
+| `diagnostics()` | Selected terminal suffix, model-fit, optimizer and imputation diagnostics. |
+| `validate_engines()` | Differential validation of the two calculation engines. |
+| `opnca_app()` | The interactive app. |
 
-See the [full reference index](https://jprybylski.github.io/opnca-r/reference/) and
-[vignettes](https://jprybylski.github.io/opnca-r/articles/) for every exported
-function, including cohort morphometry, optimal sampling design, and the
-experimental C-QTc/dose-proportionality/metabolite research modules (these should
-not be conflated with the production NCA engine — see their vignette for current
-arguments and limitations).
+The [reference index](https://jprybylski.github.io/opnca-r/reference/) lists every
+exported function. The C-QTc, dose-proportionality and metabolite functions are
+experimental research modules and are not part of the production NCA engine; see
+their article for current arguments and limitations.
 
-## Package layout
+## Getting help
 
-- `R/` contains the user-facing R functions and S3 methods.
-- `man/` and `NAMESPACE` are generated from roxygen documentation.
-- `vignettes/` contains one article per module, built into the pkgdown site above.
-- `src/rust/` is a self-contained Rust workspace used when building the source package,
-  kept current via the parent `opnca` monorepo's `scripts/sync_r_crates.sh`.
-- `src/entrypoint.c`, `src/Makevars*`, `configure*`, and `cleanup*` are generated build
-  glue.
+Report bugs and request features at
+<https://github.com/jprybylski/opnca-r/issues>.
 
-Generated files should be refreshed with the package's `rextendr`/`roxygen2` workflow
-rather than edited by hand. Argument names intentionally follow the CLI vocabulary so
-the two interfaces describe the same policies and outputs.
+## Development
+
+```r
+devtools::load_all(".")
+devtools::test()
+```
+
+`man/` and `NAMESPACE` are generated by roxygen2; the `src/` build glue is
+generated by rextendr. Regenerate them rather than editing by hand. The app's
+browser tests live in `tests/e2e` (Playwright).
