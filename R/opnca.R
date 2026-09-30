@@ -1422,7 +1422,12 @@ print.opnca_metabolite <- function(x, ...) {
 #' @param sigma Residual standard deviation for lognormal model (default 0.10).
 #' @param sigma_add Additive residual standard deviation (for additive/combined models, default 0.0).
 #' @param sigma_prop Proportional residual standard deviation (for proportional/combined models, default 0.0).
-#' @param target_model Specific candidate model structure filter (e.g. `"1-comp-oral"`, `"2-comp-iv"`, `"1-comp-lag"`, `"savic"`).
+#' @param target_model Restrict the search to one candidate structure. Either an exact structure string as
+#'   reported in `ranked_candidates$structure` (e.g. `"2-Comp Oral / 2-stage transit"`), which selects that
+#'   structure exactly, or a keyword such as `"1-comp-oral"`, `"2-comp-iv"`, `"1-comp-lag"`, `"savic"`.
+#'   A value that matches no candidate is an error.
+#' @param top_k (`mode = "profile"` only) Number of top-ranked candidates for which to also return
+#'   fitted curves and parameter estimates (default 0, none).
 #' @param max_iterations Maximum natural gradient iterations per candidate fit (default 25).
 #' @param tolerance Convergence tolerance for natural gradient flow (default 1e-4).
 #' @param min_coverage Minimum cohort coverage fraction required for a model to be selected (default 0.80).
@@ -1442,6 +1447,8 @@ print.opnca_metabolite <- function(x, ...) {
 #'     \item \code{initial_estimates}: List containing NONMEM `$THETA`, Monolix `[POPULATION]`, Pumas `@init`, and nlmixr2 `ini({})` syntax blocks.
 #'     \item \code{observed} (`mode = "profile"` only): Data frame of that profile's own observed `time`/`concentration` pairs.
 #'     \item \code{fitted_curve} (`mode = "profile"` only): Data frame of a dense `time`/`concentration` curve from the winning fit's own model, for plotting a fitted-curve-vs-observed overlay.
+#'     \item \code{fitted_curves} (`mode = "profile"` with `top_k > 0`): Long-format data frame (`structure`, `rank`, `time`, `concentration`) of fitted curves for the top `top_k` ranked candidates.
+#'     \item \code{candidate_parameters} (`mode = "profile"` with `top_k > 0`): Long-format data frame (`structure`, `rank`, `parameter`, `estimate`, `standard_error`, `rse_pct`) for the same candidates.
 #'   }
 #' @examples
 #' \donttest{
@@ -1465,6 +1472,7 @@ opnca_fim <- function(
     sigma_add = 0.0,
     sigma_prop = 0.0,
     target_model = NULL,
+    top_k = 0L,
     max_iterations = 25L,
     tolerance = 1e-4,
     min_coverage = 0.80,
@@ -1480,6 +1488,9 @@ opnca_fim <- function(
   }
   mode <- match.arg(mode)
   error_model <- match.arg(error_model)
+  if (length(top_k) != 1L || !is.numeric(top_k) || is.na(top_k) || top_k < 0) {
+    stop("`top_k` must be a single non-negative integer", call. = FALSE)
+  }
 
   n <- nrow(data)
   col_vec <- function(name_or_val, default_val = NULL, is_num = TRUE) {
@@ -1521,6 +1532,7 @@ opnca_fim <- function(
     sigma_add = as.double(sigma_add),
     sigma_prop = as.double(sigma_prop),
     target_model = target_model,
+    top_k = as.integer(top_k),
     max_iterations = as.integer(max_iterations),
     tolerance = as.double(tolerance),
     min_coverage = as.double(min_coverage),
@@ -1549,6 +1561,24 @@ opnca_fim <- function(
     raw_res$observed_concentration <- NULL
     raw_res$fitted_time <- NULL
     raw_res$fitted_concentration <- NULL
+    if (as.integer(top_k) > 0L) {
+      raw_res$fitted_curves <- data.frame(
+        structure = raw_res$curve_structure, rank = raw_res$curve_rank,
+        time = raw_res$curve_time, concentration = raw_res$curve_concentration,
+        stringsAsFactors = FALSE
+      )
+      raw_res$candidate_parameters <- data.frame(
+        structure = raw_res$cand_param_structure, rank = raw_res$cand_param_rank,
+        parameter = raw_res$cand_param_name, estimate = raw_res$cand_param_estimate,
+        standard_error = raw_res$cand_param_se, rse_pct = raw_res$cand_param_rse_pct,
+        stringsAsFactors = FALSE
+      )
+    }
+    for (nm in c("curve_structure", "curve_rank", "curve_time", "curve_concentration",
+                 "cand_param_structure", "cand_param_rank", "cand_param_name",
+                 "cand_param_estimate", "cand_param_se", "cand_param_rse_pct")) {
+      raw_res[[nm]] <- NULL
+    }
   } else {
     raw_res$refined_parameters <- as.data.frame(raw_res$refined_parameters, stringsAsFactors = FALSE)
   }

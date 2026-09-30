@@ -73,7 +73,7 @@ rust_metabolite <- function(mode, subject_ids, parent_auc, metabolite_auc, paren
 #' `opnca_fim()`'s Rust half: information-geometric FIM diagnostics,
 #' compositional base model identification, and cohort IIV screening.
 #' @noRd
-rust_fim <- function(ids, actual_time, concentration, dose, route, infusion_duration, lloq, mode, error_model, sigma, sigma_add, sigma_prop, target_model, max_iterations, tolerance, min_coverage, delta_gic, iiv_min_subjects, iiv_alpha, iiv_min_i_squared, iiv_min_variability, export_ie) .Call(wrap__rust_fim, ids, actual_time, concentration, dose, route, infusion_duration, lloq, mode, error_model, sigma, sigma_add, sigma_prop, target_model, max_iterations, tolerance, min_coverage, delta_gic, iiv_min_subjects, iiv_alpha, iiv_min_i_squared, iiv_min_variability, export_ie)
+rust_fim <- function(ids, actual_time, concentration, dose, route, infusion_duration, lloq, mode, error_model, sigma, sigma_add, sigma_prop, target_model, top_k, max_iterations, tolerance, min_coverage, delta_gic, iiv_min_subjects, iiv_alpha, iiv_min_i_squared, iiv_min_variability, export_ie) .Call(wrap__rust_fim, ids, actual_time, concentration, dose, route, infusion_duration, lloq, mode, error_model, sigma, sigma_add, sigma_prop, target_model, top_k, max_iterations, tolerance, min_coverage, delta_gic, iiv_min_subjects, iiv_alpha, iiv_min_i_squared, iiv_min_variability, export_ie)
 
 #' `opnca_sampling_design()`'s Rust half: proposes optimal sampling times from one or
 #' more prior PK scenarios (CL/V/ka, optionally scaled from preclinical/IVIVE

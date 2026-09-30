@@ -75,3 +75,36 @@ test_that("opnca_fim handles input errors gracefully", {
   expect_error(opnca_fim("not_a_data_frame"), "`data` must be a data frame")
   expect_error(opnca_fim(data.frame(), mode = "invalid_mode"))
 })
+
+test_that("opnca_fim target_model round-trips reported structures and rejects unknown input", {
+  df <- make_fim_test_data(1)
+  full <- opnca_fim(df, mode = "profile")
+  rk <- full$ranked_candidates
+  # Structures whose labels the old keyword parser could not reproduce.
+  pick <- unique(c(1L, grep("transit", rk$structure)[1], grep("saturable absorption", rk$structure)[1]))
+  for (i in pick[!is.na(pick)]) {
+    g <- opnca_fim(df, mode = "profile", target_model = rk$structure[i])
+    expect_equal(g$recommended_structure, rk$structure[i])
+    expect_equal(g$ranked_candidates$deviance[1], rk$deviance[i], tolerance = 1e-6)
+  }
+  expect_error(opnca_fim(df, mode = "profile", target_model = "nope"), "does not match")
+})
+
+test_that("opnca_fim top_k returns per-candidate curves and parameters", {
+  df <- make_fim_test_data(1)
+  base <- opnca_fim(df, mode = "profile")
+  expect_null(base$fitted_curves)
+  expect_null(base$candidate_parameters)
+
+  res <- opnca_fim(df, mode = "profile", top_k = 3L)
+  fc <- res$fitted_curves
+  expect_named(fc, c("structure", "rank", "time", "concentration"))
+  expect_equal(sort(unique(fc$rank)), 1:3)
+  expect_equal(nrow(fc), 3L * 201L)
+  expect_equal(fc$concentration[fc$rank == 1L], res$fitted_curve$concentration)
+  cp <- res$candidate_parameters
+  expect_named(cp, c("structure", "rank", "parameter", "estimate", "standard_error", "rse_pct"))
+  expect_equal(sort(unique(cp$rank)), 1:3)
+  expect_equal(cp$estimate[cp$rank == 1L], res$parameter_estimates$estimate)
+  expect_error(opnca_fim(df, mode = "profile", top_k = -1), "non-negative")
+})
