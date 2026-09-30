@@ -114,7 +114,7 @@ test_that(".opnca_route_dataset_schema 404s with no dataset, and reports schema 
   loaded_env$data <- data.frame(USUBJID = "S1", ACTUAL_TIME = 0)
   result2 <- .opnca_route_dataset_schema(fake_request(headers = valid_host()), fake_response(), PORT, loaded_env)
   expect_true(result2$ok)
-  expect_identical(result2$data$columns, c("USUBJID", "ACTUAL_TIME"))
+  expect_identical(as.character(result2$data$columns), c("USUBJID", "ACTUAL_TIME"))
 })
 
 test_that(".opnca_route_dataset_preview 404s with no dataset, and returns the load payload once loaded", {
@@ -155,6 +155,86 @@ test_that(".opnca_route_analysis_terminal 404s with no dataset, 400s on a bad co
   )
   expect_true(good$ok)
   expect_identical(good$data$profiles[[1]]$profile_id, "cohort-01")
+})
+
+test_that(".opnca_route_dataset_qc 404s with no dataset, 400s on unknown columns, and returns findings", {
+  empty_env <- new.env(parent = emptyenv())
+  empty_env$data <- NULL
+  response <- fake_response()
+  result <- .opnca_route_dataset_qc(fake_request(headers = valid_host()), response, PORT, empty_env)
+  expect_false(result$ok)
+  expect_identical(response$status, 404L)
+
+  loaded_env <- new.env(parent = emptyenv())
+  loaded_env$data <- .opnca_app_load_demo_dataset("cohort_sample.csv")
+  response2 <- fake_response()
+  bad <- .opnca_route_dataset_qc(fake_request(headers = valid_host(), query = list(id = "NOPE")), response2, PORT, loaded_env)
+  expect_false(bad$ok)
+  expect_identical(response2$status, 400L)
+
+  good <- .opnca_route_dataset_qc(
+    fake_request(
+      headers = valid_host(),
+      query = list(id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "DOSE", route = "ROUTE")
+    ),
+    fake_response(), PORT, loaded_env
+  )
+  expect_true(good$ok)
+  expect_true(all(c("summary", "findings") %in% names(good$data)))
+})
+
+test_that("exclusions record their source, can be restored, and are listed", {
+  env <- new.env(parent = emptyenv())
+  env$data <- .opnca_app_load_demo_dataset("cohort_sample.csv")
+  req <- fake_request(headers = valid_host())
+  post <- function(body) .opnca_route_dataset_exclude(req, fake_response(), body, PORT, env)
+
+  first <- post(list(id = "USUBJID", time = "ACTUAL_TIME", point_ids = list("cohort-01"), point_times = list(4), source = "manual"))
+  expect_true(first$ok)
+  expect_identical(first$data$excluded_count, 1L)
+  expect_identical(first$data$by_source$manual, 1L)
+
+  second <- post(list(id = "USUBJID", profiles = list("cohort-02"), source = "rule: tier 2"))
+  expect_identical(second$data$by_source[["rule: tier 2"]], sum(env$data$USUBJID == "cohort-02"))
+
+  listing <- .opnca_route_dataset_exclusions(
+    fake_request(headers = valid_host(), query = list(id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC")),
+    fake_response(), PORT, env
+  )
+  expect_true(listing$ok)
+  expect_identical(nrow(listing$data$rows), listing$data$excluded_count)
+  expect_true("manual" %in% listing$data$rows$source)
+
+  restored <- post(list(id = "USUBJID", time = "ACTUAL_TIME", point_ids = list("cohort-01"), point_times = list(4), value = FALSE))
+  expect_null(restored$data$by_source$manual)
+  expect_identical(restored$data$excluded_count, sum(env$data$USUBJID == "cohort-02"))
+
+  cleared <- post(list(clear = TRUE))
+  expect_identical(cleared$data$excluded_count, 0L)
+  expect_null(env$data$OPNCA_EXCLUDED)
+  expect_null(env$data$OPNCA_EXCLUDED_BY)
+})
+
+test_that("excluding a point by a non-numeric time column is a clear 400, not a server error", {
+  env <- new.env(parent = emptyenv())
+  env$data <- .opnca_app_load_demo_dataset("cohort_sample.csv")
+  response <- fake_response()
+  result <- .opnca_route_dataset_exclude(
+    fake_request(headers = valid_host()), response,
+    list(id = "USUBJID", time = "ROUTE", point_ids = list("cohort-01"), point_times = list(4)), PORT, env
+  )
+  expect_false(result$ok)
+  expect_identical(response$status, 400L)
+  expect_identical(result$error$code, "TIME_NOT_NUMERIC")
+  expect_null(env$data$OPNCA_EXCLUDED)
+})
+
+test_that("profile records carry the exclusion flag when asked", {
+  d <- .opnca_app_load_demo_dataset("cohort_sample.csv")
+  d$OPNCA_EXCLUDED <- seq_len(nrow(d)) == 3
+  rec <- .opnca_app_profile_records(d, "USUBJID", "ACTUAL_TIME", "CONC", excluded_col = "OPNCA_EXCLUDED")
+  expect_identical(sum(rec$excluded), 1L)
+  expect_null(.opnca_app_profile_records(d, "USUBJID", "ACTUAL_TIME", "CONC")$excluded)
 })
 
 profile_env <- function() {

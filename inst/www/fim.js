@@ -177,7 +177,7 @@
       // than a fabricated opnca_fim() argument that doesn't really exist.
       code = "data <- data[!(data$" + config.excluded_col + " %in% TRUE), ]\n" + code;
     }
-    codeOutput.textContent = code;
+    window.opncaCode.set(codeOutput, code);
   }
 
   form.addEventListener("input", function (event) {

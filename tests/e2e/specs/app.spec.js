@@ -89,25 +89,38 @@ test("generates an opnca() call in the code generator and updates it live", asyn
   await expect(output).toContainText("exclude_tmax = TRUE");
 });
 
-test("code generator's preview runs a real opnca() call and shows a results table", async ({ page }) => {
+test("running the analysis opens the Results view with a parameter table", async ({ page }) => {
   await page.goto(baseUrl);
   await page.locator('.tab-button[data-tab="codegen"]').click();
-  await page.getByRole("button", { name: "Preview results" }).click();
+  await page.getByRole("button", { name: "Run analysis" }).click();
 
-  await expect(page.locator("#status")).toHaveText(/Preview complete\./, { timeout: 15000 });
-  const preview = page.locator("#codegen-preview-wrapper table");
-  await expect(preview).toBeVisible();
-  await expect(preview).toContainText("cmax");
-  await expect(preview).toContainText("lambda_z");
+  await expect(page.locator("#status")).toHaveText(/Analysis complete\./, { timeout: 15000 });
+  await expect(page.locator("#view-title")).toHaveText("Results");
+  const table = page.locator("#rs-params table");
+  await expect(table).toBeVisible();
+  await expect(table).toContainText("Cmax");
+  await expect(table).toContainText("\u03bbz");
 });
 
-test("code generator's preview reflects a changed terminal-phase rule", async ({ page }) => {
+test("a changed terminal-phase rule is used by the analysis", async ({ page }) => {
   await page.goto(baseUrl);
   await page.locator('.tab-button[data-tab="codegen"]').click();
   await page.locator('input[name="terminal_min_points"]').fill("6");
-  await page.getByRole("button", { name: "Preview results" }).click();
-  await expect(page.locator("#status")).toHaveText(/Preview complete\./, { timeout: 15000 });
-  await expect(page.locator("#codegen-preview-wrapper table")).toBeVisible();
+  await page.getByRole("button", { name: "Run analysis" }).click();
+  await expect(page.locator("#status")).toHaveText(/Analysis complete\./, { timeout: 15000 });
+  await expect(page.locator("#rs-params table")).toBeVisible();
+});
+
+test("summary statistics are computed per parameter", async ({ page }) => {
+  await page.goto(baseUrl);
+  await page.locator('[data-demo="cohort_sample.csv"]').click();
+  await page.locator('.tab-button[data-tab="codegen"]').click();
+  await page.locator('[data-preset="standard"]').click();
+  await page.getByRole("button", { name: "Run analysis" }).click();
+  await page.locator("#rs-tab-summary").click();
+  const row = page.locator("#rs-summary tbody tr", { hasText: "Cmax" });
+  await expect(row).toBeVisible();
+  await expect(row.locator("td").nth(1)).toHaveText("6"); // n
 });
 
 test("uploading a CSV replaces the loaded dataset", async ({ page }) => {
@@ -234,14 +247,14 @@ test("applying Tier 1 exclusions from Outliers makes the new column available on
   const applyButton = page.getByRole("button", { name: /Exclude Tier 1 triggers/ });
   await expect(applyButton).toBeEnabled();
   await applyButton.click();
-  await expect(page.locator("#outliers-apply-status")).toContainText("OPNCA_EXCLUDED now marks");
+  await expect(page.locator("#outliers-apply-status")).toContainText(/\d+ observations? (is|are) excluded \(.*rule: tier 1/);
 
   await page.locator('.tab-button[data-tab="codegen"]').click();
   await expect(page.locator('#codegen-form select[name="excluded"]')).toHaveValue("OPNCA_EXCLUDED");
 
   await page.locator('.tab-button[data-tab="outliers"]').click();
-  await page.getByRole("button", { name: "Clear all applied exclusions" }).click();
-  await expect(page.locator("#outliers-apply-status")).toContainText("OPNCA_EXCLUDED now marks 0 row(s)");
+  await page.getByRole("button", { name: "Restore all exclusions (rule-based and manual)" }).click();
+  await expect(page.locator("#outliers-apply-status")).toContainText("No observations are excluded.");
 });
 
 test("rejects a request whose Host header does not match the loopback authority", async ({ page, request }) => {

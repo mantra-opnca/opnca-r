@@ -61,7 +61,7 @@ test_that(".opnca_app_dataset_summary reflects loaded/unloaded state", {
 test_that(".opnca_app_schema reports column names/types, preserved as a named list", {
   df <- data.frame(USUBJID = 1L, ACTUAL_TIME = 1.5, ROUTE = "oral", stringsAsFactors = FALSE)
   schema <- .opnca_app_schema(df)
-  expect_identical(schema$columns, names(df))
+  expect_identical(as.character(schema$columns), names(df))
   expect_identical(schema$types$USUBJID, "integer")
   expect_identical(schema$types$ACTUAL_TIME, "numeric")
   expect_identical(schema$types$ROUTE, "character")
@@ -79,7 +79,7 @@ test_that(".opnca_app_dataset_loaded_payload bundles report/schema/preview", {
   payload <- .opnca_app_dataset_loaded_payload(df, "demo: x.csv")
   expect_identical(payload$source_label, "demo: x.csv")
   expect_identical(payload$report$standard_detected, "opnca")
-  expect_identical(payload$schema$columns, names(df))
+  expect_identical(as.character(payload$schema$columns), names(df))
   expect_equal(nrow(payload$preview), 1L)
 })
 
@@ -182,4 +182,12 @@ test_that(".opnca_app_run_calculate applies custom terminal-phase options and re
     .opnca_app_run_calculate(df, list(id = "NOPE")),
     "Column\\(s\\) not found"
   )
+})
+
+test_that(".opnca_app_schema always serializes columns as an array, even for one column", {
+  testthat::skip_if_not_installed("jsonlite")
+  one <- jsonlite::toJSON(.opnca_app_schema(data.frame(x = 1:2)), auto_unbox = TRUE)
+  expect_match(as.character(one), '"columns":\\["x"\\]')
+  two <- jsonlite::toJSON(.opnca_app_schema(data.frame(x = 1:2, y = 3:4)), auto_unbox = TRUE)
+  expect_match(as.character(two), '"columns":\\["x","y"\\]')
 })

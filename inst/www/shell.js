@@ -59,27 +59,16 @@
   }
   window.opncaSetStatus = setStatus;
 
-  // Disables the button and shows a small inline spinner while its request
-  // is pending, so a multi-second Morphometry/FIM call doesn't look like
-  // nothing happened. Restores the button's original label when done.
+  // Disables the button and shows a small inline spinner (CSS, via the "busy"
+  // class) while its request is pending, so a multi-second Morphometry/FIM
+  // call doesn't look like nothing happened. The button's content is left
+  // untouched, so buttons with child elements (the demo cards) keep their layout.
   function setBusy(button, isBusy) {
     if (!button) {
       return;
     }
-    if (isBusy) {
-      if (!button.dataset.opncaLabel) {
-        button.dataset.opncaLabel = button.textContent;
-      }
-      button.disabled = true;
-      button.classList.add("busy");
-      button.textContent = button.dataset.opncaLabel;
-    } else {
-      button.disabled = false;
-      button.classList.remove("busy");
-      if (button.dataset.opncaLabel) {
-        button.textContent = button.dataset.opncaLabel;
-      }
-    }
+    button.disabled = !!isBusy;
+    button.classList.toggle("busy", !!isBusy);
   }
   window.opncaSetBusy = setBusy;
 
@@ -102,6 +91,13 @@
     panels.forEach(function (panel) {
       var isTarget = panel.id === "panel-" + name;
       panel.hidden = !isTarget;
+      if (isTarget && window.Plotly) {
+        // Charts drawn while this view was hidden, or before the window
+        // changed size, must be re-measured now that it is visible.
+        Array.prototype.forEach.call(panel.querySelectorAll(".js-plotly-plot"), function (gd) {
+          window.Plotly.Plots.resize(gd);
+        });
+      }
       if (isTarget && moveFocus) {
         var heading = panel.querySelector("h2");
         if (heading) {
@@ -144,6 +140,16 @@
     theme = themes[(themes.indexOf(theme) + 1) % themes.length];
     storageSet("opnca.theme", theme);
     applyTheme(theme);
+  });
+
+  // A counter that moves whenever the loaded data, the column mapping or the
+  // exclusions change, so a view holding derived results can tell they are stale.
+  window.opncaDataVersion = 0;
+  ["opnca:schema", "opnca:mapping"].forEach(function (name) {
+    document.addEventListener(name, function () {
+      window.opncaDataVersion += 1;
+      document.dispatchEvent(new CustomEvent("opnca:dataversion"));
+    });
   });
 
   show(viewFromHash(), false);

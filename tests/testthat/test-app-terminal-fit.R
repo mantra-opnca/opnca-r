@@ -66,7 +66,7 @@ test_that("changing a terminal rule changes the selection and explains rejection
   expect_true(all(no_tmax$points$time[no_tmax$points$used] > tmax))
 })
 
-test_that("rows flagged in the excluded column are ignored", {
+test_that("excluded rows stay visible but take no part in the fit", {
   data <- cohort()
   data$OPNCA_EXCLUDED <- FALSE
   last <- which(data$USUBJID == "cohort-01")
@@ -77,7 +77,27 @@ test_that("rows flagged in the excluded column are ignored", {
   dropped <- .opnca_app_terminal_fit(
     data, list(profile_id = "cohort-01", excluded = "OPNCA_EXCLUDED")
   )$profiles[[1]]
-  expect_identical(nrow(dropped$points), nrow(with_all$points) - 1L)
+
+  # Same number of plotted points; the excluded one is flagged and inert.
+  expect_identical(nrow(dropped$points), nrow(with_all$points))
+  flagged <- dropped$points[dropped$points$excluded, ]
+  expect_identical(nrow(flagged), 1L)
+  expect_false(flagged$eligible)
+  expect_false(flagged$used)
+  # The regression really was refit without it.
+  expect_true(all(dropped$points$time[dropped$points$used] < max(dropped$points$time)))
+  expect_false(isTRUE(all.equal(with_all$lambda_z, dropped$lambda_z)))
+})
+
+test_that("a fully excluded profile reports why it has no terminal phase", {
+  data <- cohort()
+  data$OPNCA_EXCLUDED <- data$USUBJID == "cohort-02"
+  result <- .opnca_app_terminal_fit(data, list(excluded = "OPNCA_EXCLUDED"))
+  p2 <- Filter(function(p) identical(p$profile_id, "cohort-02"), result$profiles)[[1]]
+  expect_null(p2$n)
+  expect_match(p2$reason, "excluded")
+  p1 <- Filter(function(p) identical(p$profile_id, "cohort-01"), result$profiles)[[1]]
+  expect_false(is.null(p1$n))
 })
 
 test_that("bad input is reported, not swallowed", {

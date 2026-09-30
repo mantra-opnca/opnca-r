@@ -37,6 +37,14 @@ something is loaded you get:
   runs `check_data_format()`: which column-naming convention (opnca-native,
   ADaM PC/EX or NONMEM-style) the data looks like, and any gaps it found,
   before you spend time on an analysis that can't run.
+* **Data checks** that run as soon as the columns are mapped: numeric times
+  and concentrations, negative or missing values, repeated sample times,
+  profiles with too few points to ever give a half-life, missing or
+  inconsistent doses. Findings are graded - a *note* is context, a *check*
+  means the analysis will run but something may be missing, and an *error*
+  means the data cannot be analysed as mapped (a clock time such as `08:30`
+  in the time column, a negative concentration). Errors switch the Analyze
+  view's *Run analysis* button off until they are fixed.
 * **A column mapping** for subject, time and concentration, plus optional
   dose, route and an *excluded* flag. Columns are guessed from common names
   (`USUBJID`, `ACTUAL_TIME`, `CONC`, `DOSE`, ...). Change any of them and the
@@ -44,6 +52,8 @@ something is loaded you get:
   map the data once, not once per screen.
 * **A preview** of the first rows, sortable by column, so a swapped time and
   concentration column or a stray header row is obvious immediately.
+
+![Data checks on a file whose time column contains clock times: the card turns red, explains the problem, and the analysis is blocked.](img/data-checks-error.png)
 
 ## 2. Inspect every profile and its terminal phase
 
@@ -89,26 +99,99 @@ already in the `opnca()` call it generates.
 
 ![The same view with a log concentration axis, where the terminal phase is a straight line.](img/profile-viewer-log.png)
 
-## 3. Set up the analysis and preview the result
+### When there is no terminal phase to show
 
-The **Analyze** view builds a complete `opnca()` call from your choices and
-shows the R code as you edit it:
+![The Profiles view when only Cmax, Tmax and AUClast are selected: no regression, no rules panel, no half-lives.](img/profile-no-terminal.png)
 
-* pick the metrics you want, grouped by what they describe (exposure and
-  peak, terminal phase, clearance and volume, steady state, dose-normalised);
-* choose the engine and the below-limit-of-quantification method;
-* set the **terminal-phase rules** that decide which points feed the
-  regression behind `lambda_z` and half-life (the same rules as the Profiles
-  view, kept in step) - minimum points, whether to exclude Tmax, the
-  adjusted-R² tolerance, and optional thresholds for adjusted R², span in
-  half-lives and percent AUC extrapolated.
+A terminal phase is only worth drawing when the analysis estimates one. If
+none of the selected parameters depends on it - no half-life, no AUCinf, no
+clearance or volume - the Profiles view drops the regression line, the rules
+panel and the half-life badges and simply becomes a profile browser, with a
+one-line note and a button that adds the half-life and AUCinf parameters if
+you change your mind. The terminal-phase section of the Analyze view folds
+away the same way, and the rules are left out of the generated code.
 
-*Preview results* runs `opnca()` once with exactly those settings and shows
-the real output, so you can check a rule (particularly a terminal-phase rule)
-before trusting the code. *Copy to clipboard* gives you the call for your
+![Sparse sampling: two samples per subject cannot support a terminal phase, and the view says so once instead of failing profile by profile.](img/profile-sparse.png)
+
+The same happens when the data cannot support a terminal phase - for example
+sparse designs with fewer than three positive concentrations per subject. The
+Data view notes it once (and only if you actually asked for terminal
+parameters), the Profiles view explains that half-life and AUCinf will not be
+available, and the exposure parameters (Cmax, AUClast, ...) are unaffected.
+
+### Exclude observations, by hand or by rule
+
+![A hand-excluded point: struck out on the plot, left out of the connecting line and the regression, listed in the Exclusions panel with the R code to reproduce it.](img/profile-exclusions.png)
+
+Click a point on the plot to exclude it; click the struck-out cross to restore
+it (the *Points* table has the same Exclude / Restore buttons for keyboard use,
+and a profile can be excluded as a whole). An excluded observation is no
+longer part of the profile: it is drawn as a cross, is not joined into the
+line, does not enter the terminal regression (or the search for Tmax), and is
+passed to the analysis through the `excluded` column. The **Exclusions** panel
+lists everything excluded with its source - *manual*, or the screening tier
+that flagged it when applied from the Outliers view, which only flags until
+you apply its result - and offers to restore items, and shows the R code that
+recreates the same exclusions in a script. Because the results depend on what
+is excluded, changing exclusions after an analysis has run marks the Results
+as out of date.
+
+## 3. Set up the analysis
+
+![The Analyze view: metric presets and groups, engine and BLQ options, terminal-phase rules, and the generated R code with the Run button.](img/analyze-view.png)
+
+The **Analyze** view builds a complete `opnca()` call from your choices, and
+the R code on the right updates as you edit - it is exactly what runs, so you
+can copy it into a script to reproduce the result.
+
+* Pick the metrics you want, grouped by what they describe (exposure and peak,
+  terminal phase, clearance and volume, steady state, dose-normalised), or
+  start from a preset: *Standard NCA*, *Steady-state*, *Everything* or *Clear*.
+* Choose the engine and the below-limit-of-quantification method.
+* Review the **terminal-phase rules** - the same ones as on the Profiles view,
+  kept in step, with a link back to preview their effect on every profile.
+* Read and copy the code. Every code panel in the app is syntax-highlighted
+  and has a **Copy** button; what you copy is plain R text.
+* Press **Run analysis**. `opnca()` is called once with exactly these
+  options and the Results view opens.
+
+## 4. Read the results
+
+![The Parameters tab: one row per profile, one column per parameter with its unit, sortable and filterable.](img/results-parameters.png)
+
+The **Results** view has four tabs:
+
+* **Parameters** - one row per subject and one column per parameter, with
+  units in the headings. Click a heading to sort, type in the filter box to
+  find a subject. A dash means the value could not be calculated (hover it for
+  the reason, for example *not identifiable* when no terminal phase was
+  found), and a high percent-AUC-extrapolated value is highlighted for review.
+  A banner above the table counts what is missing.
+* **Summary** - n, mean, SD, CV%, median, minimum, maximum, geometric mean and
+  geometric CV% for every parameter, using sample SD and computing the
+  geometric statistics on strictly positive values only.
+* **Profiles** - overlay, mean ± SD, or a grid of small panels (one per
+  subject, each on its own scale, paged) with a log-scale toggle.
+* **Boxplots** - one panel per parameter, with every subject's value shown
+  over the box; choose which parameters to draw.
+
+![The Summary tab.](img/results-summary.png)
+
+An **R code** panel at the bottom of the view gives the analysis call followed
+by the base-R code that builds the wide parameter table and the summary
+statistics shown here, so any number on the screen can be reproduced in a
 script.
 
-## 4. Screen for outliers and explore further
+![The R code panel on the Results view.](img/results-code.png)
+
+When the dataset has more than one dose level, a *Group by* selector splits
+the table, statistics and plots by dose.
+
+![The Profiles tab in grid mode: every subject in its own panel with its half-life.](img/results-profiles-grid.png)
+
+![The Boxplots tab.](img/results-boxplots.png)
+
+## 5. Screen for outliers and explore further
 
 Under *Advanced*, three views cover the more specialised functions:
 

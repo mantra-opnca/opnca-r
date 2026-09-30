@@ -47,7 +47,7 @@ window.opncaProfileSelector = (function () {
       ids.forEach(function (id) {
         var option = document.createElement("option");
         option.value = id;
-        option.textContent = id;
+        option.textContent = id === "" ? "(blank)" : id;
         select.appendChild(option);
       });
       select.value = selected === null ? "" : selected;

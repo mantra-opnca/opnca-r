@@ -79,31 +79,47 @@ interactive app" article on the package website.
 ## Tabs
 
 **Data** - load a demo or upload a CSV, check it against the recognised
-column conventions, and map the subject, time, concentration, dose, route and
+column conventions and for problems that would stop or distort an analysis
+(`GET /api/v1/dataset/qc`), and map the subject, time, concentration, dose, route and
 excluded columns once for every other view.
 
-**Profiles** - one subject at a time (or all overlaid) with the terminal
-phase opnca will use drawn on the plot: the points in the regression, the
-fitted line, and the half-life, lambda_z, adjusted R^2, window and span behind
-it, plus a table of every candidate window and the rule that rejected it.
-The terminal-phase rules sit beside the plot; changing one re-runs the engine
-for every profile (`POST /api/v1/analysis/terminal`, one `opnca()` and one
-[terminal_candidates()] call). Terminal points cannot be picked by hand -
-opnca selects them by rule - so the view is for tuning the rules, which stay
-in step with the Analyze view.
+**Profiles** - one subject at a time (or all overlaid). When the analysis
+estimates a terminal phase it is drawn on the plot: the points in the
+regression, the fitted line, and the half-life, lambda_z, adjusted R^2, window
+and span behind it, plus a table of every candidate window and the rule that
+rejected it. The terminal-phase rules sit beside the plot; changing one re-runs
+the engine for every profile (`POST /api/v1/analysis/terminal`, one `opnca()`
+and one [terminal_candidates()] call). Terminal points cannot be picked by
+hand - opnca selects them by rule - so the view is for tuning the rules, which
+stay in step with the Analyze view. When no selected parameter depends on the
+terminal phase, or the data are too sparse to fit one, all of that is hidden
+and the view is a plain profile browser.
+
+Observations can be **excluded** here, by clicking a point, from the Points
+table, or a whole profile at a time (`POST /api/v1/dataset/exclude`, with
+`source = "manual"`). Excluded points are drawn as crosses and left out of the
+connecting line, every fit and the analysis (they travel in the
+`OPNCA_EXCLUDED` column, with the origin recorded in `OPNCA_EXCLUDED_BY`);
+screening results applied from the Outliers view use the same column. An
+Exclusions panel lists them (`GET /api/v1/dataset/exclusions`), restores them,
+and shows the R code that recreates them.
 
 **Analyze** - builds a copy-pasteable `opnca()` call from the dataset's
 columns, the metrics you check (grouped into exposure, terminal-phase,
-clearance/volume, steady-state, and dose-normalized sub-sections rather
-than one long list), and the full terminal-phase (`lambda_z`/kel)
-selection rule set from [terminal_rules()] - not just Tmax exclusion.
-Building the code itself never touches the server; it's plain string
-templating in your browser. "Preview results" is the one button on this
-tab that does call the server: it runs a real `opnca()` call with the
-exact options shown, and displays the resulting metrics as a styled,
-sortable table (a profile selector can filter
-it down to one profile), so you can check a setting before copying the
-code out.
+clearance/volume, steady-state, and dose-normalized sub-sections, with
+presets), and the full terminal-phase (`lambda_z`/kel) selection rule set from
+[terminal_rules()] - not just Tmax exclusion. Building the code itself never
+touches the server; it's plain string templating in your browser. "Run
+analysis" is the one button on this tab that does call the server: it runs a
+real `opnca()` call with the exact options shown and opens the Results view.
+It is disabled while the Data view's checks report an error.
+
+**Results** - the output of the last run: a per-profile parameter table with
+units (a dash marks a value that could not be calculated, with the reason on
+hover), summary statistics (n, mean, SD, CV%, median, range, geometric mean
+and CV%) optionally split by dose, profile plots (overlay, mean +/- SD, paged
+grid) and boxplots. Everything is computed in the browser from the rows
+`POST /api/v1/analysis/calculate` returned.
 
 **Morphometry** - runs [opnca_morphometry()] on the loaded dataset and
 plots the reconstructed mean-plus-interval curve per subject, alongside

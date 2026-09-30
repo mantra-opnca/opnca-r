@@ -118,7 +118,7 @@
       var raw = (key === "mcmc_draws" || key === "dense_points") ? config[key] + "L" : String(config[key]);
       args.push({ name: key, value: config[key], default: DEFAULTS[key], raw: raw });
     });
-    codeOutput.textContent = R.render("morphometry_fit", "opnca_morphometry", "data", args);
+    window.opncaCode.set(codeOutput, R.render("morphometry_fit", "opnca_morphometry", "data", args));
   }
 
   form.addEventListener("input", renderCode);

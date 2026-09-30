@@ -3,17 +3,15 @@
 // complete terminal-phase (lambda_z/kel) selection rule set (not just Tmax
 // exclusion - every terminal_rules() argument is surfaced here since it is
 // already available server-side). Generating the code never calls the
-// server; "Preview results" is the one action that does, running a real
-// opnca() call with these exact options via POST /api/v1/analysis/calculate.
+// server; "Run analysis" is the one action that does, running a real
+// opnca() call with these exact options via POST /api/v1/analysis/calculate
+// and handing the rows to the Results view.
 (function () {
   var form = document.getElementById("codegen-form");
   var output = document.getElementById("codegen-output");
   var copyButton = document.getElementById("codegen-copy");
   var previewButton = document.getElementById("codegen-preview");
-  var previewWrapper = document.getElementById("codegen-preview-wrapper");
-  var selectorContainer = document.getElementById("codegen-preview-profile-selector");
-  var lastPreviewRows = null;
-  var previewSelector = null;
+  var blockedBanner = document.getElementById("an-blocked");
 
   var TERMINAL_DEFAULTS = {
     min_points: 3,
@@ -94,7 +92,8 @@
 
     var t = config.terminal;
     var terminalArgs = [];
-    if (t.min_points !== TERMINAL_DEFAULTS.min_points) terminalArgs.push("min_points = " + t.min_points + "L");
+    var terminalOn = !window.opncaIntent || window.opncaIntent.terminalMode() === "on";
+    if (terminalOn && t.min_points !== TERMINAL_DEFAULTS.min_points) terminalArgs.push("min_points = " + t.min_points + "L");
     if (t.adjusted_r2_tolerance !== TERMINAL_DEFAULTS.adjusted_r2_tolerance) {
       terminalArgs.push("adjusted_r2_tolerance = " + t.adjusted_r2_tolerance);
     }
@@ -107,23 +106,63 @@
     if (t.max_auc_extrapolated_pct !== null) terminalArgs.push("max_auc_extrapolated_pct = " + t.max_auc_extrapolated_pct);
     if (t.compatibility !== TERMINAL_DEFAULTS.compatibility) terminalArgs.push('compatibility = "' + t.compatibility + '"');
 
-    if (terminalArgs.length > 0) {
+    if (terminalOn && terminalArgs.length > 0) {
       argLines.push("terminal = terminal_rules(" + terminalArgs.join(", ") + ")");
     }
-    output.textContent = "fit <- opnca(\n" + argLines.map(function (line) { return "  " + line; }).join(",\n") + "\n)";
+    window.opncaCode.set(output, "fit <- opnca(\n" + argLines.map(function (line) { return "  " + line; }).join(",\n") + "\n)");
   }
 
-  function renderPreviewTable(selectedProfileId) {
-    var rows = lastPreviewRows;
-    if (selectedProfileId && rows) {
-      rows = rows.filter(function (row) { return row.profile_id === selectedProfileId; });
-    }
-    window.opncaTableRender.render(previewWrapper, rows, { emptyMessage: "No results." });
+  var PRESETS = {
+    standard: ["cmax", "tmax", "clast", "tlast", "auclast", "lambda_z", "half_life", "aucinf_obs", "pct_auc_extrapolated"],
+    steady_state: ["cmax", "cmin", "tmax", "auctau", "cavgss", "fluctuation_pct", "swing_pct", "peak_trough_ratio"]
+  };
+
+  function applyPreset(name) {
+    Array.from(form.elements).forEach(function (el) {
+      if (el.type === "checkbox" && el.name.indexOf("metric_") === 0) {
+        var metric = el.name.replace("metric_", "");
+        el.checked = name === "all" ? true : name === "none" ? false : PRESETS[name].indexOf(metric) !== -1;
+      }
+    });
+    form.dispatchEvent(new Event("input", { bubbles: true }));
   }
+
+  form.querySelectorAll("[data-preset]").forEach(function (button) {
+    button.addEventListener("click", function () { applyPreset(button.getAttribute("data-preset")); });
+  });
+
+  // Errors from the Data checks block running: opnca() would return
+  // meaningless or failing results for data flagged as unusable.
+  function applyQcGate(qc) {
+    var blocked = !!(qc && qc.blocking);
+    previewButton.disabled = blocked;
+    blockedBanner.hidden = !blocked;
+    blockedBanner.textContent = blocked ? "Fix the data first: " + qc.reason : "";
+  }
+  document.addEventListener("opnca:qc", function (event) { applyQcGate(event.detail); });
+  if (window.opncaQc) {
+    applyQcGate(window.opncaQc);
+  }
+  window.opncaAnalysisConfig = buildConfig;
+
+  // The terminal-phase rules only matter when a selected parameter depends on
+  // the terminal phase and the data can support one; otherwise fold them away
+  // and leave them out of the generated call.
+  var terminalDetails = document.getElementById("an-terminal");
+  var terminalStatus = document.getElementById("an-terminal-status");
+  function applyIntent() {
+    var mode = window.opncaIntent ? window.opncaIntent.terminalMode() : "on";
+    terminalDetails.open = mode === "on";
+    terminalStatus.hidden = mode === "on";
+    terminalStatus.textContent = mode === "sparse" ? "not estimable - sparse sampling" : "not used by the selected parameters";
+    terminalDetails.classList.toggle("is-inactive", mode !== "on");
+    render();
+  }
+  document.addEventListener("opnca:intent", applyIntent);
 
   form.addEventListener("input", render);
   document.addEventListener("opnca:schema", render);
-  render();
+  applyIntent();
 
   copyButton.addEventListener("click", async function () {
     try {
@@ -140,28 +179,16 @@
       window.opncaSetStatus("Running opnca() with these options...");
       var config = buildConfig();
       var data = await window.opncaApi.postJson("/api/v1/analysis/calculate", config);
-      lastPreviewRows = data.results;
-
-      var ids = Array.from(new Set((lastPreviewRows || []).map(function (row) { return row.profile_id; })));
-      selectorContainer.hidden = false;
-      if (!previewSelector) {
-        previewSelector = window.opncaProfileSelector.mount(selectorContainer, {
-          ids: ids,
-          includeAll: true,
-          allLabel: "All profiles",
-          onChange: function (selected) {
-            renderPreviewTable(selected);
-          }
-        });
-      } else {
-        previewSelector.setIds(ids);
-      }
-      renderPreviewTable(previewSelector.getSelected());
-      window.opncaSetStatus("Preview complete.");
+      window.opncaResults = { rows: data.results || [], config: config, code: output.textContent, ranAt: new Date(), dataVersion: window.opncaDataVersion };
+      document.dispatchEvent(new CustomEvent("opnca:results", { detail: window.opncaResults }));
+      window.opncaSetStatus("Analysis complete.");
+      window.opncaShowView("results");
     } catch (err) {
-      window.opncaSetStatus("Preview failed: " + err.message, true);
+      window.opncaSetStatus("Analysis failed: " + err.message, true);
     } finally {
       window.opncaSetBusy(previewButton, false);
+      // busy(false) re-enables the button; re-apply the data-check gate.
+      applyQcGate(window.opncaQc);
     }
   });
 })();

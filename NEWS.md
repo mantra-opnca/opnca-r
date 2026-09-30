@@ -16,6 +16,33 @@
   with the rules that rejected them. Changing a terminal-phase rule re-runs
   the engine for every profile, and the rules stay in step with the Analyze
   view. New `POST /api/v1/analysis/terminal` route.
+* The Data view runs graded data checks (numeric times and concentrations,
+  negative or missing values, repeated times, profiles too short for a
+  half-life, inconsistent doses) and blocks the analysis on errors. New
+  `GET /api/v1/dataset/qc` route.
+* The Analyze view has metric presets, a sticky code-and-run panel, and a
+  "Run analysis" button that opens the new Results view: a per-profile parameter
+  table with units, summary statistics (mean, SD, CV%, geometric mean and CV%,
+  median, range) optionally split by dose, profile overlay / mean +/- SD / grid
+  plots, and boxplots.
+* The terminal phase is shown only when it is an estimand: with no
+  half-life-dependent parameter selected, or data too sparse to fit one, the
+  Profiles view hides the regression, rules and half-life badges, the Analyze
+  view folds its terminal-phase rules away and leaves them out of the code, and
+  the "too few points" warning is dropped.
+* Observations can be excluded by hand on the Profiles view (click a point, use
+  the Points table, or exclude a whole profile). Excluded points are drawn as
+  crosses, left out of connecting lines, fits, means and the analysis, listed in
+  an Exclusions panel with their source ("manual" or the Outliers tier) and can
+  be restored. Changing exclusions marks existing Results as out of date. New
+  `GET /api/v1/dataset/exclusions` route; `POST /api/v1/dataset/exclude` gains
+  `value` (restore) and `source`.
+* Code panels throughout the app are syntax-highlighted with a Copy button, and
+  the Profiles and Results views show R code for what is on screen (including
+  the exclusions).
+* The column mapping now remembers an explicit "(none)" for optional columns,
+  charts re-measure themselves after a window resize, and long subject
+  identifiers no longer widen the page.
 
 # opnca 0.2.1
 

@@ -171,7 +171,7 @@
       { name: "bias_sensitivity", value: !config.bias_sensitivity ? true : null, raw: "FALSE" },
       { name: "engine", value: config.engine, default: "tensor", raw: R.quote(config.engine) }
     ];
-    codeOutput.textContent = R.render("outliers", "screen_outliers", "data", args);
+    window.opncaCode.set(codeOutput, R.render("outliers", "screen_outliers", "data", args));
   }
 
   // Only Tier 2's own trajectory_quantile is tier-exclusive - the point-rule
@@ -310,12 +310,49 @@
     }
   });
 
+  function sourceSummary(by) {
+    return Object.keys(by || {}).map(function (k) { return by[k] + " " + k; }).join(", ");
+  }
+
+  // Say what is excluded *now* (all sources), and where to review it.
+  function showExclusionState(response) {
+    applyStatusDiv.innerHTML = "";
+    var n = response.excluded_count;
+    applyStatusDiv.appendChild(document.createTextNode(
+      n === 0
+        ? "No observations are excluded."
+        : n + " observation" + (n === 1 ? " is" : "s are") + " excluded (" + sourceSummary(response.by_source) + "). "
+    ));
+    if (n > 0) {
+      var link = document.createElement("button");
+      link.type = "button";
+      link.className = "ghost small-button";
+      link.textContent = "Review on Profiles";
+      link.addEventListener("click", function () { window.opncaShowView("profiles"); });
+      applyStatusDiv.appendChild(link);
+    }
+  }
+
+  async function refreshExclusionState() {
+    var m = window.opncaMapping ? window.opncaMapping() : {};
+    if (!m.id || !m.time || !m.concentration) { return; }
+    try {
+      var params = new URLSearchParams({ id: m.id, time: m.time, concentration: m.concentration });
+      showExclusionState(await window.opncaApi.getJson("/api/v1/dataset/exclusions?" + params.toString()));
+    } catch (err) {
+      // Informational only.
+    }
+  }
+  document.addEventListener("opnca:view", function (event) {
+    if (event.detail.view === "outliers") { refreshExclusionState(); }
+  });
+
   async function applyExclusions(payload, button) {
     try {
       window.opncaSetBusy(button, true);
       window.opncaSetStatus("Applying exclusions...");
       var response = await window.opncaApi.postJson("/api/v1/dataset/exclude", payload);
-      applyStatusDiv.textContent = response.column + " now marks " + response.excluded_count + " row(s) excluded.";
+      showExclusionState(response);
       // The synthetic column may be new (or newly created) - refresh the
       // shared schema so every tab's "Excluded" column selector, which
       // already auto-guesses this exact column name, actually offers it.
@@ -336,7 +373,8 @@
     applyExclusions({
       id: lastResult.idColumn, time: lastResult.timeColumn,
       point_ids: rows.map(function (row) { return row.profile_id; }),
-      point_times: rows.map(function (row) { return row.actual_time; })
+      point_times: rows.map(function (row) { return row.actual_time; }),
+      source: "rule: tier 1 (observation)"
     }, applyObservationButton);
   });
 
@@ -344,14 +382,14 @@
     if (!lastResult) {
       return;
     }
-    applyExclusions({ id: lastResult.idColumn, profiles: lastResult.flaggedTrajectoryProfiles || [] }, applyTrajectoryButton);
+    applyExclusions({ id: lastResult.idColumn, profiles: lastResult.flaggedTrajectoryProfiles || [], source: "rule: tier 2 (trajectory)" }, applyTrajectoryButton);
   });
 
   applyMetricButton.addEventListener("click", function () {
     if (!lastResult) {
       return;
     }
-    applyExclusions({ id: lastResult.idColumn, profiles: lastResult.flaggedMetricProfiles || [] }, applyMetricButton);
+    applyExclusions({ id: lastResult.idColumn, profiles: lastResult.flaggedMetricProfiles || [], source: "rule: tier 3 (metric)" }, applyMetricButton);
   });
 
   clearExclusionsButton.addEventListener("click", function () {

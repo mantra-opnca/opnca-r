@@ -10,6 +10,7 @@
 const path = require("path");
 const fs = require("fs");
 const { startApp, stopApp } = require("./helpers/opnca-app");
+const { EDGE_FILES } = require("./helpers/fixtures");
 
 function loadChromium() {
   try {
@@ -30,7 +31,17 @@ const SHOTS = [
   { name: "profile-viewer", scheme: "light", width: 1280, height: 900, prepare: prepareViewer },
   { name: "profile-viewer-log", scheme: "light", width: 1280, height: 900, prepare: prepareViewerLog },
   { name: "profile-viewer-rules", scheme: "light", width: 1280, height: 900, prepare: prepareViewerRules },
-  { name: "profile-viewer-dark", scheme: "dark", width: 1280, height: 900, prepare: prepareViewer }
+  { name: "profile-viewer-dark", scheme: "dark", width: 1280, height: 900, prepare: prepareViewer },
+  { name: "data-checks-error", scheme: "light", width: 1280, height: 900, prepare: prepareBadData },
+  { name: "analyze-view", scheme: "light", width: 1280, height: 900, prepare: prepareAnalyze },
+  { name: "results-parameters", scheme: "light", width: 1280, height: 900, prepare: (p) => prepareResults(p, "params") },
+  { name: "results-summary", scheme: "light", width: 1280, height: 900, prepare: (p) => prepareResults(p, "summary") },
+  { name: "results-profiles-grid", scheme: "light", width: 1280, height: 900, prepare: (p) => prepareResults(p, "grid") },
+  { name: "results-boxplots", scheme: "light", width: 1280, height: 900, prepare: (p) => prepareResults(p, "boxplots") },
+  { name: "profile-exclusions", scheme: "light", width: 1280, height: 900, prepare: prepareExclusions },
+  { name: "profile-no-terminal", scheme: "light", width: 1280, height: 900, prepare: prepareNoTerminal },
+  { name: "profile-sparse", scheme: "light", width: 1280, height: 900, prepare: prepareSparse },
+  { name: "results-code", scheme: "light", width: 1280, height: 900, prepare: prepareResultsCode }
 ];
 
 async function prepareData(page) {
@@ -73,6 +84,89 @@ async function prepareViewerRules(page) {
   await page.waitForTimeout(500);
 }
 
+// A file with clock-time "times": the checks flag it as an error and the
+// Analyze view refuses to run.
+async function prepareBadData(page) {
+  const bad = EDGE_FILES.find((f) => f.name === "clock-times.csv");
+  await page.locator("#upload-input").setInputFiles({ name: "clock-times.csv", mimeType: "text/csv", buffer: Buffer.from(bad.csv, "utf8") });
+  await page.waitForSelector("#qc-card.qc-error");
+  await page.waitForTimeout(300);
+}
+
+async function prepareAnalyze(page) {
+  await prepareData(page);
+  await page.locator('.tab-button[data-tab="codegen"]').click();
+  await page.locator('[data-preset="standard"]').click();
+  await page.waitForTimeout(200);
+}
+
+async function prepareResults(page, pane) {
+  await prepareAnalyze(page);
+  await page.locator("#codegen-preview").click();
+  await page.waitForSelector("#rs-params tbody tr");
+  if (pane === "summary") {
+    await page.locator("#rs-tab-summary").click();
+    await page.waitForSelector("#rs-summary tbody tr");
+  } else if (pane === "grid") {
+    await page.locator("#rs-tab-profiles").click();
+    await page.locator('[data-plot="grid"]').click();
+    await page.waitForSelector("#rs-profile-chart .main-svg");
+    await page.waitForTimeout(600);
+  } else if (pane === "boxplots") {
+    await page.locator("#rs-tab-boxplots").click();
+    await page.waitForSelector("#rs-box-chart .main-svg");
+    await page.waitForTimeout(600);
+  }
+}
+
+// A hand-excluded observation: struck out on the plot, dropped from the line
+// and the regression, listed with its source and the R code to reproduce it.
+async function prepareExclusions(page) {
+  await openViewer(page);
+  await page.locator("summary", { hasText: /^Points$/ }).evaluate((s) => { s.parentElement.open = true; });
+  await page.locator("#pv-points tbody tr").nth(3).getByRole("button", { name: /^Exclude/ }).click();
+  await page.waitForFunction(() => /Exclusions \(1\)/.test(document.getElementById("pv-exclusions-summary").textContent));
+  await page.waitForSelector("#pv-summary .stat");
+  await page.locator("#pv-exclusions").evaluate((d) => { d.open = true; });
+  await page.waitForTimeout(800);
+}
+
+// Only exposure parameters selected: no terminal phase is an estimand, so the
+// regression, its rules and the half-life badges are absent.
+async function prepareNoTerminal(page) {
+  await prepareData(page);
+  await page.locator('.tab-button[data-tab="codegen"]').click();
+  await page.locator('[data-preset="none"]').click();
+  for (const m of ["cmax", "tmax", "auclast"]) {
+    await page.locator('#codegen-form input[name="metric_' + m + '"]').check();
+  }
+  await page.locator('.tab-button[data-tab="profiles"]').click();
+  await page.waitForSelector(".pv-thumb[data-id]");
+  await page.waitForSelector("#pv-chart .main-svg");
+  await page.waitForTimeout(500);
+}
+
+// Sparse sampling (two samples per subject) with a half-life requested.
+async function prepareSparse(page) {
+  const rows = ["USUBJID,ACTUAL_TIME,CONC,DOSE,ROUTE"];
+  for (let s = 1; s <= 6; s++) {
+    rows.push("P" + s + ",1," + (10 + s) + ",100,extravascular", "P" + s + ",4," + (3 + s) + ",100,extravascular");
+  }
+  await page.locator("#upload-input").setInputFiles({ name: "sparse.csv", mimeType: "text/csv", buffer: Buffer.from(rows.join("\n") + "\n", "utf8") });
+  await page.waitForSelector("#qc-card:not([hidden])");
+  await page.locator('.tab-button[data-tab="profiles"]').click();
+  await page.waitForSelector(".pv-thumb[data-id]");
+  await page.waitForSelector("#pv-chart .main-svg");
+  await page.waitForTimeout(500);
+}
+
+async function prepareResultsCode(page) {
+  await prepareResults(page, "params");
+  await page.locator("#rs-code-wrap").evaluate((d) => { d.open = true; });
+  await page.locator("#rs-code").scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+}
+
 (async () => {
   const chromium = loadChromium();
   let started = null;
@@ -96,6 +190,7 @@ async function prepareViewerRules(page) {
       await page.goto(url);
       await page.waitForSelector("#preview-card:not([hidden])");
       await shot.prepare(page);
+      await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({ path: path.join(OUT, shot.name + ".png"), fullPage: true });
       await context.close();
       console.log("wrote", shot.name + ".png");

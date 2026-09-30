@@ -64,5 +64,46 @@ window.opncaPlotTheme = (function () {
     toImageButtonOptions: { format: "png", scale: 2 }
   };
 
-  return { colors: colors, layout: layout, config: config, palette: PALETTE };
+  // Plotly.react() keeps the size a chart was last drawn at, so a chart
+  // drawn while its panel was hidden (or before the window was resized) would
+  // stay too wide or too narrow. Re-measure the container after every draw.
+  function draw(el, traces, layoutObject) {
+    return Plotly.react(el, traces, layoutObject, config).then(function () {
+      if (el.offsetWidth > 0) {
+        Plotly.Plots.resize(el);
+      }
+    });
+  }
+
+  // Every view that draws with Plotly (including the older Morphometry / FIM /
+  // Outliers views) gets the same re-measure after each draw.
+  ["newPlot", "react"].forEach(function (name) {
+    var original = Plotly[name];
+    Plotly[name] = function (target) {
+      var promise = original.apply(Plotly, arguments);
+      var el = typeof target === "string" ? document.getElementById(target) : target;
+      if (promise && promise.then) {
+        return promise.then(function (gd) {
+          if (el && el.offsetWidth > 0) {
+            Plotly.Plots.resize(el);
+          }
+          return gd;
+        });
+      }
+      return promise;
+    };
+  });
+
+  // Empty a chart container completely (Plotly.purge alone leaves the
+  // "js-plotly-plot" marker class behind, which makes an empty container look
+  // like a chart that failed to render).
+  function clear(el) {
+    if (el.data) {
+      Plotly.purge(el);
+    }
+    el.classList.remove("js-plotly-plot");
+    el.innerHTML = "";
+  }
+
+  return { colors: colors, layout: layout, config: config, palette: PALETTE, draw: draw, clear: clear };
 })();
