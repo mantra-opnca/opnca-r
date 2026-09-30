@@ -1,0 +1,69 @@
+---
+title: "A tour of the interactive app"
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = FALSE)
+```
+
+`opnca_app()` is a local, browser-based workbench for looking at concentration
+data before (and while) you run `opnca()`. It is a small
+[plumber2](https://plumber2.posit.co) API plus a hand-written HTML/JS front
+end - no Shiny, no build step, and everything (including the plotting library
+and font) ships inside the package, so it works without an internet
+connection. This page walks through what it looks like; see
+`vignette("a09-interactive-app")` for the launch options, the API and the
+security model.
+
+```{r launch}
+library(opnca)
+session <- opnca_app()   # opens your browser on a free localhost port
+```
+
+## Layout
+
+A left rail lists the workflow in order - **Data**, **Profiles**,
+**Analyze** - with the more specialised **Morphometry**, **FIM** and
+**Outliers** views under *Advanced*. Each view has its own link
+(`#/data`, `#/codegen`, ...), so the browser's Back button and bookmarks work.
+The chip in the top bar always shows which dataset the analysis screens are
+using.
+
+## Data
+
+![The Data view: demo dataset cards, a drag-and-drop upload area, a summary of the loaded dataset, the column mapping and a preview of the first rows.](img/data-view-light.png)
+
+Start here. Pick one of the bundled demo datasets or drop in a CSV (parsed by
+the local R session, capped at 5 MB, never sent anywhere else). Once a dataset
+is loaded you get:
+
+* **A summary** - rows, columns and number of subjects - plus the result of
+  `check_data_format()`: which column-naming convention (opnca-native, ADaM
+  PC/EX or NONMEM-style) the data looks like, and any gaps it found.
+* **A column mapping** for subject, time and concentration, with optional
+  dose, route and an *excluded* flag. Columns are guessed from common names
+  (`USUBJID`, `ACTUAL_TIME`, `CONC`, `DOSE`, ...); change any of them and the
+  choice is remembered in your browser and applied to every other view, so you
+  map the data once.
+* **A preview** of the first rows, sortable by column.
+
+## Light, dark and small screens
+
+The app follows your operating system's colour scheme by default; the
+*Theme* button in the rail cycles through automatic, light and dark. The
+layout collapses to a single column on narrow windows.
+
+![The Data view in the dark theme.](img/data-view-dark.png)
+
+![The Data view on a phone-width screen.](img/data-view-phone.png){width=320px}
+
+## Regenerating these screenshots
+
+The figures are produced by `tests/e2e/screenshots.js` in the source
+repository, which drives a real `opnca_app()` with Playwright:
+
+```sh
+cd tests/e2e
+npm ci
+node screenshots.js
+```
