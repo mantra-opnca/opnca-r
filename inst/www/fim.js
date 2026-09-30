@@ -37,6 +37,13 @@
     profileResultCache = {};
   }
 
+  // Why a profile's badge shows "!": mirrors the thresholds in
+  // opnca-ml's fim_analysis (condition number and relative standard error).
+  var IDENTIFIABILITY_NOTE = {
+    WeaklyIdentified: "Weakly identified: the information matrix is ill-conditioned (condition number above 1e4) or a parameter's relative standard error exceeds 50%.",
+    Overparameterized: "Overparameterized: the information matrix is very ill-conditioned (condition number above 1e7) or a parameter's relative standard error exceeds 100%.",
+    RankDeficient: "Rank deficient: the information matrix is singular, so some parameters cannot be estimated separately from this profile's sampling."
+  };
   var DEFAULTS = {
     error_model: "lognormal", sigma: 0.10, sigma_add: 0.0, sigma_prop: 0.0,
     max_iterations: 25, tolerance: 0.0001, min_coverage: 0.80, delta_gic: 2.0,
@@ -75,7 +82,13 @@
             var cached = profileResultCache[id];
             var top = cached && cached.ranked_candidates && cached.ranked_candidates[0];
             if (top && top.identifiability_status && top.identifiability_status !== "WellIdentified") {
-              return { text: "!", tone: "warn", label: "top structure is " + String(top.identifiability_status).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase() };
+              var status = top.identifiability_status;
+              return {
+                text: "!", tone: "warn",
+                label: "top structure is " + String(status).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase(),
+                title: (IDENTIFIABILITY_NOTE[status] || "The best-ranked structure is not well identified for this profile.") +
+                  " Its parameter estimates are uncertain; treat the ranking with caution."
+              };
             }
             return null;
           },
@@ -110,6 +123,7 @@
   function updateModeVisibility() {
     var isProfileMode = modeSelect.value === "profile";
     selectorContainer.hidden = !isProfileMode;
+    document.getElementById("fim-badge-legend").hidden = !isProfileMode;
     if (isProfileMode) {
       refreshProfileIds();
     }
@@ -169,45 +183,51 @@
   function renderCode() {
     var config = buildConfig();
     var R = window.opncaRCode;
-    var args = [
-      { name: "id", value: config.id, raw: R.quote(config.id) },
-      { name: "time", value: config.time, raw: R.quote(config.time) },
-      { name: "concentration", value: config.concentration, raw: R.quote(config.concentration) },
-      { name: "dose", value: config.dose, raw: R.quote(config.dose) },
-      { name: "route", value: config.route, raw: R.quote(config.route) },
-      { name: "infusion_duration", value: config.infusion_duration, raw: R.quote(config.infusion_duration) },
-      { name: "lloq", value: config.lloq, raw: R.quote(config.lloq) },
-      { name: "mode", value: config.mode, default: "cohort", raw: R.quote(config.mode) },
-      { name: "error_model", value: config.error_model, default: DEFAULTS.error_model, raw: R.quote(config.error_model) },
-      { name: "sigma", value: config.sigma, default: DEFAULTS.sigma, raw: String(config.sigma) },
-      { name: "sigma_add", value: config.sigma_add, default: DEFAULTS.sigma_add, raw: String(config.sigma_add) },
-      { name: "sigma_prop", value: config.sigma_prop, default: DEFAULTS.sigma_prop, raw: String(config.sigma_prop) },
-      { name: "target_model", value: config.target_model, raw: R.quote(config.target_model) },
-      { name: "top_k", value: config.top_k, default: 0, raw: config.top_k + "L" },
-      { name: "max_iterations", value: config.max_iterations, default: DEFAULTS.max_iterations, raw: config.max_iterations + "L" },
-      { name: "tolerance", value: config.tolerance, default: DEFAULTS.tolerance, raw: String(config.tolerance) },
-      { name: "min_coverage", value: config.min_coverage, default: DEFAULTS.min_coverage, raw: String(config.min_coverage) },
-      { name: "delta_gic", value: config.delta_gic, default: DEFAULTS.delta_gic, raw: String(config.delta_gic) },
-      { name: "iiv_min_subjects", value: config.iiv_min_subjects, default: DEFAULTS.iiv_min_subjects, raw: config.iiv_min_subjects + "L" },
-      { name: "iiv_alpha", value: config.iiv_alpha, default: DEFAULTS.iiv_alpha, raw: String(config.iiv_alpha) },
-      { name: "iiv_min_i_squared", value: config.iiv_min_i_squared, default: DEFAULTS.iiv_min_i_squared, raw: String(config.iiv_min_i_squared) },
-      { name: "iiv_min_variability", value: config.iiv_min_variability, default: DEFAULTS.iiv_min_variability, raw: String(config.iiv_min_variability) },
-      { name: "export_ie", value: !config.export_ie ? true : null, raw: "FALSE" }
-    ];
-    var code = R.render("fim_fit", "opnca_fim", "data", args);
-    if (config.mode === "profile" && config.profile_id && config.id) {
-      // opnca_fim() analyses the first profile in the data it is given, so restrict to the chosen subject.
-      code = "data <- data[data[[" + R.quote(config.id) + "]] == " + R.quote(config.profile_id) + ", ]\n" + code;
-    }
-    if (config.excluded_col) {
-      // opnca_fim() has no `excluded`/`excluded_col` argument of its own
-      // (unlike opnca()/opnca_morphometry()) - this app drops excluded rows
-      // from `data` itself before calling it (see the FIM route), so the
-      // generated code does the same as a plain data-filtering line rather
-      // than a fabricated opnca_fim() argument that doesn't really exist.
-      code = "data <- data[!(data$" + config.excluded_col + " %in% TRUE), ]\n" + code;
-    }
-    window.opncaCode.set(codeOutput, code);
+    R.setCode(codeOutput, config.excluded_col, function (exclusionCode) {
+      var args = [
+        { name: "id", value: config.id, raw: R.quote(config.id) },
+        { name: "time", value: config.time, raw: R.quote(config.time) },
+        { name: "concentration", value: config.concentration, raw: R.quote(config.concentration) },
+        { name: "dose", value: config.dose, raw: R.quote(config.dose) },
+        { name: "route", value: config.route, raw: R.quote(config.route) },
+        { name: "infusion_duration", value: config.infusion_duration, raw: R.quote(config.infusion_duration) },
+        { name: "lloq", value: config.lloq, raw: R.quote(config.lloq) },
+        { name: "mode", value: config.mode, default: "cohort", raw: R.quote(config.mode) },
+        { name: "error_model", value: config.error_model, default: DEFAULTS.error_model, raw: R.quote(config.error_model) },
+        { name: "sigma", value: config.sigma, default: DEFAULTS.sigma, raw: String(config.sigma) },
+        { name: "sigma_add", value: config.sigma_add, default: DEFAULTS.sigma_add, raw: String(config.sigma_add) },
+        { name: "sigma_prop", value: config.sigma_prop, default: DEFAULTS.sigma_prop, raw: String(config.sigma_prop) },
+        { name: "target_model", value: config.target_model, raw: R.quote(config.target_model) },
+        { name: "top_k", value: config.top_k, default: 0, raw: config.top_k + "L" },
+        { name: "max_iterations", value: config.max_iterations, default: DEFAULTS.max_iterations, raw: config.max_iterations + "L" },
+        { name: "tolerance", value: config.tolerance, default: DEFAULTS.tolerance, raw: String(config.tolerance) },
+        { name: "min_coverage", value: config.min_coverage, default: DEFAULTS.min_coverage, raw: String(config.min_coverage) },
+        { name: "delta_gic", value: config.delta_gic, default: DEFAULTS.delta_gic, raw: String(config.delta_gic) },
+        { name: "iiv_min_subjects", value: config.iiv_min_subjects, default: DEFAULTS.iiv_min_subjects, raw: config.iiv_min_subjects + "L" },
+        { name: "iiv_alpha", value: config.iiv_alpha, default: DEFAULTS.iiv_alpha, raw: String(config.iiv_alpha) },
+        { name: "iiv_min_i_squared", value: config.iiv_min_i_squared, default: DEFAULTS.iiv_min_i_squared, raw: String(config.iiv_min_i_squared) },
+        { name: "iiv_min_variability", value: config.iiv_min_variability, default: DEFAULTS.iiv_min_variability, raw: String(config.iiv_min_variability) },
+        { name: "export_ie", value: !config.export_ie ? true : null, raw: "FALSE" }
+      ];
+      var source = R.dataName();
+      var prelude = R.loadLines();
+      if (exclusionCode) { prelude.push("", exclusionCode); }
+      if (config.mode === "profile" && config.profile_id && config.id) {
+        // opnca_fim() analyses the first profile in the data it is given, so restrict to the chosen subject.
+        prelude.push("", "fim_data <- " + source + "[" + source + "[[" + R.quote(config.id) + "]] == " + R.quote(config.profile_id) + ", ]");
+        source = "fim_data";
+      }
+      if (config.excluded_col && exclusionCode !== null) {
+        // opnca_fim() has no `excluded`/`excluded_col` argument of its own
+        // (unlike opnca()/opnca_morphometry()) - this app drops excluded rows
+        // from the data itself before calling it (see the FIM route), so the
+        // generated code does the same as a plain data-filtering line rather
+        // than a fabricated opnca_fim() argument that doesn't really exist.
+        prelude.push("", "fim_data <- " + source + "[!(" + source + "$" + config.excluded_col + " %in% TRUE), ]");
+        source = "fim_data";
+      }
+      return prelude.join("\n") + "\n\n" + R.render("fim_fit", "opnca_fim", source, args);
+    });
   }
 
   form.addEventListener("input", function (event) {

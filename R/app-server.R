@@ -31,8 +31,45 @@
   list(
     "theoph_sample.csv" = "Theophylline (oral, single dose)",
     "theoph_full.csv" = "Theophylline (oral, all subjects)",
-    "cohort_sample.csv" = "Synthetic cohort (mixed profiles)"
+    "cohort_sample.csv" = "Synthetic cohort (mixed profiles)",
+    "ascending_dose_sample.csv" = "Synthetic ascending-dose study (10-200 mg, 5 cohorts)",
+    "multidose_sample.csv" = "Synthetic multiple-dose regimen (Day 1 and steady state, tau = 12 h)"
   )
+}
+
+# Dosing interval (same unit as the time column) that goes with a demo file, so
+# loading it can pre-fill the Analyze view's tau. Only steady-state demos have one.
+.opnca_app_demo_tau <- function(file) {
+  taus <- list("multidose_sample.csv" = 12)
+  taus[[file]]
+}
+
+# R-side name and load call for a bundled demo file, so generated code refers to
+# the package's own data (system.file(..., package = "opnca")) under a stable,
+# syntactic variable name rather than a generic "data".
+.opnca_app_demo_r_name <- function(file) {
+  make.names(tools::file_path_sans_ext(file))
+}
+
+.opnca_app_source_info <- function(kind, file = NULL) {
+  list(
+    kind = kind,
+    file = file,
+    r_name = if (is.null(file)) "df" else .opnca_app_demo_r_name(file),
+    package = "opnca",
+    tau = if (identical(kind, "demo")) .opnca_app_demo_tau(file) else NULL
+  )
+}
+
+# Every load (demo, upload or the preloaded dataset) goes through here so the
+# front end can tell a genuinely new dataset from an exclusion edit: load_id
+# moves on each load and on nothing else.
+.opnca_app_set_dataset <- function(dataset_env, data, label, source) {
+  dataset_env$data <- data
+  dataset_env$source_label <- label
+  dataset_env$source <- source
+  dataset_env$load_id <- (dataset_env$load_id %||% 0L) + 1L
+  invisible(dataset_env)
 }
 
 .opnca_app_load_demo_dataset <- function(name) {
@@ -57,6 +94,7 @@
   data <- dataset_env$data
   list(
     source_label = dataset_env$source_label,
+    load_id = dataset_env$load_id %||% 0L,
     loaded = !is.null(data),
     n_rows = if (is.null(data)) 0L else nrow(data),
     n_columns = if (is.null(data)) 0L else ncol(data)
@@ -86,7 +124,7 @@
     return(missing_dataset)
   }
   .opnca_ok_envelope(c(
-    list(source_label = dataset_env$source_label),
+    list(source_label = dataset_env$source_label, load_id = dataset_env$load_id %||% 0L),
     .opnca_app_fingerprint(dataset_env$data)
   ))
 }
@@ -111,10 +149,12 @@
 
 # Build the report/schema/preview payload shared by both dataset-loading
 # routes (demo selection and upload).
-.opnca_app_dataset_loaded_payload <- function(data, source_label) {
+.opnca_app_dataset_loaded_payload <- function(data, source_label, source = NULL, load_id = NULL) {
   report <- check_data_format(data)
   list(
     source_label = source_label,
+    source = source %||% .opnca_app_source_info("upload"),
+    load_id = load_id %||% 0L,
     report = list(
       standard_detected = report$standard_detected,
       candidates = report$candidates,
@@ -223,11 +263,22 @@
   engine <- body$engine %||% "tensor"
   blq_method <- body$blq_method %||% "conventional"
 
+  # Dosing interval: blank means none; a number is used as is, and text that
+  # names a column of the data selects that column.
+  tau <- body$tau
+  if (is.character(tau)) {
+    tau <- if (!nzchar(trimws(tau))) NULL else if (tau %in% names(data)) tau else suppressWarnings(as.numeric(tau))
+  }
+  if (length(tau) == 1L && is.numeric(tau) && is.na(tau)) {
+    stop("The dosing interval (tau) must be a positive number or a column name.", call. = FALSE)
+  }
+
   fit <- opnca(
     data,
     id = col_args$id, time = col_args$time, concentration = col_args$concentration,
     dose = col_args$dose, route = col_args$route,
     excluded = if (is.null(excluded_col) || !nzchar(excluded_col)) NULL else excluded_col,
+    tau = tau,
     metrics = metrics, engine = engine, model = blq_model(blq_method),
     terminal = .opnca_app_build_terminal_rules(body$terminal)
   )
@@ -718,9 +769,10 @@
     response$status <- 404L
     return(.opnca_error_envelope("UNKNOWN_DATASET", paste0("No demo dataset named '", name, "'.")))
   }
-  dataset_env$data <- data
-  dataset_env$source_label <- paste0("demo: ", name)
-  .opnca_ok_envelope(.opnca_app_dataset_loaded_payload(data, dataset_env$source_label))
+  .opnca_app_set_dataset(dataset_env, data, paste0("demo: ", name), .opnca_app_source_info("demo", name))
+  .opnca_ok_envelope(.opnca_app_dataset_loaded_payload(
+    data, dataset_env$source_label, dataset_env$source, dataset_env$load_id
+  ))
 }
 
 .opnca_route_datasets_upload <- function(request, response, body, port, dataset_env) {
@@ -743,9 +795,10 @@
     return(.opnca_error_envelope("INVALID_CSV", "The uploaded file could not be parsed as CSV."))
   }
 
-  dataset_env$data <- data
-  dataset_env$source_label <- "uploaded file"
-  .opnca_ok_envelope(.opnca_app_dataset_loaded_payload(data, dataset_env$source_label))
+  .opnca_app_set_dataset(dataset_env, data, "uploaded file", .opnca_app_source_info("upload"))
+  .opnca_ok_envelope(.opnca_app_dataset_loaded_payload(
+    data, dataset_env$source_label, dataset_env$source, dataset_env$load_id
+  ))
 }
 
 .opnca_route_dataset_schema <- function(request, response, port, dataset_env) {
@@ -769,7 +822,9 @@
     response$status <- 404L
     return(missing_dataset)
   }
-  .opnca_ok_envelope(.opnca_app_dataset_loaded_payload(dataset_env$data, dataset_env$source_label))
+  .opnca_ok_envelope(.opnca_app_dataset_loaded_payload(
+    dataset_env$data, dataset_env$source_label, dataset_env$source, dataset_env$load_id
+  ))
 }
 
 .opnca_route_dataset_qc <- function(request, response, port, dataset_env) {

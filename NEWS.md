@@ -1,5 +1,36 @@
 # opnca
 
+# opnca (development)
+
+## App
+
+* Loading a different dataset now clears the Results and Export views instead of
+  re-labelling the previous run as if it belonged to the new data. Each load has
+  an id, so even re-loading the same file starts fresh, and a run records the
+  dataset it came from (shown in the Export record and script).
+* New demo datasets: a synthetic ascending-dose study (five dose cohorts) and a
+  synthetic twice-daily multiple-dose regimen with Day 1 and steady-state
+  profiles. The Analyze view has a dosing-interval (tau) box, pre-filled for the
+  multiple-dose demo, that enables the steady-state parameters.
+* Generated code now reads bundled examples with
+  `system.file("extdata", <file>, package = "opnca")` and names the data after
+  the example (for instance `theoph_sample`); your own data is called `df`
+  (never `data`, which is also a base R function). Snippets that use the app's
+  exclusion column now include the code that recreates it, and tests run the
+  generated code in R and compare it with the app's results.
+* Box plots: panel titles are two lines with room for many parameters, and there
+  is a log-scale toggle.
+* The terminal-line toggle is only offered when a single profile is shown.
+* FIM profile buttons marked `!` now explain why on hover, and there is a
+  legend; `RankDeficient` gets its own colour.
+
+## Engine
+
+* `opnca()` gains `tau`, the dosing interval (a number, or a column name), which
+  enables AUCtau, Cavg,ss, fluctuation, swing and peak/trough ratio. The
+  underlying `RawColumns` gains an optional `interval` column that becomes the
+  batch's `interval_bounds`.
+
 # opnca 0.2.2
 
 ## Documentation

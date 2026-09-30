@@ -224,6 +224,10 @@
             <button type="button" class="ghost" data-preset="all">Everything</button>
             <button type="button" class="ghost" data-preset="none">Clear</button>
           </div>
+          <div class="an-tau">
+            <label>Dosing interval &tau; (optional) <input type="number" step="any" min="0" name="tau" id="an-tau" placeholder="e.g. 12" aria-describedby="an-tau-help" /></label>
+            <p id="an-tau-help" class="muted small">Needed for the steady-state parameters (AUCtau, Cavg,ss, fluctuation, swing, peak/trough). In the time unit of your data; each profile is taken to be one dosing interval at steady state, timed from its dose. Without it those parameters are not identifiable.</p>
+          </div>
           <div class="param-groups">
             <div class="param-group">
               <h4>Exposure &amp; peak</h4>
@@ -276,8 +280,8 @@
             <div class="param-group">
               <h4>Dose-normalized</h4>
               <div class="param-group-grid">
-                <label><input type="checkbox" name="metric_cmax_dose_normalized" /> Cmax (dose-norm)</label>
-                <label><input type="checkbox" name="metric_auclast_dose_normalized" /> AUClast (dose-norm)</label>
+                <label><input type="checkbox" name="metric_cmax_dn" /> Cmax (dose-norm)</label>
+                <label><input type="checkbox" name="metric_auclast_dn" /> AUClast (dose-norm)</label>
               </div>
             </div>
           </div>
@@ -390,7 +394,11 @@
 
       <div id="rs-pane-boxplots" role="tabpanel" aria-labelledby="rs-tab-boxplots" class="card" hidden>
         <div id="rs-box-picker" class="chip-row" role="group" aria-label="Parameters to plot"></div>
+        <div class="rs-toolbar">
+          <button type="button" class="ghost" id="rs-box-log" aria-pressed="false">Log scale</button>
+        </div>
         <div id="rs-box-chart" class="rs-chart"></div>
+        <p id="rs-box-note" class="muted small"></p>
       </div>
 
       <details id="rs-code-wrap"><summary>R code to reproduce these results</summary>
@@ -558,6 +566,7 @@
         <button type="submit" id="fim-run">Run FIM analysis</button>
         <p id="fim-mode-help" class="muted small runbar-help"></p>
         <div id="fim-profile-selector" class="profile-selector-mount" hidden></div>
+        <p id="fim-badge-legend" class="muted small" hidden><span class="subject-badge subject-badge-warn" aria-hidden="true">!</span> the best-ranked structure for that profile is not well identified (hover the badge for why).</p>
         <p id="fim-exclusions" class="exclusion-note" aria-live="polite"></p>
       </div>
     <details class="tool-settings">

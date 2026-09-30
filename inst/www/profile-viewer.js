@@ -537,6 +537,7 @@
     var rows = exclusions.rows;
     var shown = rows.slice(0, 200);
     var q = function (v) { return JSON.stringify(String(v)); };
+    var dn = window.opncaRCode.dataName();
     var lines = [
       "# Observations excluded in the app (" + sourceText(exclusions.by_source) + ")",
       "excluded_points <- data.frame(",
@@ -550,7 +551,7 @@
     }
     lines.push(
       "",
-      "data[[\"OPNCA_EXCLUDED\"]] <- paste(data[[" + q(m.id) + "]], data[[" + q(m.time) + "]]) %in%",
+      dn + "[[\"OPNCA_EXCLUDED\"]] <- paste(" + dn + "[[" + q(m.id) + "]], " + dn + "[[" + q(m.time) + "]]) %in%",
       "  paste(excluded_points$id, excluded_points$time)"
     );
     return lines.join("\n");
@@ -756,7 +757,11 @@
     if (!state.raw) {
       return;
     }
-    if (state.selected === null || !state.raw[state.selected]) {
+    var overview = state.selected === null || !state.raw[state.selected];
+    // The terminal line belongs to one profile's regression; the all-profiles
+    // overview has none, so the toggle is only offered with a profile selected.
+    els.lineToggle.hidden = !showTerminal() || overview;
+    if (overview) {
       drawOverview();
     } else {
       drawProfile();
@@ -975,7 +980,7 @@
     } else if (event.key === "l" || event.key === "L") {
       els.logToggle.click();
     } else if (event.key === "t" || event.key === "T") {
-      els.lineToggle.click();
+      if (!els.lineToggle.hidden) { els.lineToggle.click(); }
     }
   });
 

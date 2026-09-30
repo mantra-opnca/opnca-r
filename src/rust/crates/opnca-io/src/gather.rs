@@ -1021,6 +1021,7 @@ mod tests {
             blq: None,
             missing: None,
             excluded: None,
+            interval: None,
         })
         .unwrap()
     }
@@ -1049,6 +1050,7 @@ mod tests {
             blq: Some((0..10).map(|time| time >= 8).collect()),
             missing: None,
             excluded: None,
+            interval: None,
         })
         .unwrap()
     }
@@ -1085,6 +1087,7 @@ mod tests {
             blq: None,
             missing: Some(missing),
             excluded: None,
+            interval: None,
         })
         .unwrap()
     }

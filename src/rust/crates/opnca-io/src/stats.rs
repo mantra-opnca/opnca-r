@@ -679,6 +679,7 @@ fn read_crossover_csv_raw(
         blq: None,
         missing: None,
         excluded: None,
+        interval: None,
     };
 
     let batch = batch_from_columns(&raw_cols)?;

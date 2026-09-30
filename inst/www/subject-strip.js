@@ -30,6 +30,9 @@ window.opncaSubjectStrip = (function () {
         var tag = document.createElement("span");
         tag.className = "subject-badge" + (badge.tone ? " subject-badge-" + badge.tone : "");
         tag.textContent = badge.text;
+        // Sighted readers get the same explanation on hover as the aria-label gives others.
+        tag.title = badge.title || badge.label || "";
+        b.title = badge.title || badge.label || "";
         b.appendChild(tag);
         b.setAttribute("aria-label", text + ", " + (badge.label || badge.text));
       }

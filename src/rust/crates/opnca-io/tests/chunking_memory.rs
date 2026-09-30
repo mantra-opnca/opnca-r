@@ -60,6 +60,7 @@ fn generate_synthetic_raw_columns(n_profiles: usize, n_times: usize) -> RawColum
         blq: Some(blq),
         missing: Some(missing),
         excluded: Some(excluded),
+        interval: None,
     }
 }
 

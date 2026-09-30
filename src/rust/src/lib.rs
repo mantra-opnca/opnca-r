@@ -153,6 +153,7 @@ fn build_raw_columns(
     blq: Nullable<Logicals>,
     missing: Nullable<Logicals>,
     excluded: Nullable<Logicals>,
+    interval: Nullable<Doubles>,
 ) -> extendr_api::Result<RawColumns> {
     Ok(RawColumns {
         ids: to_string_vec(ids),
@@ -182,6 +183,10 @@ fn build_raw_columns(
         },
         excluded: match excluded {
             Nullable::NotNull(v) => Some(to_bool_vec(&v, "excluded")?),
+            Nullable::Null => None,
+        },
+        interval: match interval {
+            Nullable::NotNull(v) => Some(to_f64_vec(&v)),
             Nullable::Null => None,
         },
     })
@@ -214,6 +219,7 @@ fn build_batch(
         blq,
         missing,
         excluded,
+        Nullable::Null,
     )?;
     input::batch_from_columns(&cols).map_err(|e| Error::from(e.to_string()))
 }
@@ -570,6 +576,7 @@ fn rust_calculate(
     blq: Nullable<Logicals>,
     missing: Nullable<Logicals>,
     excluded: Nullable<Logicals>,
+    interval: Nullable<Doubles>,
     blq_predose: &str,
     blq_postdose: &str,
     blq_terminal: &str,
@@ -617,6 +624,7 @@ fn rust_calculate(
         blq,
         missing,
         excluded,
+        interval,
     )?;
     let metric_tokens = to_string_vec(&metrics);
     let metric_ids = parse_metrics(&metric_tokens)?;
@@ -2126,6 +2134,7 @@ fn rust_morphometry(
         blq: blq_vec,
         missing: missing_vec,
         excluded: excluded_vec,
+        interval: None,
     };
 
     let batch = input::batch_from_columns(&raw).map_err(|e| Error::from(e.to_string()))?;

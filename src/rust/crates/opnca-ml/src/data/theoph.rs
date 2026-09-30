@@ -78,6 +78,7 @@ pub fn load_theoph_csv(path: &Path) -> Result<(BatchInput, TheophDatasetManifest
         blq: None,
         missing: None,
         excluded: None,
+        interval: None,
     };
     let mut batch =
         batch_from_columns(&raw).map_err(|error| MlError::Dataset(error.to_string()))?;

@@ -129,6 +129,28 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
   )
 }
 
+# One dosing interval per observation row, from `tau` (a positive number, or the
+# name of a column of `data`); NULL when no interval is given.
+.opnca_resolve_tau <- function(tau, data) {
+  if (is.null(tau)) {
+    return(NULL)
+  }
+  if (is.character(tau) && length(tau) == 1L) {
+    if (!(tau %in% names(data))) {
+      stop("tau column '", tau, "' not found in data", call. = FALSE)
+    }
+    values <- as.double(data[[tau]])
+  } else if (is.numeric(tau) && length(tau) == 1L) {
+    values <- rep(as.double(tau), nrow(data))
+  } else {
+    stop("tau must be a single positive number or the name of a column in data", call. = FALSE)
+  }
+  if (anyNA(values) || any(!is.finite(values)) || any(values <= 0)) {
+    stop("tau must be positive and finite for every row", call. = FALSE)
+  }
+  values
+}
+
 #' Run a tensor-native (or reference-engine) NCA calculation
 #'
 #' The exported R function makes **one batch-level Rust call** for the whole dataset
@@ -147,6 +169,13 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #'   AUCinf and AUMC equal those of the same profile with that row deleted; under
 #'   `"exclude-no-bridge"` it blocks integration over the adjacent intervals. An
 #'   excluded or missing final observation is simply not part of the profile.
+#' @param tau Optional dosing interval for steady-state analysis, in the same unit as
+#'   `time`: either a single positive number or the name of a column holding one
+#'   value per observation (a profile's interval is its first row's). Each profile is
+#'   taken to be one dosing interval at steady state, with `time` measured from that
+#'   interval's dose; supplying `tau` enables the steady-state metrics (`auctau`,
+#'   `cavgss`, `fluctuation_pct`, `swing_pct`, `peak_trough_ratio`). Without it they
+#'   are reported as not identifiable.
 #' @param blq_predose,blq_postdose,blq_terminal Deterministic BLQ rules: one of
 #'   `"exclude"`, `"zero"`, `"half-lloq"`, or `"lloq-over-sqrt2"`.
 #' @param missingness `"exclude-and-bridge"` (default), `"exclude-no-bridge"`, or
@@ -203,6 +232,7 @@ opnca <- function(data,
                    blq = NULL,
                    missing = NULL,
                    excluded = NULL,
+                   tau = NULL,
                    blq_predose = "zero",
                    blq_postdose = "exclude",
                    blq_terminal = "exclude",
@@ -243,6 +273,7 @@ opnca <- function(data,
   blq_vec <- if (is.null(blq)) NULL else as.logical(data[[blq]])
   missing_vec <- if (is.null(missing)) NULL else as.logical(data[[missing]])
   excluded_vec <- if (is.null(excluded)) NULL else as.logical(data[[excluded]])
+  tau_vec <- .opnca_resolve_tau(tau, data)
   max_memory_mb_val <- if (is.null(max_memory_mb) || !is.finite(max_memory_mb) || max_memory_mb <= 0) NULL else as.double(max_memory_mb)
   chunk_size_val <- if (is.null(chunk_size) || chunk_size <= 0) NULL else as.integer(chunk_size)
 
@@ -258,6 +289,7 @@ opnca <- function(data,
     blq = blq_vec,
     missing = missing_vec,
     excluded = excluded_vec,
+    interval = tau_vec,
     blq_predose = blq_predose,
     blq_postdose = blq_postdose,
     blq_terminal = blq_terminal,
@@ -301,7 +333,7 @@ opnca <- function(data,
         data = data, id = id, time = time, nominal_time = nominal_time,
         concentration = concentration, dose = dose, route = route,
         infusion_duration = infusion_duration, lloq = lloq,
-        blq = blq, missing = missing, excluded = excluded,
+        blq = blq, missing = missing, excluded = excluded, tau = tau,
         blq_predose = blq_predose, blq_postdose = blq_postdose,
         blq_terminal = blq_terminal, missingness = missingness,
         model = model, imputation = imputation,
