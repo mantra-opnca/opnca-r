@@ -315,3 +315,14 @@ test("FIM warning badges explain themselves", async ({ page }) => {
   }
   await healthy(page, monitor, "fim badges");
 });
+
+test("the Everything preset runs and includes the dose-normalised parameters", async ({ page }) => {
+  const monitor = await open(page, "cohort_sample.csv");
+  await nav(page, "codegen");
+  await page.locator('[data-preset="all"]').click();
+  await page.locator("#codegen-preview").click();
+  await expect(page.locator("#rs-params tbody tr").first()).toBeVisible();
+  await expect(page.locator("#rs-params thead")).toContainText("Cmax / dose");
+  await expect(page.locator("#rs-params thead")).toContainText("AUClast / dose");
+  await healthy(page, monitor, "everything preset");
+});

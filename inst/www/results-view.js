@@ -39,7 +39,7 @@
     cl_f: "CL/F", vz_f: "Vz/F", mrt_inf: "MRTinf", vss: "Vss", mrt_system: "MRT (system)",
     cavgss: "Cavg,ss", fluctuation_pct: "Fluctuation %", swing_pct: "Swing %",
     peak_trough_ratio: "Peak/trough", racc_auc: "Racc (AUC)",
-    cmax_dose_normalized: "Cmax / dose", auclast_dose_normalized: "AUClast / dose"
+    cmax_dn: "Cmax / dose", auclast_dn: "AUClast / dose"
   };
   var PREFERRED_BOX = ["cmax", "auclast", "aucinf_obs", "half_life", "tmax", "clast", "cl_f", "vz_f"];
   var GRID_PER_PAGE = 12;

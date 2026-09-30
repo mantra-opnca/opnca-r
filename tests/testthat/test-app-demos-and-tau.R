@@ -54,3 +54,15 @@ test_that("the calculate route accepts tau as a number or a column name", {
   expect_false(any(is.finite(blank$value)))
   expect_error(.opnca_app_run_calculate(md, list(metrics = list("auctau"), tau = "soon")), "dosing interval")
 })
+
+test_that("every metric checkbox in the Analyze view is a metric opnca() accepts", {
+  html <- readLines(system.file("www", "index.html", package = "opnca"), warn = FALSE)
+  form_start <- grep('id="codegen-form"', html, fixed = TRUE)
+  tokens <- regmatches(html, regexpr('name="metric_[a-z0-9_]+"', html))
+  tokens <- unique(sub('name="metric_([a-z0-9_]+)"', "\\1", tokens))
+  expect_gt(length(tokens), 25L)
+  md <- .opnca_app_load_demo_dataset("theoph_sample.csv")
+  for (token in tokens) {
+    expect_no_error(opnca(md, metrics = token))
+  }
+})
