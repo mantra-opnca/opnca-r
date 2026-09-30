@@ -3549,11 +3549,97 @@ fn parse_route_str_r(s: &str) -> Option<opnca_ml::AdministrationRoute> {
     }
 }
 
+/// Normalizes a structure label for comparison: lowercase, with every run of
+/// whitespace, `_`, `-` collapsed to one `-`, and `/` surrounded by nothing.
+fn normalize_structure_label(spec: &str) -> String {
+    let mut out = String::new();
+    let mut pending_sep = false;
+    for ch in spec.trim().to_lowercase().chars() {
+        if ch.is_whitespace() || ch == '_' || ch == '-' || ch == '/' {
+            if ch == '/' {
+                out.push('/');
+                pending_sep = false;
+            } else {
+                pending_sep = true;
+            }
+        } else {
+            if pending_sep && !out.is_empty() && !out.ends_with('/') {
+                out.push('-');
+            }
+            pending_sep = false;
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Resolves `target_model`: first an exact match against the candidate
+/// structures' own labels (the strings `ranked_candidates$structure` reports),
+/// then the keyword heuristic, which must recognize at least one token.
+fn resolve_target_structure(
+    spec: &str,
+    default_route: opnca_ml::AdministrationRoute,
+) -> extendr_api::Result<opnca_ml::ModelStructure> {
+    let wanted = normalize_structure_label(spec);
+    for route in [
+        default_route,
+        opnca_ml::AdministrationRoute::Oral,
+        opnca_ml::AdministrationRoute::IvBolus,
+        opnca_ml::AdministrationRoute::Infusion,
+    ] {
+        for candidate in opnca_ml::default_candidate_pool(route) {
+            if normalize_structure_label(&candidate.to_string()) == wanted {
+                return Ok(candidate);
+            }
+        }
+    }
+    const KEYWORDS: &[&str] = &[
+        "comp",
+        "2c",
+        "3c",
+        "oral",
+        "iv",
+        "infusion",
+        "extravascular",
+        "po",
+        "lag",
+        "parallel",
+        "saturable",
+        "transit",
+        "savic",
+        "gamma",
+        "zero-order",
+        "zo",
+        "mixed",
+        "double-peak",
+        "doublepeak",
+        "michaelis",
+        "mm",
+        "ehr",
+        "biliary",
+        "recirc",
+        "first-order",
+    ];
+    let raw = normalize_structure_label(spec);
+    let recognized = raw
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| KEYWORDS.contains(&w))
+        || KEYWORDS.iter().any(|k| k.len() > 3 && raw.contains(k));
+    if !recognized {
+        return Err(Error::from(format!(
+            "`target_model` {spec:?} does not match any candidate structure; use a structure \
+             string from `ranked_candidates$structure` (e.g. \"1-Comp Oral / first-order\") or a \
+             keyword such as \"1-comp-oral\""
+        )));
+    }
+    parse_model_structure_r(spec, default_route)
+}
+
 fn parse_model_structure_r(
     spec: &str,
     default_route: opnca_ml::AdministrationRoute,
 ) -> extendr_api::Result<opnca_ml::ModelStructure> {
-    let raw = spec.trim().to_lowercase().replace('_', "-");
+    let raw = normalize_structure_label(spec);
     let route = if raw.contains("iv-bolus") || raw.contains("ivbolus") || raw.contains("-iv") {
         opnca_ml::AdministrationRoute::IvBolus
     } else if raw.contains("infusion") {
@@ -3599,13 +3685,25 @@ fn parse_model_structure_r(
             Some(opnca_ml::OralAbsorptionStructure::ZeroOrder)
         } else if raw.contains("mixed") {
             Some(opnca_ml::OralAbsorptionStructure::MixedZeroFirstOrder)
-        } else if raw.contains("transit-1") || raw.contains("1-transit") {
+        } else if raw.contains("transit-1")
+            || raw.contains("1-transit")
+            || raw.contains("1-stage-transit")
+        {
             Some(opnca_ml::OralAbsorptionStructure::Transit { stages: 1 })
-        } else if raw.contains("transit-2") || raw.contains("2-transit") {
+        } else if raw.contains("transit-2")
+            || raw.contains("2-transit")
+            || raw.contains("2-stage-transit")
+        {
             Some(opnca_ml::OralAbsorptionStructure::Transit { stages: 2 })
-        } else if raw.contains("transit-3") || raw.contains("3-transit") {
+        } else if raw.contains("transit-3")
+            || raw.contains("3-transit")
+            || raw.contains("3-stage-transit")
+        {
             Some(opnca_ml::OralAbsorptionStructure::Transit { stages: 3 })
-        } else if raw.contains("transit-4") || raw.contains("4-transit") {
+        } else if raw.contains("transit-4")
+            || raw.contains("4-transit")
+            || raw.contains("4-stage-transit")
+        {
             Some(opnca_ml::OralAbsorptionStructure::Transit { stages: 4 })
         } else if raw.contains("savic") || raw.contains("gamma-transit") || raw.contains("gamma") {
             Some(opnca_ml::OralAbsorptionStructure::SavicGammaTransit)
@@ -3647,6 +3745,7 @@ fn rust_fim(
     sigma_add: f64,
     sigma_prop: f64,
     target_model: Nullable<&str>,
+    top_k: i32,
     max_iterations: i32,
     tolerance: f64,
     min_coverage: f64,
@@ -3767,7 +3866,7 @@ fn rust_fim(
     };
 
     let candidate_pool = if let Some(spec) = target_spec {
-        let s = parse_model_structure_r(spec, default_route)?;
+        let s = resolve_target_structure(spec, default_route)?;
         Some(vec![s])
     } else {
         None
@@ -4167,6 +4266,47 @@ fn rust_fim(
                 .evaluate_concentrations(&fitted_time)
                 .map_err(|e| Error::from(e.to_string()))?;
 
+            // Optional per-candidate curves and parameters for the top `top_k`
+            // ranked fits (opnca issue #50), in long form. Empty when top_k = 0.
+            let k = top_k.max(0) as usize;
+            let mut curve_structure: Vec<String> = Vec::new();
+            let mut curve_rank: Vec<i32> = Vec::new();
+            let mut curve_time: Vec<f64> = Vec::new();
+            let mut curve_conc: Vec<f64> = Vec::new();
+            let mut cp_structure: Vec<String> = Vec::new();
+            let mut cp_rank: Vec<i32> = Vec::new();
+            let mut cp_name: Vec<String> = Vec::new();
+            let mut cp_est: Vec<f64> = Vec::new();
+            let mut cp_se: Vec<f64> = Vec::new();
+            let mut cp_rse: Vec<f64> = Vec::new();
+            for (i, fit) in report.ranked_candidates.iter().take(k).enumerate() {
+                let label = fit.structure.to_string();
+                let conc = fit
+                    .model
+                    .evaluate_concentrations(&fitted_time)
+                    .map_err(|e| Error::from(e.to_string()))?;
+                for (t, c) in fitted_time.iter().zip(conc) {
+                    curve_structure.push(label.clone());
+                    curve_rank.push(i as i32 + 1);
+                    curve_time.push(*t);
+                    curve_conc.push(c);
+                }
+                let diag = &fit.fim_diagnostics;
+                for (j, name) in fit.parameter_names.iter().enumerate() {
+                    cp_structure.push(label.clone());
+                    cp_rank.push(i as i32 + 1);
+                    cp_name.push(name.clone());
+                    cp_est.push(fit.parameter_estimates[j]);
+                    cp_se.push(diag.standard_errors.get(j).copied().unwrap_or(f64::NAN));
+                    cp_rse.push(
+                        diag.relative_standard_errors_pct
+                            .get(j)
+                            .copied()
+                            .unwrap_or(f64::NAN),
+                    );
+                }
+            }
+
             List::from_names_and_values(
                 [
                     "mode",
@@ -4182,6 +4322,16 @@ fn rust_fim(
                     "observed_concentration",
                     "fitted_time",
                     "fitted_concentration",
+                    "curve_structure",
+                    "curve_rank",
+                    "curve_time",
+                    "curve_concentration",
+                    "cand_param_structure",
+                    "cand_param_rank",
+                    "cand_param_name",
+                    "cand_param_estimate",
+                    "cand_param_se",
+                    "cand_param_rse_pct",
                 ],
                 [
                     Robj::from("profile"),
@@ -4197,12 +4347,22 @@ fn rust_fim(
                     Robj::from(observed_concentration),
                     Robj::from(fitted_time),
                     Robj::from(fitted_concentration),
+                    Robj::from(curve_structure),
+                    Robj::from(curve_rank),
+                    Robj::from(curve_time),
+                    Robj::from(curve_conc),
+                    Robj::from(cp_structure),
+                    Robj::from(cp_rank),
+                    Robj::from(cp_name),
+                    Robj::from(cp_est),
+                    Robj::from(cp_se),
+                    Robj::from(cp_rse),
                 ],
             )
         }
         "initial_estimates" | "initial-estimates" | "ie" => {
             let target_structure = if let Some(spec) = target_spec {
-                parse_model_structure_r(spec, default_route)?
+                resolve_target_structure(spec, default_route)?
             } else {
                 let ident = opnca_ml::identify_base_model(&profiles[0], &search_config)
                     .map_err(|e| Error::from(e.to_string()))?;

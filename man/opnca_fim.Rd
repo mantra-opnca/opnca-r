@@ -20,6 +20,7 @@ opnca_fim(
   sigma_add = 0,
   sigma_prop = 0,
   target_model = NULL,
+  top_k = 0L,
   max_iterations = 25L,
   tolerance = 1e-04,
   min_coverage = 0.8,
@@ -60,7 +61,13 @@ opnca_fim(
 
 \item{sigma_prop}{Proportional residual standard deviation (for proportional/combined models, default 0.0).}
 
-\item{target_model}{Specific candidate model structure filter (e.g. \code{"1-comp-oral"}, \code{"2-comp-iv"}, \code{"1-comp-lag"}, \code{"savic"}).}
+\item{target_model}{Restrict the search to one candidate structure. Either an exact structure string as
+reported in \code{ranked_candidates$structure} (e.g. \code{"2-Comp Oral / 2-stage transit"}), which selects that
+structure exactly, or a keyword such as \code{"1-comp-oral"}, \code{"2-comp-iv"}, \code{"1-comp-lag"}, \code{"savic"}.
+A value that matches no candidate is an error.}
+
+\item{top_k}{(\code{mode = "profile"} only) Number of top-ranked candidates for which to also return
+fitted curves and parameter estimates (default 0, none).}
 
 \item{max_iterations}{Maximum natural gradient iterations per candidate fit (default 25).}
 
@@ -94,6 +101,8 @@ An object of class \code{opnca_fim} containing:
 \item \code{initial_estimates}: List containing NONMEM \verb{$THETA}, Monolix \verb{[POPULATION]}, Pumas \verb{@init}, and nlmixr2 \code{ini({})} syntax blocks.
 \item \code{observed} (\code{mode = "profile"} only): Data frame of that profile's own observed \code{time}/\code{concentration} pairs.
 \item \code{fitted_curve} (\code{mode = "profile"} only): Data frame of a dense \code{time}/\code{concentration} curve from the winning fit's own model, for plotting a fitted-curve-vs-observed overlay.
+\item \code{fitted_curves} (\code{mode = "profile"} with \code{top_k > 0}): Long-format data frame (\code{structure}, \code{rank}, \code{time}, \code{concentration}) of fitted curves for the top \code{top_k} ranked candidates.
+\item \code{candidate_parameters} (\code{mode = "profile"} with \code{top_k > 0}): Long-format data frame (\code{structure}, \code{rank}, \code{parameter}, \code{estimate}, \code{standard_error}, \code{rse_pct}) for the same candidates.
 }
 }
 \description{
