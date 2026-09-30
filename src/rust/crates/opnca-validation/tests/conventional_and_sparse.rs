@@ -187,3 +187,61 @@ fn sparse_composite_auc_and_both_variance_designs_match_closed_form() {
     assert!((t.auc - r.auc).abs() < 1e-12);
     assert!((t.variance.unwrap() - r.variance.unwrap()).abs() < 1e-12);
 }
+
+/// Issue 48: an interior `excluded` cell must bridge like a `missing` cell (and
+/// like a deleted row) under `bridge_missing = true`, and block only under the
+/// no-bridge policy. Structural padding stays a barrier under both.
+#[test]
+fn excluded_interior_cell_bridges_like_missing_and_deleted_row() {
+    let make = |missing: bool, excluded: bool, structural: bool| BatchInput {
+        concentration: array![[0.0, 0.0, 4.0, 6.0]],
+        actual_time: array![[0.0, 1.0, 2.0, 3.0]],
+        nominal_time: None,
+        structural: array![[false, structural, false, false]],
+        observed: array![[true, false, true, true]],
+        blq: array![[false, false, false, false]],
+        missing: array![[false, missing, false, false]],
+        excluded: array![[false, excluded, false, false]],
+        lloq: None,
+        layout: AxisLayout::DenseRectangular,
+        metadata: metadata(1),
+    };
+    let bridge = IntegrationPolicy {
+        method: IntegrationMethod::Linear,
+        bridge_missing: true,
+        actual_time_required: true,
+        aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
+    };
+    let no_bridge = IntegrationPolicy {
+        bridge_missing: false,
+        ..bridge
+    };
+    let tensor = TensorEngine::new(NdarrayBackend);
+    let reference = ReferenceEngine::new(ReferenceTerminalMode::RollingSufficientStatistics);
+    let auc = |input: &BatchInput, policy: &IntegrationPolicy| {
+        let t = tensor.compute_exposure_metrics(input, policy).unwrap();
+        let r = reference.compute_exposure_metrics_with_policy(input, policy)[0].auc_last_linear;
+        assert_eq!(r, Some(t.auc_last_linear[[0, 0]]));
+        t.auc_last_linear[[0, 0]]
+    };
+
+    let excluded = make(false, true, false);
+    assert!((auc(&excluded, &bridge) - 9.0).abs() < 1e-12);
+    assert!((auc(&make(true, false, false), &bridge) - 9.0).abs() < 1e-12);
+    assert!((auc(&excluded, &no_bridge) - 5.0).abs() < 1e-12);
+    assert!((auc(&make(false, false, true), &bridge) - 5.0).abs() < 1e-12);
+
+    let conv = tensor
+        .apply_conventional_policies(
+            &excluded,
+            &BlqPolicy {
+                predose: BlqSubstitution::Zero,
+                postdose: BlqSubstitution::Exclude,
+                terminal: BlqSubstitution::Exclude,
+            },
+            MissingnessPolicy::ExcludeAndBridge,
+        )
+        .unwrap();
+    assert_eq!(conv.provenance[0].bridged_gaps, 1);
+    assert_eq!(conv.provenance[0].unbridged_gaps, 0);
+}

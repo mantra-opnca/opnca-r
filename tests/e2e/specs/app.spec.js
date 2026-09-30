@@ -16,86 +16,111 @@ test.afterAll(() => {
   stopApp(appProcess);
 });
 
-test("loads with the demo dataset already in the header", async ({ page }) => {
+test("opens on the Data view with the demo dataset already loaded", async ({ page }) => {
   await page.goto(baseUrl);
   await expect(page.locator("#dataset-label")).toHaveText(/theoph_sample\.csv/);
-  await expect(page.locator("#demo-select")).toBeVisible();
+  await expect(page.locator("#view-title")).toHaveText("Data");
+  await expect(page.locator('[data-demo="cohort_sample.csv"]')).toBeVisible();
+  await expect(page.locator("#mapping-card")).toBeVisible();
+  await expect(page.locator("#data-preview tbody tr").first()).toBeVisible();
 });
 
-test("plots profiles for the default dataset, with working log-scale and table toggles", async ({ page }) => {
+test("column mapping is shared with the other views and the theme switch works", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.getByRole("button", { name: "Plot profiles" }).click();
-  await expect(page.locator("#status")).toHaveText(/Loaded \d+ points\./);
-  await expect(page.locator("#profiles-chart svg").first()).toBeVisible();
+  await expect(page.locator('[data-mapping-role="id"]')).toHaveValue("USUBJID");
+  await page.locator('.tab-button[data-tab="codegen"]').click();
+  await expect(page).toHaveURL(/#\/codegen$/);
+  await expect(page.locator("#view-title")).toHaveText("Analyze");
+  await expect(page.locator('#codegen-form select[name="id"]')).toHaveValue("USUBJID");
+  await page.locator("#theme-toggle").click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+});
 
-  const logToggle = page.getByRole("button", { name: "Log scale" });
+test("profile viewer draws the terminal regression, and log scale and line toggles work", async ({ page }) => {
+  await page.goto(baseUrl);
+  await page.locator('.tab-button[data-tab="profiles"]').click();
+  await expect(page.locator("#pv-summary .stat").first()).toBeVisible();
+  await expect(page.locator("#pv-chart .main-svg").first()).toBeVisible();
+  await expect(page.locator("#pv-summary")).toContainText("Half-life");
+  await expect(page.locator("#pv-chart")).toContainText("Terminal regression");
+
+  const logToggle = page.locator("#pv-log");
   await logToggle.click();
   await expect(logToggle).toHaveAttribute("aria-pressed", "true");
 
-  const tableToggle = page.getByRole("button", { name: "View as table" });
-  await tableToggle.click();
-  await expect(tableToggle).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("#profiles-table tbody tr").first()).toBeVisible();
+  const lineToggle = page.locator("#pv-line");
+  await lineToggle.click();
+  await expect(lineToggle).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("#pv-chart")).not.toContainText("Terminal regression");
 });
 
-test("steps through individual profiles on the multi-subject demo via the shared profile selector", async ({ page }) => {
+test("steps through profiles, and a stricter terminal rule is reflected on every profile", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.locator("#demo-select").selectOption("cohort_sample.csv");
+  await page.locator('[data-demo="cohort_sample.csv"]').click();
   await expect(page.locator("#dataset-label")).toHaveText(/cohort_sample\.csv/);
+  await page.locator('.tab-button[data-tab="profiles"]').click();
 
-  await page.getByRole("button", { name: "Plot profiles" }).click();
-  await expect(page.locator("#status")).toHaveText(/Loaded \d+ points\./);
-
-  const profileSelect = page.locator("#profiles-profile-selector select");
+  const profileSelect = page.locator("#pv-selector select");
   await expect(profileSelect).toBeVisible();
-  await expect(profileSelect.locator("option").first()).toHaveText("All profiles");
-
+  const first = await profileSelect.inputValue();
   await page.getByRole("button", { name: "Next →" }).click();
-  await expect(profileSelect).not.toHaveValue("");
+  await expect(profileSelect).not.toHaveValue(first);
+  await expect(page.locator("#pv-summary")).toContainText(await profileSelect.inputValue());
 
-  const tableToggle = page.getByRole("button", { name: "View as table" });
-  await tableToggle.click();
-  const rows = page.locator("#profiles-table tbody tr");
-  await expect(rows.first()).toBeVisible();
-  const rowCount = await rows.count();
-  const singleProfileId = await profileSelect.inputValue();
-  for (let i = 0; i < rowCount; i++) {
-    await expect(rows.nth(i).locator("td").first()).toHaveText(singleProfileId);
-  }
+  await expect(page.locator("#pv-counts")).toContainText(/\d+ of \d+ profiles have a terminal phase/);
+  await page.locator('#pv-rules [data-rule="min_points"]').fill("99");
+  await expect(page.locator("#pv-summary")).toContainText("No terminal phase");
+  await expect(page.locator("#pv-counts")).toContainText(/^0 of \d+ profiles/);
+  // The same rule is mirrored into the Analyze view's generated code.
+  await page.locator('.tab-button[data-tab="codegen"]').click();
+  await expect(page.locator("#codegen-output")).toContainText("min_points = 99");
 });
 
 test("generates an opnca() call in the code generator and updates it live", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.getByRole("button", { name: "NCA" }).click();
+  await page.locator('.tab-button[data-tab="codegen"]').click();
 
   const output = page.locator("#codegen-output");
   await expect(output).toContainText('id = "USUBJID"');
   await expect(output).toContainText('time = "ACTUAL_TIME"');
   await expect(output).not.toContainText("exclude_tmax");
 
-  await page.getByLabel("Exclude Tmax and earlier").check();
+  await page.locator('#codegen-form input[name="terminal_exclude_tmax"]').check();
   await expect(output).toContainText("exclude_tmax = TRUE");
 });
 
-test("code generator's preview runs a real opnca() call and shows a results table", async ({ page }) => {
+test("running the analysis opens the Results view with a parameter table", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.getByRole("button", { name: "NCA" }).click();
-  await page.getByRole("button", { name: "Preview results" }).click();
+  await page.locator('.tab-button[data-tab="codegen"]').click();
+  await page.getByRole("button", { name: "Run analysis" }).click();
 
-  await expect(page.locator("#status")).toHaveText(/Preview complete\./, { timeout: 15000 });
-  const preview = page.locator("#codegen-preview-wrapper table");
-  await expect(preview).toBeVisible();
-  await expect(preview).toContainText("cmax");
-  await expect(preview).toContainText("lambda_z");
+  await expect(page.locator("#status")).toHaveText(/Analysis complete\./, { timeout: 15000 });
+  await expect(page.locator("#view-title")).toHaveText("Results");
+  const table = page.locator("#rs-params table");
+  await expect(table).toBeVisible();
+  await expect(table).toContainText("Cmax");
+  await expect(table).toContainText("\u03bbz");
 });
 
-test("code generator's preview reflects a changed terminal-phase rule", async ({ page }) => {
+test("a changed terminal-phase rule is used by the analysis", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.getByRole("button", { name: "NCA" }).click();
+  await page.locator('.tab-button[data-tab="codegen"]').click();
   await page.locator('input[name="terminal_min_points"]').fill("6");
-  await page.getByRole("button", { name: "Preview results" }).click();
-  await expect(page.locator("#status")).toHaveText(/Preview complete\./, { timeout: 15000 });
-  await expect(page.locator("#codegen-preview-wrapper table")).toBeVisible();
+  await page.getByRole("button", { name: "Run analysis" }).click();
+  await expect(page.locator("#status")).toHaveText(/Analysis complete\./, { timeout: 15000 });
+  await expect(page.locator("#rs-params table")).toBeVisible();
+});
+
+test("summary statistics are computed per parameter", async ({ page }) => {
+  await page.goto(baseUrl);
+  await page.locator('[data-demo="cohort_sample.csv"]').click();
+  await page.locator('.tab-button[data-tab="codegen"]').click();
+  await page.locator('[data-preset="standard"]').click();
+  await page.getByRole("button", { name: "Run analysis" }).click();
+  await page.locator("#rs-tab-summary").click();
+  const row = page.locator("#rs-summary tbody tr", { hasText: "Cmax" });
+  await expect(row).toBeVisible();
+  await expect(row.locator("td").nth(1)).toHaveText("6"); // n
 });
 
 test("uploading a CSV replaces the loaded dataset", async ({ page }) => {
@@ -110,28 +135,36 @@ test("uploading a CSV replaces the loaded dataset", async ({ page }) => {
 
 test("runs cohort morphometry on the multi-subject demo dataset", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.locator("#demo-select").selectOption("cohort_sample.csv");
+  await page.locator('[data-demo="cohort_sample.csv"]').click();
   await expect(page.locator("#dataset-label")).toHaveText(/cohort_sample\.csv/);
 
-  await page.getByRole("button", { name: "Morphometry" }).click();
+  await page.locator('.tab-button[data-tab="morphometry"]').click();
+  await page.locator("#morphometry-form > details.tool-settings").first().evaluate((d) => { d.open = true; });
+  await page.locator("#morphometry-form details.an-group", { hasText: "MCMC" }).evaluate((d) => { d.open = true; });
   await page.locator('input[name="mcmc_draws"]').fill("5");
   await page.locator('input[name="dense_points"]').fill("10");
   await page.getByRole("button", { name: "Run morphometry" }).click();
 
   await expect(page.locator("#status")).toHaveText(/Morphometry complete\./, { timeout: 30000 });
   await expect(page.locator("#morphometry-tables")).toContainText("Exposures");
+  await expect(page.locator("#morphometry-summary")).toContainText("Subjects");
   await expect(page.locator("#morphometry-chart svg").first()).toBeVisible();
-  // The reconstructed curve is plotted alongside the actual observed
-  // points, not just the mean/interval lines.
-  await expect(page.locator("#morphometry-chart").getByText(/\(observed\)/).first()).toBeVisible();
+  // One subject: observed points, the reconstruction and its interval, and
+  // the tables follow that subject.
+  await page.locator("#morphometry-profile-selector .subject-chip", { hasText: "cohort-03" }).click();
+  await expect(page.locator("#morphometry-chart").getByText("Observed").first()).toBeVisible();
+  await expect(page.locator("#morphometry-chart").getByText("Interval").first()).toBeVisible();
+  const subjects = await page.locator("#morphometry-tables tbody tr td:first-child").allTextContents();
+  expect(subjects.length).toBeGreaterThan(0);
+  expect(new Set(subjects)).toEqual(new Set(["cohort-03"]));
 });
 
 test("runs a cohort-mode FIM analysis on the multi-subject demo dataset", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.locator("#demo-select").selectOption("cohort_sample.csv");
+  await page.locator('[data-demo="cohort_sample.csv"]').click();
   await expect(page.locator("#dataset-label")).toHaveText(/cohort_sample\.csv/);
 
-  await page.getByRole("button", { name: "FIM" }).click();
+  await page.locator('.tab-button[data-tab="fim"]').click();
   await page.getByRole("button", { name: "Run FIM analysis" }).click();
 
   await expect(page.locator("#status")).toHaveText(/FIM analysis complete\./, { timeout: 60000 });
@@ -140,29 +173,27 @@ test("runs a cohort-mode FIM analysis on the multi-subject demo dataset", async 
 
 test("FIM's profile mode reveals a profile selector and plots a fitted-curve-vs-observed overlay", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.locator("#demo-select").selectOption("cohort_sample.csv");
+  await page.locator('[data-demo="cohort_sample.csv"]').click();
   await expect(page.locator("#dataset-label")).toHaveText(/cohort_sample\.csv/);
 
-  await page.getByRole("button", { name: "FIM" }).click();
+  await page.locator('.tab-button[data-tab="fim"]').click();
   const profileSelector = page.locator("#fim-profile-selector");
   await expect(profileSelector).toBeHidden();
 
   await page.locator("#fim-mode-select").selectOption("profile");
   await expect(profileSelector).toBeVisible();
-  const profileSelect = profileSelector.locator("select");
-  await profileSelect.selectOption("cohort-03");
+  const chip = (name) => profileSelector.locator(".subject-chip", { hasText: name });
+  await chip("cohort-03").click();
 
   await page.getByRole("button", { name: "Run FIM analysis" }).click();
   await expect(page.locator("#status")).toHaveText(/FIM analysis complete\./, { timeout: 60000 });
-  await expect(page.locator("#fim-tables")).toContainText("Ranked candidates");
+  await expect(page.locator("#fim-tables")).toContainText("Compare models");
   await expect(page.locator("#fim-chart svg").first()).toBeVisible();
 
-  // Results are collapsed by default, matching Morphometry's own
-  // "several sections at once, keep them scannable" convention.
-  const rankedCandidates = page.locator("#fim-tables details", { hasText: "Ranked candidates" });
-  await expect(rankedCandidates).not.toHaveAttribute("open", "");
-  await rankedCandidates.locator("summary").click();
-  await expect(rankedCandidates).toHaveAttribute("open", "");
+  // Results are tabs; the first is selected and the others are one click away.
+  await expect(page.locator("#fim-tables [role=tab][aria-selected=true]")).toHaveText(/Compare models/);
+  await page.locator("#fim-tables [role=tab]", { hasText: "Parameter estimates" }).click();
+  await expect(page.locator("#fim-tables [role=tabpanel]:visible")).toBeVisible();
 
   // Cycling to a different profile (like Morphometry's own selector)
   // re-runs the analysis automatically - no need to click "Run FIM
@@ -174,7 +205,7 @@ test("FIM's profile mode reveals a profile selector and plots a fitted-curve-vs-
     (response) => response.url().includes("/api/v1/analysis/fim") && response.request().method() === "POST",
     { timeout: 60000 }
   );
-  await profileSelect.selectOption("cohort-04");
+  await chip("cohort-04").click();
   const response = await secondFimCall;
   const body = await response.json();
   expect(body.data.profile_id).toBe("cohort-04");
@@ -191,45 +222,45 @@ test("FIM's profile mode reveals a profile selector and plots a fitted-curve-vs-
       fimRequestCount++;
     }
   });
-  await profileSelect.selectOption("cohort-03");
+  await chip("cohort-03").click();
   await expect(page.locator("#status")).toContainText("already-computed FIM result for cohort-03");
   expect(fimRequestCount).toBe(0);
 });
 
 test("screens for outliers on the multi-subject demo dataset and marks flagged points on the chart", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.locator("#demo-select").selectOption("cohort_sample.csv");
+  await page.locator('[data-demo="cohort_sample.csv"]').click();
   await expect(page.locator("#dataset-label")).toHaveText(/cohort_sample\.csv/);
 
-  await page.getByRole("button", { name: "Outliers" }).click();
+  await page.locator('.tab-button[data-tab="outliers"]').click();
   await page.getByRole("button", { name: "Screen for outliers" }).click();
 
   await expect(page.locator("#status")).toHaveText(/Outlier screening complete\./, { timeout: 30000 });
-  await expect(page.locator("#outliers-summary")).toContainText("Observation triggers:");
+  await expect(page.locator("#ol-count-1")).not.toHaveText("0");
   await expect(page.locator("#outliers-chart svg").first()).toBeVisible();
-  await expect(page.locator("#outliers-tables")).toContainText("Observation-level triggers");
+  await expect(page.locator("#outliers-tables [role=tab]", { hasText: "Points" })).toBeVisible();
 });
 
 test("applying Tier 1 exclusions from Outliers makes the new column available on the NCA tab", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.locator("#demo-select").selectOption("cohort_sample.csv");
+  await page.locator('[data-demo="cohort_sample.csv"]').click();
   await expect(page.locator("#dataset-label")).toHaveText(/cohort_sample\.csv/);
 
-  await page.getByRole("button", { name: "Outliers" }).click();
+  await page.locator('.tab-button[data-tab="outliers"]').click();
   await page.getByRole("button", { name: "Screen for outliers" }).click();
   await expect(page.locator("#status")).toHaveText(/Outlier screening complete\./, { timeout: 30000 });
 
-  const applyButton = page.getByRole("button", { name: /Exclude Tier 1 triggers/ });
+  const applyButton = page.getByRole("button", { name: "Exclude these points" });
   await expect(applyButton).toBeEnabled();
   await applyButton.click();
-  await expect(page.locator("#outliers-apply-status")).toContainText("OPNCA_EXCLUDED now marks");
+  await expect(page.locator("#outliers-exclusions")).toContainText(/\d+ observations? (is|are) excluded \(.*rule: tier 1/);
 
-  await page.getByRole("button", { name: "NCA" }).click();
+  await page.locator('.tab-button[data-tab="codegen"]').click();
   await expect(page.locator('#codegen-form select[name="excluded"]')).toHaveValue("OPNCA_EXCLUDED");
 
-  await page.getByRole("button", { name: "Outliers" }).click();
-  await page.getByRole("button", { name: "Clear all applied exclusions" }).click();
-  await expect(page.locator("#outliers-apply-status")).toContainText("OPNCA_EXCLUDED now marks 0 row(s)");
+  await page.locator('.tab-button[data-tab="outliers"]').click();
+  await page.getByRole("button", { name: "Restore all exclusions" }).click();
+  await expect(page.locator("#outliers-exclusions")).toContainText("No observations are excluded.");
 });
 
 test("rejects a request whose Host header does not match the loopback authority", async ({ page, request }) => {

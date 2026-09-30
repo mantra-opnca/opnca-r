@@ -1,5 +1,99 @@
 # opnca
 
+# opnca (development version)
+
+## Engine
+
+* Re-synced the core Rust crates to opnca 0.1.2. An interior observation
+  flagged through `excluded` is now bridged like a `missing` one (and like a
+  deleted row) under the default `missingness = "exclude-and-bridge"`, so
+  AUClast, AUCinf and AUMC no longer lose the area of the adjacent interval;
+  `"exclude-no-bridge"` still blocks integration. Previously such an exclusion
+  could roughly halve AUClast (jprybylski/opnca#48). The help for the
+  `missing`/`excluded` arguments now says how they are treated.
+
+## Interactive app
+
+* Export lists the Morphometry and FIM tables as CSV downloads once those tools have run.
+* FIM draws excluded observations as grey crosses, and explains when every observation of the
+  chosen subject is excluded.
+* A help drawer (the **?** button or the `?` key) explains the current view.
+
+* FIM's profile mode has a Compare models tab: a sentence on whether the best structure is
+  well identified, bars and a fit-versus-identifiability scatter coloured by identifiability,
+  a sortable table with every criterion, criterion and convergence / identifiability filters,
+  grouping of equivalent fits, and up to four models marked across the charts. Fitted subjects
+  get a warning badge in the subject strip when their top structure is not well identified.
+  Marked models are drawn as dotted curves on the subject's plot (the best ten come back with
+  the fit via `top_k`, others are fitted when marked) and their parameter estimates are shown
+  side by side. The generated R code now restricts the data to the chosen subject, and runs
+  `opnca_fim(top_k = )` in profile mode. Cohort runs summarise subject winners by structure.
+* Outliers gains a per-profile review: a strip of profiles with flagged-point
+  badges, a plot where clicking a point ticks or unticks it, and a table of the
+  profile's points with the rules that flagged them. Flagged points are
+  proposed, you tick or untick, and "Apply changes" sends only the difference
+  (excluding with the rule or "manual" as the source, and restoring).
+  Morphometry and FIM show whether observations are excluded before you run,
+  Morphometry draws excluded observations as crosses and badges the subjects
+  that have any, and a result made before an exclusion changed is marked out
+  of date instead of disappearing.
+* Fixed a startup race in which clicking a demo dataset before the first load
+  finished could show the previous dataset in the page while the server held
+  the new one.
+* Outliers, Morphometry and FIM share a quiet layout: a run bar with the one
+  choice that matters, the Run button and a line saying whether observations
+  are excluded; settings and the generated R call are optional folds; results
+  come as summary cards, themed charts and tabs (long tables are capped).
+  Morphometry's tables follow the selected subject; FIM offers cohort / profile
+  / initial estimates as a plain choice and shows NONMEM, Monolix, Pumas and
+  nlmixr2 blocks as highlighted, copyable tabs. A dataset change returns each
+  tool to its empty state.
+* New Export view: parameter tables as wide, long or summary-statistics CSV,
+  a publication-size figure (profiles or a parameter boxplot, PNG or SVG,
+  always dark-on-white), and an analysis record - a JSON description of the
+  run (settings, terminal-phase rules, exclusions with their sources, package
+  version, a fingerprint of the data) plus an R script that repeats it. New
+  `GET /api/v1/dataset/fingerprint` route.
+* `opnca_app()` has a redesigned shell: a left-rail workflow navigation, a
+  Data view with demo cards, drag-and-drop CSV upload, a dataset summary with
+  format checks, a shared column mapping (remembered in the browser and applied
+  to every view) and a preview table, light/dark/auto theming, and toast
+  notifications. Plotly and the UI font are now bundled, so the app no longer
+  needs internet access. New `GET /api/v1/dataset/preview` route.
+* The Profiles view now shows each subject's terminal phase: the points in the
+  regression, the fitted line, half-life, lambda_z, adjusted R^2, window and
+  span, a thumbnail strip with per-profile status, and the candidate windows
+  with the rules that rejected them. Changing a terminal-phase rule re-runs
+  the engine for every profile, and the rules stay in step with the Analyze
+  view. New `POST /api/v1/analysis/terminal` route.
+* The Data view runs graded data checks (numeric times and concentrations,
+  negative or missing values, repeated times, profiles too short for a
+  half-life, inconsistent doses) and blocks the analysis on errors. New
+  `GET /api/v1/dataset/qc` route.
+* The Analyze view has metric presets, a sticky code-and-run panel, and a
+  "Run analysis" button that opens the new Results view: a per-profile parameter
+  table with units, summary statistics (mean, SD, CV%, geometric mean and CV%,
+  median, range) optionally split by dose, profile overlay / mean +/- SD / grid
+  plots, and boxplots.
+* The terminal phase is shown only when it is an estimand: with no
+  half-life-dependent parameter selected, or data too sparse to fit one, the
+  Profiles view hides the regression, rules and half-life badges, the Analyze
+  view folds its terminal-phase rules away and leaves them out of the code, and
+  the "too few points" warning is dropped.
+* Observations can be excluded by hand on the Profiles view (click a point, use
+  the Points table, or exclude a whole profile). Excluded points are drawn as
+  crosses, left out of connecting lines, fits, means and the analysis, listed in
+  an Exclusions panel with their source ("manual" or the Outliers tier) and can
+  be restored. Changing exclusions marks existing Results as out of date. New
+  `GET /api/v1/dataset/exclusions` route; `POST /api/v1/dataset/exclude` gains
+  `value` (restore) and `source`.
+* Code panels throughout the app are syntax-highlighted with a Copy button, and
+  the Profiles and Results views show R code for what is on screen (including
+  the exclusions).
+* The column mapping now remembers an explicit "(none)" for optional columns,
+  charts re-measure themselves after a window resize, and long subject
+  identifiers no longer widen the page.
+
 # opnca 0.2.1
 
 ## Bug fixes

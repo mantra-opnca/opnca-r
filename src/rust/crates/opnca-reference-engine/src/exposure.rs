@@ -125,8 +125,7 @@ impl ReferenceEngine {
                     && !batch.excluded[[i, t]];
                 if !usable {
                     if batch.structural[[i, t]]
-                        || batch.excluded[[i, t]]
-                        || (!bridge_missing && batch.missing[[i, t]])
+                        || (!bridge_missing && (batch.excluded[[i, t]] || batch.missing[[i, t]]))
                     {
                         previous = None;
                     }
@@ -236,8 +235,7 @@ impl ReferenceEngine {
                         .expect("one run")
                         .push((batch.actual_time[[i, t]], batch.concentration[[i, t]]));
                 } else if (batch.structural[[i, t]]
-                    || batch.excluded[[i, t]]
-                    || (!bridge_missing && batch.missing[[i, t]]))
+                    || (!bridge_missing && (batch.excluded[[i, t]] || batch.missing[[i, t]])))
                     && !runs.last().expect("one run").is_empty()
                 {
                     runs.push(Vec::new());

@@ -16,6 +16,20 @@
   var selectorContainer = document.getElementById("morphometry-profile-selector");
   var codeOutput = document.getElementById("morphometry-code-output");
   var codeCopyButton = document.getElementById("morphometry-code-copy");
+  var runButton = document.getElementById("morphometry-run");
+  var emptyCard = document.getElementById("morphometry-empty");
+  var resultDiv = document.getElementById("morphometry-result");
+  var summaryDiv = document.getElementById("morphometry-summary");
+  var theme = window.opncaPlotTheme;
+  var staleBanner = document.getElementById("morphometry-stale");
+  var chartNote = document.getElementById("morphometry-chart-note");
+  var excludedBySubject = {};
+  var ranVersion = null;
+  var ranSig = null;
+  var exclusionNote = window.opncaExclusionNote.mount(document.getElementById("morphometry-exclusions"), {
+    view: "morphometry",
+    column: function () { return form.elements.excluded ? form.elements.excluded.value : ""; }
+  });
 
   var lastBySubject = null;
   var selector = null;
@@ -50,38 +64,147 @@
     return bySubject;
   }
 
+  // One subject: observed points, the reconstructed mean and a shaded
+  // interval. Several: a thin mean line and the observed points per subject,
+  // with no bands so the overlay stays readable.
   function renderChart(selectedSubject) {
     var subjects = selectedSubject ? [selectedSubject] : Object.keys(lastBySubject);
     var traces = [];
-    subjects.forEach(function (subject) {
+    var c = theme.colors();
+    subjects.forEach(function (subject, i) {
       var s = lastBySubject[subject];
       if (!s) {
         return;
       }
+      var color = selectedSubject ? c.accent : theme.palette[i % theme.palette.length];
+      if (selectedSubject) {
+        traces.push({ x: s.time, y: s.upper, mode: "lines", line: { width: 0 }, hoverinfo: "skip", showlegend: false });
+        traces.push({
+          x: s.time, y: s.lower, mode: "lines", line: { width: 0 }, fill: "tonexty", fillcolor: "rgba(37,99,235,0.16)",
+          name: "Interval", hoverinfo: "skip"
+        });
+      }
       traces.push({
-        x: s.observedTime, y: s.observedConcentration, mode: "markers",
-        name: subject + " (observed)", marker: { size: 7 }
+        x: s.time, y: s.mean, mode: "lines", name: subject + (selectedSubject ? " reconstructed" : ""),
+        line: { color: color, width: selectedSubject ? 2.5 : 1.4 }, showlegend: !!selectedSubject || subjects.length <= 12
       });
-      traces.push({ x: s.time, y: s.mean, mode: "lines", name: subject + " (mean)" });
-      traces.push({ x: s.time, y: s.upper, mode: "lines", line: { dash: "dot" }, name: subject + " (upper)", showlegend: false });
-      traces.push({ x: s.time, y: s.lower, mode: "lines", line: { dash: "dot" }, name: subject + " (lower)", showlegend: false });
+      traces.push({
+        x: s.observedTime, y: s.observedConcentration, mode: "markers", name: selectedSubject ? "Observed" : subject + " (observed)",
+        marker: { color: color, size: selectedSubject ? 8 : 5, line: { color: c.surface || "#fff", width: 1 } },
+        showlegend: !!selectedSubject
+      });
+      var gone = excludedBySubject[subject];
+      if (gone && gone.t.length) {
+        traces.push({
+          x: gone.t, y: gone.c, mode: "markers", name: selectedSubject ? "Excluded (not used)" : subject + " (excluded)",
+          marker: { color: c.muted, size: selectedSubject ? 10 : 7, symbol: "x-thin", line: { width: 2, color: c.muted } },
+          showlegend: !!selectedSubject
+        });
+      }
     });
-    Plotly.newPlot(
-      chartDiv,
-      traces,
-      { xaxis: { title: "Time" }, yaxis: { title: "Concentration" }, margin: { t: 20 } },
-      { responsive: true }
-    );
+    theme.draw(chartDiv, traces, theme.layout({ xaxis: { title: "Time" }, yaxis: { title: "Concentration" }, showlegend: true, legend: { orientation: "h", y: -0.25 }, margin: { t: 24, r: 16, b: 90, l: 64 } }));
   }
 
-  function renderTables(exposures, attributions) {
-    tablesDiv.innerHTML = "";
-    // Collapsed-by-default <details> sections, matching the FIM tab's own
-    // results convention (opnca-r issue #5 follow-up: "better consistency
-    // between the morphometry and FIM output").
-    window.opncaTableRender.renderTableSection(tablesDiv, "Exposures", exposures, "No exposures.");
-    window.opncaTableRender.renderTableSection(tablesDiv, "Attributions", attributions, "No attributions.");
+  function renderSummary(exposures, attributions) {
+    summaryDiv.innerHTML = "";
+    var attr = attributions || [];
+    var withSecondary = attr.filter(function (r) { return r.secondary_peaks_count > 0; }).length;
+    var spikes = attr.reduce(function (n, r) { return n + (r.spikes_rejected_count || 0); }, 0);
+    var worst = 0;
+    (exposures || []).forEach(function (r) {
+      if (typeof r.ratio === "number" && isFinite(r.ratio)) { worst = Math.max(worst, Math.abs(r.ratio - 1)); }
+    });
+    var card = document.createElement("div");
+    card.className = "card";
+    window.opncaTableRender.stats(card, [
+      { label: "Subjects", value: String(Object.keys(lastBySubject).length) },
+      { label: "With a secondary peak", value: String(withSecondary), tone: withSecondary ? "warn" : null },
+      { label: "Spikes rejected", value: String(spikes), tone: spikes ? "warn" : null },
+      { label: "Largest exposure gap", value: (worst * 100).toFixed(1) + "%" }
+    ]);
+    var note = document.createElement("p");
+    note.className = "muted small";
+    note.textContent = "The largest exposure gap is the biggest difference between a reconstructed exposure " +
+      "(Cmax, AUC, ...) and the value measured from the observed samples; a large one means the smooth curve " +
+      "does not follow the data closely for that subject.";
+    card.appendChild(note);
+    summaryDiv.appendChild(card);
   }
+
+  var lastExposures = [];
+  var lastAttributions = [];
+  var tableSeq = 0;
+
+  // With one subject selected the tables follow it; with all subjects they list everyone.
+  function renderTables(exposures, attributions) {
+    if (exposures !== undefined) {
+      lastExposures = exposures || [];
+      lastAttributions = attributions || [];
+      window.opncaPublishAdvanced("morphometry", { label: "Morphometry", tables: [
+        { name: "Exposures", rows: lastExposures }, { name: "Cohort features", rows: lastAttributions }
+      ] });
+    }
+    var subject = selector ? selector.getSelected() : null;
+    function pick(rows) {
+      return subject ? rows.filter(function (r) { return r.subject === subject; }) : rows;
+    }
+    var exp = pick(lastExposures);
+    var attr = pick(lastAttributions);
+    var keep = tableSeq;
+    var active = tablesDiv.querySelector('[role="tab"][aria-selected="true"]');
+    var which = active ? Array.prototype.indexOf.call(tablesDiv.querySelectorAll('[role="tab"]'), active) : 0;
+    tableSeq += 1;
+    tablesDiv.innerHTML = "";
+    var R = window.opncaTableRender;
+    function tableTab(rows, empty) {
+      return function (body) {
+        var wrapper = document.createElement("div");
+        wrapper.className = "table-scroll";
+        body.appendChild(wrapper);
+        R.render(wrapper, rows, { emptyMessage: empty, maxRows: 50 });
+      };
+    }
+    R.tabs(tablesDiv, [
+      { label: "Exposures", count: exp.length, build: tableTab(exp, "No exposures.") },
+      { label: "Cohort features", count: attr.length, build: tableTab(attr, "No attributions.") }
+    ], { label: "Morphometry tables" + (subject ? " for " + subject : ""), selected: which < 0 ? 0 : which });
+  }
+
+  // Which observations the reconstruction left out, for the chart and the badges.
+  async function loadExcluded(config) {
+    excludedBySubject = {};
+    var total = 0;
+    if (config.excluded) {
+      try {
+        var params = new URLSearchParams({ id: config.id, time: config.time, concentration: config.concentration, excluded: config.excluded });
+        var data = await window.opncaApi.getJson("/api/v1/dataset/profiles?" + params.toString());
+        data.profiles.forEach(function (row) {
+          if (row.excluded === true) {
+            var g = excludedBySubject[row.id] || (excludedBySubject[row.id] = { t: [], c: [] });
+            g.t.push(row.time);
+            g.c.push(row.concentration);
+            total += 1;
+          }
+        });
+      } catch (err) {
+        excludedBySubject = {};
+      }
+    }
+    chartNote.textContent = total
+      ? total + " excluded observation" + (total === 1 ? " is" : "s are") + " left out of the reconstruction (grey crosses)."
+      : config.excluded ? "No observations are excluded." : "The Excluded column is (none), so every observation was used.";
+    ranVersion = window.opncaDataVersion;
+    ranSig = window.opncaSchemaSig;
+    staleBanner.hidden = true;
+  }
+
+  function checkStale() {
+    if (lastBySubject && ranVersion !== null && ranVersion !== window.opncaDataVersion) {
+      staleBanner.hidden = false;
+      staleBanner.textContent = "The data, column mapping or exclusions changed after this run. Run morphometry again to update it.";
+    }
+  }
+  document.addEventListener("opnca:dataversion", checkStale);
 
   function buildConfig() {
     var formData = new FormData(form);
@@ -118,10 +241,25 @@
       var raw = (key === "mcmc_draws" || key === "dense_points") ? config[key] + "L" : String(config[key]);
       args.push({ name: key, value: config[key], default: DEFAULTS[key], raw: raw });
     });
-    codeOutput.textContent = R.render("morphometry_fit", "opnca_morphometry", "data", args);
+    window.opncaCode.set(codeOutput, R.render("morphometry_fit", "opnca_morphometry", "data", args));
   }
 
-  form.addEventListener("input", renderCode);
+  document.addEventListener("opnca:schema", function () {
+    // New data: the old curves no longer describe it. (An exclusion change
+    // keeps the signature and only marks the run stale.)
+    if (window.opncaSchemaSig === ranSig) { return; }
+    lastBySubject = null;
+    window.opncaPublishAdvanced("morphometry", null);
+    resultDiv.hidden = true;
+    emptyCard.hidden = false;
+  });
+  document.addEventListener("opnca:theme", function () {
+    if (lastBySubject && !document.getElementById("panel-morphometry").hidden) {
+      renderChart(selector ? selector.getSelected() : null);
+    }
+  });
+  form.addEventListener("input", function () { renderCode(); exclusionNote.refresh(); });
+  exclusionNote.refresh();
   document.addEventListener("opnca:schema", renderCode);
   renderCode();
 
@@ -138,7 +276,7 @@
     event.preventDefault();
     var body = buildConfig();
 
-    var submitButton = form.querySelector('button[type="submit"]');
+    var submitButton = runButton;
     try {
       window.opncaSetBusy(submitButton, true);
       window.opncaSetStatus("Running morphometry (this can take a few seconds)...");
@@ -147,13 +285,19 @@
 
       var subjects = Object.keys(lastBySubject);
       selectorContainer.hidden = false;
+      await loadExcluded(body);
       if (!selector) {
-        selector = window.opncaProfileSelector.mount(selectorContainer, {
+        selector = window.opncaSubjectStrip.mount(selectorContainer, {
           ids: subjects,
-          includeAll: true,
           allLabel: "All subjects",
+          label: "Subjects",
+          badge: function (id) {
+            var n = excludedBySubject[id] ? excludedBySubject[id].t.length : 0;
+            return n ? { text: "✕" + n, tone: "gone", label: n + " excluded" } : null;
+          },
           onChange: function (selected) {
             renderChart(selected);
+            renderTables();
           }
         });
       } else {
@@ -161,7 +305,11 @@
       }
       renderChart(selector.getSelected());
 
+      emptyCard.hidden = true;
+      resultDiv.hidden = false;
+      renderSummary(result.exposures, result.attributions);
       renderTables(result.exposures, result.attributions);
+      renderChart(selector.getSelected());
       window.opncaSetStatus("Morphometry complete.");
     } catch (err) {
       window.opncaSetStatus("Morphometry failed: " + err.message, true);

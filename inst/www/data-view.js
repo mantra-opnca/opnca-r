@@ -1,0 +1,420 @@
+// Data view: demo cards, drag-and-drop CSV upload, the dataset summary and
+// format-check card, the shared column mapping, and a preview table. Owns
+// the schema -> data-role <select> population every other view's form relies
+// on, and announces a finished (re)load with the "opnca:schema" event.
+(function () {
+  var api = window.opncaApi;
+  var els = {
+    label: document.getElementById("dataset-label"),
+    chip: document.getElementById("dataset-chip"),
+    demoCards: document.getElementById("demo-cards"),
+    upload: document.getElementById("upload-input"),
+    dropzone: document.getElementById("dropzone"),
+    summaryCard: document.getElementById("data-summary-card"),
+    stats: document.getElementById("data-stats"),
+    formatBadge: document.getElementById("data-format-badge"),
+    issues: document.getElementById("data-issues"),
+    qcCard: document.getElementById("qc-card"),
+    qcTitle: document.getElementById("qc-title"),
+    qcBadges: document.getElementById("qc-badges"),
+    qcList: document.getElementById("qc-list"),
+    mappingCard: document.getElementById("mapping-card"),
+    mappingForm: document.getElementById("mapping-form"),
+    previewCard: document.getElementById("preview-card"),
+    preview: document.getElementById("data-preview"),
+    previewNote: document.getElementById("preview-note"),
+    version: document.getElementById("app-version")
+  };
+  var GUESSES = {
+    id: ["USUBJID", "ID", "SUBJECT", "SUBJID"],
+    time: ["ACTUAL_TIME", "TIME", "NTIM", "NRRLT", "ARRLT"],
+    concentration: ["CONC", "DV", "AVAL", "PCSTRESN"],
+    dose: ["DOSE", "AMT", "EXDOSE"],
+    route: ["ROUTE", "EXROUTE"],
+    // OPNCA_EXCLUDED is the synthetic column the Outliers view's "apply
+    // exclusions" writes (see outliers.js) - guessing it means every view's
+    // own Excluded picker adopts it after the next schema refresh.
+    excluded: ["OPNCA_EXCLUDED", "EXCLUDED"]
+  };
+  var REQUIRED = ["id", "time", "concentration"];
+  var currentSchema = null;
+  var mapping = {};
+
+  function guess(role, columns) {
+    var upper = columns.map(function (c) { return c.toUpperCase(); });
+    var wanted = GUESSES[role] || [];
+    for (var i = 0; i < wanted.length; i++) {
+      var at = upper.indexOf(wanted[i]);
+      if (at !== -1) {
+        return columns[at];
+      }
+    }
+    return "";
+  }
+
+  function loadSavedMapping() {
+    try {
+      return JSON.parse(window.opncaStorage.get("opnca.mapping") || "{}") || {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function resolveMapping(columns) {
+    var saved = loadSavedMapping();
+    var out = {};
+    Object.keys(GUESSES).forEach(function (role) {
+      var pick = saved[role];
+      var guessed = guess(role, columns);
+      if (role === "excluded" && guessed) {
+        // The synthetic OPNCA_EXCLUDED column (written by Outliers) is always adopted.
+        out[role] = guessed;
+      } else if (typeof pick === "string" && (pick === "" ? REQUIRED.indexOf(role) === -1 : columns.indexOf(pick) !== -1)) {
+        // A remembered choice, including an explicit "(none)" for optional roles.
+        out[role] = pick;
+      } else {
+        out[role] = guessed;
+      }
+    });
+    return out;
+  }
+
+  function fillSelect(select, schema, value) {
+    var keepEmpty = select.querySelector('option[value=""]');
+    select.innerHTML = "";
+    if (keepEmpty) {
+      select.appendChild(keepEmpty);
+    }
+    schema.columns.forEach(function (col) {
+      var option = document.createElement("option");
+      option.value = col;
+      option.textContent = col + " (" + schema.types[col] + ")";
+      select.appendChild(option);
+    });
+    select.value = value || (keepEmpty ? "" : schema.columns[0]);
+  }
+
+  // Push the shared mapping into every other view's role selects and let
+  // their forms re-render (codegen etc. listen for bubbling input events).
+  function propagate(schema) {
+    document.querySelectorAll("select[data-role]").forEach(function (select) {
+      fillSelect(select, schema, mapping[select.getAttribute("data-role")]);
+      select.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  function renderMapping(schema) {
+    els.mappingForm.querySelectorAll("select[data-mapping-role]").forEach(function (select) {
+      var role = select.getAttribute("data-mapping-role");
+      fillSelect(select, schema, mapping[role]);
+      select.classList.toggle("needs-attention", REQUIRED.indexOf(role) !== -1 && !mapping[role]);
+    });
+  }
+
+  els.mappingForm.addEventListener("change", function (event) {
+    var select = event.target;
+    var role = select.getAttribute("data-mapping-role");
+    if (!role || !currentSchema) {
+      return;
+    }
+    mapping[role] = select.value;
+    window.opncaStorage.set("opnca.mapping", JSON.stringify(mapping));
+    lastQc = null;
+    renderStats();
+    propagate(currentSchema);
+    refreshQc();
+    document.dispatchEvent(new CustomEvent("opnca:mapping", { detail: mapping }));
+  });
+
+  window.opncaMapping = function () {
+    return Object.assign({}, mapping);
+  };
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) {
+      node.className = className;
+    }
+    if (text !== undefined) {
+      node.textContent = text;
+    }
+    return node;
+  }
+
+  var lastPayload = null;
+  var lastQc = null;
+
+  function renderStats() {
+    if (!lastPayload) {
+      return;
+    }
+    var schema = lastPayload.schema;
+    els.stats.innerHTML = "";
+    function stat(name, value) {
+      var wrap = el("div", "stat");
+      wrap.appendChild(el("dt", null, name));
+      wrap.appendChild(el("dd", null, String(value)));
+      els.stats.appendChild(wrap);
+    }
+    stat("Rows", schema.n_rows);
+    stat("Columns", schema.columns.length);
+    if (lastQc) {
+      var s = lastQc.summary;
+      stat("Subjects", s.n_subjects);
+      if (s.obs_min !== null) {
+        stat("Obs / subject", s.obs_min === s.obs_max ? s.obs_min : s.obs_min + "\u2013" + s.obs_max);
+      }
+      if (s.time_min !== null && s.time_max !== null) {
+        stat("Time range", s.time_min + "\u2013" + s.time_max);
+      }
+    }
+  }
+
+  function severityFor(message) {
+    return /missing|not found|no column|absent|required/i.test(message) ? "warn" : "info";
+  }
+
+  function renderIssues(report) {
+    els.issues.innerHTML = "";
+    var issues = report.issues;
+    if (typeof issues === "string") {
+      issues = [issues];
+    }
+    issues = issues || [];
+    if (!issues.length) {
+      var ok = el("li", "issue issue-ok");
+      ok.appendChild(el("span", "badge badge-ok", "OK"));
+      ok.appendChild(el("span", null, "Column names match a recognised convention."));
+      els.issues.appendChild(ok);
+      return;
+    }
+    issues.forEach(function (message) {
+      var li = el("li", "issue");
+      li.appendChild(el("span", "badge badge-" + severityFor(message), severityFor(message) === "warn" ? "Check" : "Note"));
+      li.appendChild(el("span", null, message));
+      els.issues.appendChild(li);
+    });
+  }
+
+  function renderPayload(payload) {
+    // Defensive: a single value may arrive unwrapped from JSON.
+    payload.schema.columns = asArray(payload.schema.columns);
+    lastPayload = payload;
+    currentSchema = payload.schema;
+    mapping = resolveMapping(currentSchema.columns);
+    var rows = payload.schema.n_rows;
+    els.label.textContent = payload.source_label + " (" + rows + " rows)";
+    els.chip.classList.add("loaded");
+
+    var standard = payload.report && payload.report.standard_detected;
+    els.formatBadge.textContent = standard ? "Detected: " + standard : "Format not recognised";
+    els.formatBadge.className = "badge " + (standard ? "badge-ok" : "badge-warn");
+    renderIssues(payload.report || {});
+
+    els.summaryCard.hidden = false;
+    els.qcCard.hidden = false;
+    els.mappingCard.hidden = false;
+    els.previewCard.hidden = false;
+    renderMapping(currentSchema);
+    renderStats();
+    window.opncaTableRender.render(els.preview, payload.preview || []);
+    els.previewNote.textContent = "· first " + (payload.preview || []).length + " of " + rows + " rows";
+
+    propagate(currentSchema);
+    document.dispatchEvent(new CustomEvent("opnca:schema", { detail: currentSchema }));
+    refreshQc();
+  }
+
+  // Data checks: severity-graded findings from the server. Errors block the
+  // analysis (the Analyze view listens for "opnca:qc"), warnings do not.
+  function asArray(x) {
+    return x === null || x === undefined ? [] : [].concat(x);
+  }
+
+  // Findings about the terminal phase only matter when it is being estimated:
+  // an analysis of Cmax / AUClast on sparse data should not be warned that
+  // half-lives are impossible. Downgrade or drop them accordingly.
+  function adaptFindings(findings) {
+    var mode = window.opncaIntent ? window.opncaIntent.terminalMode() : "on";
+    return asArray(findings).filter(function (f) {
+      return !(f.code === "sparse_sampling" && mode === "not-requested");
+    }).map(function (f) {
+      if (f.code === "too_few_points" && mode === "not-requested") {
+        return Object.assign({}, f, { severity: "info", message: f.message.replace(/, so no terminal phase \(half-life\) is possible/, " (not needed: no half-life parameter is selected)") });
+      }
+      return f;
+    });
+  }
+
+  function renderQc(qc) {
+    els.qcList.innerHTML = "";
+    var findings = adaptFindings(qc.findings);
+    var counts = { error: 0, warning: 0, info: 0 };
+    findings.forEach(function (f) { counts[f.severity] = (counts[f.severity] || 0) + 1; });
+    els.qcBadges.innerHTML = "";
+    [["error", "badge-error", "error"], ["warning", "badge-warn", "warning"], ["info", "", "note"]].forEach(function (spec) {
+      if (counts[spec[0]]) {
+        els.qcBadges.appendChild(el("span", "badge " + spec[1], counts[spec[0]] + " " + spec[2] + (counts[spec[0]] === 1 ? "" : "s")));
+      }
+    });
+    var state = counts.error ? "error" : counts.warning ? "warn" : "ok";
+    els.qcCard.className = "card qc-" + state;
+    els.qcTitle.textContent = counts.error ? "Fix before analysing" : counts.warning ? "Review before analysing" : "No problems found";
+    if (!counts.error && !counts.warning && !counts.info) {
+      var ok = el("li", "issue issue-ok");
+      ok.appendChild(el("span", "badge badge-ok", "OK"));
+      ok.appendChild(el("span", null, "Times and concentrations are numeric, every profile has enough points, and doses are consistent."));
+      els.qcList.appendChild(ok);
+    }
+    ["error", "warning", "info"].forEach(function (severity) {
+      findings.filter(function (f) { return f.severity === severity; }).forEach(function (f) {
+        var li = el("li", "issue");
+        li.appendChild(el("span", "badge " + (severity === "error" ? "badge-error" : severity === "warning" ? "badge-warn" : ""),
+          severity === "info" ? "Note" : severity === "error" ? "Error" : "Check"));
+        li.appendChild(el("span", null, f.message));
+        els.qcList.appendChild(li);
+      });
+    });
+  }
+
+  document.addEventListener("opnca:intent", function () {
+    if (lastQc) {
+      renderQc(lastQc);
+    }
+  });
+
+  var qcSeq = 0;
+  async function refreshQc() {
+    if (!mapping.id || !mapping.time || !mapping.concentration) {
+      lastQc = null;
+      window.opncaQc = { blocking: true, reason: "Choose the subject, time and concentration columns on the Data view." };
+      document.dispatchEvent(new CustomEvent("opnca:qc", { detail: window.opncaQc }));
+      return;
+    }
+    var seq = ++qcSeq;
+    var params = new URLSearchParams({ id: mapping.id, time: mapping.time, concentration: mapping.concentration });
+    ["dose", "route", "excluded"].forEach(function (role) {
+      if (mapping[role]) {
+        params.set(role, mapping[role]);
+      }
+    });
+    try {
+      var qc = await api.getJson("/api/v1/dataset/qc?" + params.toString());
+      if (seq !== qcSeq) {
+        return;
+      }
+      lastQc = qc;
+      renderStats();
+      renderQc(qc);
+      var errors = asArray(qc.findings).filter(function (f) { return f.severity === "error"; });
+      window.opncaQc = {
+        blocking: errors.length > 0,
+        reason: errors.length ? errors[0].message : "",
+        summary: qc.summary
+      };
+      document.dispatchEvent(new CustomEvent("opnca:qc", { detail: window.opncaQc }));
+    } catch (err) {
+      window.opncaSetStatus("Could not check the data: " + err.message, true);
+    }
+  }
+
+  // Every load (startup refresh, demo click, upload, refresh after exclusions)
+  // takes a ticket; only the newest one may draw. Otherwise a slow startup
+  // request could land after a demo click and show the old dataset while the
+  // server already holds the new one.
+  var loadSeq = 0;
+
+  async function refreshSchema() {
+    var ticket = ++loadSeq;
+    try {
+      var meta = await api.getJson("/api/v1/meta");
+      if (ticket !== loadSeq) { return; }
+      if (meta.package_version) {
+        els.version.textContent = "v" + meta.package_version;
+      }
+      if (!meta.loaded) {
+        els.label.textContent = "No dataset loaded.";
+        return;
+      }
+      var preview = await api.getJson("/api/v1/dataset/preview");
+      if (ticket !== loadSeq) { return; }
+      renderPayload(preview);
+    } catch (err) {
+      window.opncaSetStatus("Could not load dataset: " + err.message, true);
+    }
+  }
+  window.opncaRefreshSchema = refreshSchema;
+
+  async function loadDemo(name, button) {
+    window.opncaSetStatus("Loading " + name + "...");
+    window.opncaSetBusy(button, true);
+    var ticket = ++loadSeq;
+    try {
+      var payload = await api.postJson("/api/v1/datasets/demo/" + encodeURIComponent(name), {});
+      if (ticket !== loadSeq) { return; }
+      renderPayload(payload);
+      window.opncaSetStatus("Loaded " + name + ".");
+    } catch (err) {
+      window.opncaSetStatus("Could not load demo dataset: " + err.message, true);
+    } finally {
+      window.opncaSetBusy(button, false);
+    }
+  }
+
+  async function loadDemoList() {
+    try {
+      var data = await api.getJson("/api/v1/datasets/demo");
+      els.demoCards.innerHTML = "";
+      data.datasets.forEach(function (row) {
+        var button = el("button", "demo-item ghost");
+        button.type = "button";
+        button.setAttribute("data-demo", row.name);
+        button.appendChild(el("span", "demo-title", row.label));
+        button.appendChild(el("span", "muted small", row.name));
+        button.addEventListener("click", function () { loadDemo(row.name, button); });
+        els.demoCards.appendChild(button);
+      });
+    } catch (err) {
+      window.opncaSetStatus("Could not list demo datasets: " + err.message, true);
+    }
+  }
+
+  async function uploadFile(file) {
+    if (!file) {
+      return;
+    }
+    window.opncaSetStatus("Uploading " + file.name + "...");
+    var ticket = ++loadSeq;
+    try {
+      var text = await file.text();
+      var payload = await api.postText("/api/v1/datasets/upload", text);
+      if (ticket !== loadSeq) { return; }
+      renderPayload(payload);
+      window.opncaSetStatus("Uploaded " + file.name + ".");
+    } catch (err) {
+      window.opncaSetStatus("Could not upload file: " + err.message, true);
+    }
+  }
+
+  els.upload.addEventListener("change", function () {
+    uploadFile(els.upload.files[0]);
+  });
+  ["dragenter", "dragover"].forEach(function (type) {
+    els.dropzone.addEventListener(type, function (event) {
+      event.preventDefault();
+      els.dropzone.classList.add("dragging");
+    });
+  });
+  ["dragleave", "drop"].forEach(function (type) {
+    els.dropzone.addEventListener(type, function (event) {
+      event.preventDefault();
+      els.dropzone.classList.remove("dragging");
+    });
+  });
+  els.dropzone.addEventListener("drop", function (event) {
+    uploadFile(event.dataTransfer.files[0]);
+  });
+
+  loadDemoList();
+  refreshSchema();
+})();

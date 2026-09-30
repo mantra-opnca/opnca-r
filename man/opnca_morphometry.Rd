@@ -59,7 +59,9 @@ opnca_morphometry(
 
 \item{missing}{Optional missing observation boolean column name.}
 
-\item{excluded}{Optional excluded observation boolean column name.}
+\item{excluded}{Optional excluded observation boolean column name. Excluded
+observations are not used in the reconstruction, and the \code{observed_value} of the
+exposures is computed from the remaining points (an interior exclusion is bridged).}
 
 \item{base_smoothing_penalty}{Base Riemannian curvature smoothness penalty lambda_0 (default 16.0).}
 

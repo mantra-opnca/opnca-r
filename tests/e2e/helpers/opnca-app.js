@@ -18,6 +18,11 @@ function rscriptCommand() {
 }
 
 function startApp() {
+  // Point the specs at an already-running app (e.g. `opnca_app()` in an R
+  // session, or a dev server) instead of spawning one.
+  if (process.env.OPNCA_APP_URL) {
+    return Promise.resolve({ url: process.env.OPNCA_APP_URL, process: null });
+  }
   return new Promise((resolve, reject) => {
     const script = [
       "library(opnca)",

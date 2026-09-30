@@ -5,176 +5,481 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>opnca</title>
   <link rel="stylesheet" href="style.css" />
-  <!-- Pinned exact version - bump deliberately, not via @latest, for reproducibility. -->
-  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <!-- Vendored (MIT, plotly.js cartesian bundle v2.35.2) so the app works offline. -->
+  <script src="vendor/plotly-cartesian.min.js"></script>
 </head>
 <body>
-  <header class="app-header">
-    <h1>opnca</h1>
-    <div class="dataset-controls">
-      <label for="demo-select">Load demo dataset</label>
-      <select id="demo-select"><option value="">(choose a demo dataset)</option></select>
-      <label for="upload-input">Or upload a CSV</label>
-      <input id="upload-input" type="file" accept=".csv,text/csv" />
-      <span id="dataset-label" aria-live="polite">No dataset loaded.</span>
-    </div>
-  </header>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="app">
+    <aside class="rail" aria-label="Primary">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">o</span>
+        <span class="brand-name">opnca</span>
+      </div>
+      <nav class="rail-nav" aria-label="App sections">
+        <p class="rail-heading">Workflow</p>
+        <button type="button" class="tab-button" data-tab="data" aria-selected="true"><span class="step" aria-hidden="true">1</span>Data</button>
+        <button type="button" class="tab-button" data-tab="profiles" aria-selected="false"><span class="step" aria-hidden="true">2</span>Profiles</button>
+        <button type="button" class="tab-button" data-tab="codegen" aria-selected="false"><span class="step" aria-hidden="true">3</span>Analyze</button>
+        <button type="button" class="tab-button" data-tab="results" aria-selected="false"><span class="step" aria-hidden="true">4</span>Results</button>
+        <button type="button" class="tab-button" data-tab="export" aria-selected="false"><span class="step" aria-hidden="true">5</span>Export</button>
+        <p class="rail-heading">Advanced</p>
+        <button type="button" class="tab-button" data-tab="morphometry" aria-selected="false"><span class="step" aria-hidden="true">&middot;</span>Morphometry</button>
+        <button type="button" class="tab-button" data-tab="fim" aria-selected="false"><span class="step" aria-hidden="true">&middot;</span>FIM</button>
+        <button type="button" class="tab-button" data-tab="outliers" aria-selected="false"><span class="step" aria-hidden="true">&middot;</span>Outliers</button>
+      </nav>
+      <div class="rail-foot">
+        <button type="button" id="theme-toggle" class="ghost" aria-label="Switch color theme">Theme: auto</button>
+        <span id="app-version" class="muted small"></span>
+      </div>
+    </aside>
 
-  <nav class="tabs" aria-label="App sections">
-    <button type="button" class="tab-button" data-tab="profiles" aria-selected="true">Profiles</button>
-    <button type="button" class="tab-button" data-tab="codegen" aria-selected="false">NCA</button>
-    <button type="button" class="tab-button" data-tab="morphometry" aria-selected="false">Morphometry</button>
-    <button type="button" class="tab-button" data-tab="fim" aria-selected="false">FIM</button>
-    <button type="button" class="tab-button" data-tab="outliers" aria-selected="false">Outliers</button>
-  </nav>
-
-  <div id="status" role="status" aria-live="polite" class="status-region"></div>
-
-  <main id="panel-profiles" class="tab-panel">
-    <h2 tabindex="-1">Profiles</h2>
-    <form id="profiles-column-form" class="column-form">
-      <fieldset>
-        <legend>Columns</legend>
-        <label>Subject ID <select name="id" data-role="id"></select></label>
-        <label>Time <select name="time" data-role="time"></select></label>
-        <label>Concentration <select name="concentration" data-role="concentration"></select></label>
-        <label>Dose (optional) <select name="dose" data-role="dose"><option value="">(none)</option></select></label>
-        <label>Route (optional) <select name="route" data-role="route"><option value="">(none)</option></select></label>
-      </fieldset>
-      <button type="submit">Plot profiles</button>
-      <button type="button" id="profiles-log-toggle" aria-pressed="false">Log scale</button>
-      <button type="button" id="profiles-table-toggle" aria-pressed="false">View as table</button>
-    </form>
-    <div id="profiles-profile-selector" class="profile-selector-mount" hidden></div>
-    <div id="profiles-chart"></div>
-    <div id="profiles-table-wrapper" hidden>
-      <div id="profiles-table" class="table-scroll"></div>
-    </div>
-  </main>
-
-  <main id="panel-codegen" class="tab-panel" hidden>
-    <h2 tabindex="-1">NCA</h2>
-    <p>Builds a copy-pasteable <code>opnca()</code> call from the dataset's
-      columns and the options below. Building the code itself never calls
-      the server - it is plain text templating in your browser. "Preview
-      results" is the one action here that does call the server: it runs
-      <code>opnca()</code> once, with these exact options, and shows the
-      real output so you can check a setting (especially a terminal-phase
-      selection rule) before trusting the generated code.</p>
-    <form id="codegen-form" class="column-form">
-      <fieldset>
-        <legend>Columns</legend>
-        <label>Subject ID <select name="id" data-role="id"></select></label>
-        <label>Time <select name="time" data-role="time"></select></label>
-        <label>Concentration <select name="concentration" data-role="concentration"></select></label>
-        <label>Dose <select name="dose" data-role="dose"><option value="">(none)</option></select></label>
-        <label>Route <select name="route" data-role="route"><option value="">(none)</option></select></label>
-        <label>Excluded (optional) <select name="excluded" data-role="excluded"><option value="">(none)</option></select></label>
-      </fieldset>
-      <fieldset>
-        <legend>Metrics</legend>
-        <div class="param-groups">
-          <div class="param-group">
-            <h4>Exposure &amp; peak</h4>
-            <div class="param-group-grid">
-              <label><input type="checkbox" name="metric_cmax" checked /> Cmax</label>
-              <label><input type="checkbox" name="metric_tmax" checked /> Tmax</label>
-              <label><input type="checkbox" name="metric_cmin" /> Cmin</label>
-              <label><input type="checkbox" name="metric_tmin" /> Tmin</label>
-              <label><input type="checkbox" name="metric_clast" /> Clast</label>
-              <label><input type="checkbox" name="metric_tlast" /> Tlast</label>
-              <label><input type="checkbox" name="metric_auclast" checked /> AUClast</label>
-              <label><input type="checkbox" name="metric_auctau" /> AUCtau</label>
-              <label><input type="checkbox" name="metric_aumclast" /> AUMClast</label>
-            </div>
-          </div>
-          <div class="param-group">
-            <h4>Terminal phase</h4>
-            <div class="param-group-grid">
-              <label><input type="checkbox" name="metric_lambda_z" checked /> lambda_z</label>
-              <label><input type="checkbox" name="metric_half_life" checked /> Half-life</label>
-              <label><input type="checkbox" name="metric_aucinf_obs" /> AUCinf (obs)</label>
-              <label><input type="checkbox" name="metric_aucinf_pred" /> AUCinf (pred)</label>
-              <label><input type="checkbox" name="metric_pct_auc_extrapolated" /> % AUC extrapolated</label>
-              <label><input type="checkbox" name="metric_terminal_span" /> Terminal span</label>
-              <label><input type="checkbox" name="metric_number_terminal_half_lives" /> N terminal half-lives</label>
-            </div>
-          </div>
-          <div class="param-group">
-            <h4>Clearance &amp; volume</h4>
-            <div class="param-group-grid">
-              <label><input type="checkbox" name="metric_cl" /> CL</label>
-              <label><input type="checkbox" name="metric_vz" /> Vz</label>
-              <label><input type="checkbox" name="metric_cl_f" /> CL/F</label>
-              <label><input type="checkbox" name="metric_vz_f" /> Vz/F</label>
-              <label><input type="checkbox" name="metric_mrt_inf" /> MRTinf</label>
-              <label><input type="checkbox" name="metric_vss" /> Vss</label>
-              <label><input type="checkbox" name="metric_mrt_system" /> MRT (system)</label>
-            </div>
-          </div>
-          <div class="param-group">
-            <h4>Steady-state</h4>
-            <div class="param-group-grid">
-              <label><input type="checkbox" name="metric_cavgss" /> Cavg,ss</label>
-              <label><input type="checkbox" name="metric_fluctuation_pct" /> Fluctuation %</label>
-              <label><input type="checkbox" name="metric_swing_pct" /> Swing %</label>
-              <label><input type="checkbox" name="metric_peak_trough_ratio" /> Peak/trough ratio</label>
-              <label><input type="checkbox" name="metric_racc_auc" /> Racc (AUC)</label>
-            </div>
-          </div>
-          <div class="param-group">
-            <h4>Dose-normalized</h4>
-            <div class="param-group-grid">
-              <label><input type="checkbox" name="metric_cmax_dose_normalized" /> Cmax (dose-norm)</label>
-              <label><input type="checkbox" name="metric_auclast_dose_normalized" /> AUClast (dose-norm)</label>
-            </div>
-          </div>
+    <div class="main-col">
+      <header class="topbar">
+        <h1 id="view-title">Data</h1>
+        <div class="dataset-chip" id="dataset-chip">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="dataset-label" aria-live="polite">No dataset loaded.</span>
         </div>
-      </fieldset>
-      <fieldset>
-        <legend>Options</legend>
-        <label>Engine
-          <select name="engine">
-            <option value="tensor">tensor</option>
-            <option value="reference">reference</option>
-          </select>
-        </label>
-        <label>BLQ method
-          <select name="blq_method">
-            <option value="conventional">conventional</option>
-            <option value="censored_lognormal">censored_lognormal</option>
-          </select>
-        </label>
-      </fieldset>
-      <fieldset>
-        <legend>Terminal-phase (lambda_z / kel) selection</legend>
-        <label>Minimum points <input type="number" step="1" min="2" name="terminal_min_points" value="3" /></label>
-        <label>Adjusted R2 tolerance <input type="number" step="any" name="terminal_adjusted_r2_tolerance" value="0.0001" /></label>
-        <label>Exclude Tmax and earlier <input type="checkbox" name="terminal_exclude_tmax" /></label>
-        <label>Require decaying (positive) lambda_z <input type="checkbox" name="terminal_require_positive_lambda" checked /></label>
-        <label>Minimum adjusted R2 (optional) <input type="number" step="any" name="terminal_min_adjusted_r2" placeholder="(none)" /></label>
-        <label>Minimum terminal half-lives spanned (optional) <input type="number" step="any" name="terminal_min_half_life_span" placeholder="(none)" /></label>
-        <label>Maximum % AUC extrapolated (optional) <input type="number" step="any" name="terminal_max_auc_extrapolated_pct" placeholder="(none)" /></label>
-        <label>Compatibility
-          <select name="terminal_compatibility">
-            <option value="pknca">pknca</option>
-            <option value="sign-first">sign-first</option>
-          </select>
-        </label>
-      </fieldset>
-    </form>
-    <pre id="codegen-output" aria-live="polite"></pre>
-    <button type="button" id="codegen-copy">Copy to clipboard</button>
-    <button type="button" id="codegen-preview">Preview results</button>
-    <div id="codegen-preview-profile-selector" class="profile-selector-mount" hidden></div>
-    <div id="codegen-preview-wrapper" class="table-scroll"></div>
-  </main>
+        <button type="button" id="help-button" class="ghost help-button" aria-haspopup="dialog" aria-label="Help for this view" title="Help (?)">?</button>
+      </header>
+      <dialog id="help-dialog" class="help-dialog" aria-labelledby="help-title">
+        <div class="help-head">
+          <h2 id="help-title">Help</h2>
+          <button type="button" id="help-close" class="ghost" aria-label="Close help">Close</button>
+        </div>
+        <div id="help-body"></div>
+      </dialog>
+      <div id="status" role="status" aria-live="polite" class="status-region"></div>
 
-  <main id="panel-morphometry" class="tab-panel" hidden>
-    <h2 tabindex="-1">Cohort Morphometry</h2>
-    <form id="morphometry-form" class="column-form">
+      <main id="main" class="views">
+        <section id="panel-data" class="tab-panel">
+          <h2 tabindex="-1">Data</h2>
+          <p class="lede">Load a dataset, tell opnca which columns hold the subject, time and
+            concentration, and check that the rows look right before analysing.</p>
+
+          <div class="grid two">
+            <div class="card" id="demo-card">
+              <h3>Try a demo</h3>
+              <div id="demo-cards" class="demo-list"></div>
+            </div>
+            <div class="card">
+              <h3>Upload a CSV</h3>
+              <label class="dropzone" id="dropzone" for="upload-input">
+                <span class="dropzone-title">Drop a .csv file here</span>
+                <span class="muted small">or click to browse &middot; parsed in this R session, up to 5&nbsp;MB, never sent elsewhere</span>
+                <span class="dropzone-button" aria-hidden="true">Browse files</span>
+                <input id="upload-input" type="file" accept=".csv,text/csv" />
+              </label>
+            </div>
+          </div>
+
+          <div class="card" id="data-summary-card" hidden>
+            <div class="card-head">
+              <h3>Current dataset</h3>
+              <span id="data-format-badge" class="badge"></span>
+            </div>
+            <dl class="stats" id="data-stats"></dl>
+            <ul id="data-issues" class="issue-list"></ul>
+          </div>
+
+          <div class="card" id="qc-card" hidden>
+            <div class="card-head">
+              <h3 id="qc-title">Data checks</h3>
+              <span id="qc-badges" class="badges"></span>
+            </div>
+            <ul id="qc-list" class="issue-list"></ul>
+          </div>
+
+          <div class="card" id="mapping-card" hidden>
+            <h3>Column mapping</h3>
+            <p class="muted small">Choices are remembered in this browser and applied to every analysis screen.</p>
+            <form id="mapping-form" class="mapping-grid" onsubmit="return false">
+              <label>Subject ID <select data-mapping-role="id"></select></label>
+              <label>Time <select data-mapping-role="time"></select></label>
+              <label>Concentration <select data-mapping-role="concentration"></select></label>
+              <label>Dose <select data-mapping-role="dose"><option value="">(none)</option></select></label>
+              <label>Route <select data-mapping-role="route"><option value="">(none)</option></select></label>
+              <label>Excluded flag <select data-mapping-role="excluded"><option value="">(none)</option></select></label>
+            </form>
+          </div>
+
+          <div class="card" id="preview-card" hidden>
+            <h3>Preview <span class="muted small" id="preview-note"></span></h3>
+            <div id="data-preview" class="table-scroll"></div>
+          </div>
+        </section>
+
+        <section id="panel-profiles" class="tab-panel" hidden>
+          <h2 tabindex="-1">Profiles</h2>
+          <p class="lede">Step through every subject and see the terminal phase opnca will use for its
+            half-life under the rules on the right. Change a rule and every profile is re-evaluated.</p>
+
+          <div id="pv-empty" class="card" hidden>
+            <h3>Map your columns first</h3>
+            <p>Choose the subject, time and concentration columns on the Data view.</p>
+            <button type="button" onclick="window.opncaShowView('data')">Go to Data</button>
+          </div>
+
+          <div id="pv-body">
+            <div id="pv-strip" class="pv-strip" aria-label="Profiles"></div>
+            <p id="pv-counts" class="muted small" aria-live="polite"></p>
+
+            <div class="pv-layout">
+              <div class="pv-main">
+                <div class="card">
+                  <div class="pv-toolbar">
+                    <div id="pv-selector" class="profile-selector-mount"></div>
+                    <div class="pv-toggles">
+                      <button type="button" id="pv-log" class="ghost" aria-pressed="false" title="Toggle log scale (L)">Log scale</button>
+                      <button type="button" id="pv-line" class="ghost" aria-pressed="true" title="Show the terminal regression line (T)">Terminal line</button>
+                    </div>
+                  </div>
+                  <div id="pv-chart" class="pv-chart"></div>
+                  <p id="pv-hint" class="muted small"></p>
+                </div>
+                <details><summary>Points</summary><div id="pv-points" class="table-scroll"></div></details>
+                <details id="pv-candidates-wrap"><summary>Candidate terminal windows</summary>
+                  <p class="muted small">Every window of three or more points ending at the last eligible
+                    observation. A window is <em>rejected by</em> the rules listed; the ticked one is what the
+                    engine selected.</p>
+                  <div id="pv-candidates" class="table-scroll"></div>
+                </details>
+                <details id="pv-exclusions"><summary id="pv-exclusions-summary">Exclusions</summary>
+                  <div id="pv-exclusions-body"></div>
+                </details>
+                <details id="pv-code-wrap"><summary>R code for this view</summary>
+                  <div id="pv-code"></div>
+                </details>
+              </div>
+
+              <aside class="pv-side">
+                <div class="card" id="pv-summary"></div>
+                <div class="card" id="pv-terminal-note" hidden>
+                  <h3>Terminal phase</h3>
+                  <p id="pv-terminal-note-text" class="muted"></p>
+                  <button type="button" id="pv-terminal-note-action" class="ghost" hidden></button>
+                </div>
+                <div class="card" id="pv-rules-card">
+                  <div class="card-head">
+                    <h3>Terminal-phase rules</h3>
+                    <button type="button" id="pv-rules-reset" class="ghost">Reset</button>
+                  </div>
+                  <p class="muted small">The same rules as the Analyze view - changing them here changes the generated code.</p>
+                  <div id="pv-rules" class="rules-grid">
+                    <label>Minimum points
+                      <input type="number" step="1" min="2" data-rule="min_points" value="3" />
+                      <span class="hint">Fewest points a terminal regression may use.</span></label>
+                    <label class="check"><input type="checkbox" data-rule="exclude_tmax" /> Exclude Tmax and earlier
+                      <span class="hint">Only points after the peak are eligible.</span></label>
+                    <label class="check"><input type="checkbox" data-rule="require_positive_lambda" checked /> Require decaying slope
+                      <span class="hint">Reject windows where concentration rises.</span></label>
+                    <label>Adjusted R&sup2; tolerance
+                      <input type="number" step="any" data-rule="adjusted_r2_tolerance" value="0.0001" />
+                      <span class="hint">Windows this close to the best adjusted R&sup2; tie; the longer wins.</span></label>
+                    <label>Minimum adjusted R&sup2;
+                      <input type="number" step="any" data-rule="min_adjusted_r2" placeholder="(none)" />
+                      <span class="hint">Reject weaker fits outright.</span></label>
+                    <label>Minimum half-lives spanned
+                      <input type="number" step="any" data-rule="min_half_life_span" placeholder="(none)" />
+                      <span class="hint">Window must cover at least this many half-lives.</span></label>
+                    <label>Maximum % AUC extrapolated
+                      <input type="number" step="any" data-rule="max_auc_extrapolated_pct" placeholder="(none)" />
+                      <span class="hint">Reject if too much AUCinf is extrapolated.</span></label>
+                    <label>Compatibility
+                      <select data-rule="compatibility"><option value="pknca">pknca</option><option value="sign-first">sign-first</option></select>
+                      <span class="hint">Which tool's selection convention to follow.</span></label>
+                  </div>
+                </div>
+              </aside>
+            </div>
+          </div>
+        </section>
+
+  <section id="panel-codegen" class="tab-panel" hidden>
+    <h2 tabindex="-1">Analyze</h2>
+    <p class="lede">Choose what to calculate and how the terminal phase is selected, then run. The R code on
+      the right is exactly what runs - copy it into a script to reproduce the result.</p>
+    <div id="an-blocked" class="banner banner-error" role="alert" hidden></div>
+    <div class="an-layout">
+    <form id="codegen-form" class="column-form an-form">
+        <details class="an-columns">
+          <summary>Columns <span class="muted small">- mapped on the Data view</span></summary>
+        <fieldset>
+          <legend>Columns</legend>
+          <label>Subject ID <select name="id" data-role="id"></select></label>
+          <label>Time <select name="time" data-role="time"></select></label>
+          <label>Concentration <select name="concentration" data-role="concentration"></select></label>
+          <label>Dose <select name="dose" data-role="dose"><option value="">(none)</option></select></label>
+          <label>Route <select name="route" data-role="route"><option value="">(none)</option></select></label>
+          <label>Excluded (optional) <select name="excluded" data-role="excluded"><option value="">(none)</option></select></label>
+        </fieldset>
+        </details>
+        <fieldset>
+          <legend>Metrics</legend>
+          <div class="presets" role="group" aria-label="Metric presets">
+            <span class="muted small">Presets</span>
+            <button type="button" class="ghost" data-preset="standard">Standard NCA</button>
+            <button type="button" class="ghost" data-preset="steady_state">Steady-state</button>
+            <button type="button" class="ghost" data-preset="all">Everything</button>
+            <button type="button" class="ghost" data-preset="none">Clear</button>
+          </div>
+          <div class="param-groups">
+            <div class="param-group">
+              <h4>Exposure &amp; peak</h4>
+              <div class="param-group-grid">
+                <label><input type="checkbox" name="metric_cmax" checked /> Cmax</label>
+                <label><input type="checkbox" name="metric_tmax" checked /> Tmax</label>
+                <label><input type="checkbox" name="metric_cmin" /> Cmin</label>
+                <label><input type="checkbox" name="metric_tmin" /> Tmin</label>
+                <label><input type="checkbox" name="metric_clast" /> Clast</label>
+                <label><input type="checkbox" name="metric_tlast" /> Tlast</label>
+                <label><input type="checkbox" name="metric_auclast" checked /> AUClast</label>
+                <label><input type="checkbox" name="metric_auctau" /> AUCtau</label>
+                <label><input type="checkbox" name="metric_aumclast" /> AUMClast</label>
+              </div>
+            </div>
+            <div class="param-group">
+              <h4>Terminal phase</h4>
+              <div class="param-group-grid">
+                <label><input type="checkbox" name="metric_lambda_z" checked /> lambda_z</label>
+                <label><input type="checkbox" name="metric_half_life" checked /> Half-life</label>
+                <label><input type="checkbox" name="metric_aucinf_obs" /> AUCinf (obs)</label>
+                <label><input type="checkbox" name="metric_aucinf_pred" /> AUCinf (pred)</label>
+                <label><input type="checkbox" name="metric_pct_auc_extrapolated" /> % AUC extrapolated</label>
+                <label><input type="checkbox" name="metric_terminal_span" /> Terminal span</label>
+                <label><input type="checkbox" name="metric_number_terminal_half_lives" /> N terminal half-lives</label>
+              </div>
+            </div>
+            <div class="param-group">
+              <h4>Clearance &amp; volume</h4>
+              <div class="param-group-grid">
+                <label><input type="checkbox" name="metric_cl" /> CL</label>
+                <label><input type="checkbox" name="metric_vz" /> Vz</label>
+                <label><input type="checkbox" name="metric_cl_f" /> CL/F</label>
+                <label><input type="checkbox" name="metric_vz_f" /> Vz/F</label>
+                <label><input type="checkbox" name="metric_mrt_inf" /> MRTinf</label>
+                <label><input type="checkbox" name="metric_vss" /> Vss</label>
+                <label><input type="checkbox" name="metric_mrt_system" /> MRT (system)</label>
+              </div>
+            </div>
+            <div class="param-group">
+              <h4>Steady-state</h4>
+              <div class="param-group-grid">
+                <label><input type="checkbox" name="metric_cavgss" /> Cavg,ss</label>
+                <label><input type="checkbox" name="metric_fluctuation_pct" /> Fluctuation %</label>
+                <label><input type="checkbox" name="metric_swing_pct" /> Swing %</label>
+                <label><input type="checkbox" name="metric_peak_trough_ratio" /> Peak/trough ratio</label>
+                <label><input type="checkbox" name="metric_racc_auc" /> Racc (AUC)</label>
+              </div>
+            </div>
+            <div class="param-group">
+              <h4>Dose-normalized</h4>
+              <div class="param-group-grid">
+                <label><input type="checkbox" name="metric_cmax_dose_normalized" /> Cmax (dose-norm)</label>
+                <label><input type="checkbox" name="metric_auclast_dose_normalized" /> AUClast (dose-norm)</label>
+              </div>
+            </div>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Options</legend>
+          <label>Engine
+            <select name="engine">
+              <option value="tensor">tensor</option>
+              <option value="reference">reference</option>
+            </select>
+          </label>
+          <label>BLQ method
+            <select name="blq_method">
+              <option value="conventional">conventional</option>
+              <option value="censored_lognormal">censored_lognormal</option>
+            </select>
+          </label>
+        </fieldset>
+        <details id="an-terminal" class="an-terminal" open>
+          <summary>Terminal-phase selection <span id="an-terminal-status" class="badge" hidden></span></summary>
+        <fieldset>
+          <legend>Terminal-phase (lambda_z / kel) selection</legend>
+          <p class="muted small fieldset-note">These rules decide which points feed the half-life regression.
+            <a href="#/profiles">Preview their effect on every profile &rarr;</a></p>
+          <label>Minimum points <input type="number" step="1" min="2" name="terminal_min_points" value="3" /></label>
+          <label>Adjusted R2 tolerance <input type="number" step="any" name="terminal_adjusted_r2_tolerance" value="0.0001" /></label>
+          <label>Exclude Tmax and earlier <input type="checkbox" name="terminal_exclude_tmax" /></label>
+          <label>Require decaying (positive) lambda_z <input type="checkbox" name="terminal_require_positive_lambda" checked /></label>
+          <label>Minimum adjusted R2 (optional) <input type="number" step="any" name="terminal_min_adjusted_r2" placeholder="(none)" /></label>
+          <label>Minimum terminal half-lives spanned (optional) <input type="number" step="any" name="terminal_min_half_life_span" placeholder="(none)" /></label>
+          <label>Maximum % AUC extrapolated (optional) <input type="number" step="any" name="terminal_max_auc_extrapolated_pct" placeholder="(none)" /></label>
+          <label>Compatibility
+            <select name="terminal_compatibility">
+              <option value="pknca">pknca</option>
+              <option value="sign-first">sign-first</option>
+            </select>
+          </label>
+        </fieldset>
+        </details>
+      </form>
+      <aside class="an-side">
+        <div class="card">
+          <h3>Run</h3>
+          <button type="button" id="codegen-preview">Run analysis</button>
+          <p id="an-hint" class="muted small">Runs <code>opnca()</code> once with these options and opens the results.</p>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h3>R code</h3>
+            <button type="button" id="codegen-copy" class="ghost">Copy</button>
+          </div>
+          <pre id="codegen-output" aria-live="polite"></pre>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <section id="panel-results" class="tab-panel" hidden>
+    <h2 tabindex="-1">Results</h2>
+    <div id="rs-empty" class="card">
+      <h3>No results yet</h3>
+      <p>Run an analysis to see per-subject parameters, summary statistics and plots here.</p>
+      <button type="button" onclick="window.opncaShowView('codegen')">Go to Analyze</button>
+    </div>
+    <div id="rs-body" hidden>
+      <p id="rs-meta" class="lede"></p>
+      <div id="rs-notes"></div>
+      <div class="tablist" role="tablist" aria-label="Results sections">
+        <button type="button" role="tab" id="rs-tab-params" aria-controls="rs-pane-params" aria-selected="true" data-pane="params">Parameters</button>
+        <button type="button" role="tab" id="rs-tab-summary" aria-controls="rs-pane-summary" aria-selected="false" data-pane="summary">Summary</button>
+        <button type="button" role="tab" id="rs-tab-profiles" aria-controls="rs-pane-profiles" aria-selected="false" data-pane="profiles">Profiles</button>
+        <button type="button" role="tab" id="rs-tab-boxplots" aria-controls="rs-pane-boxplots" aria-selected="false" data-pane="boxplots">Boxplots</button>
+        <label class="rs-group">Group by
+          <select id="rs-group"><option value="">(none)</option></select>
+        </label>
+      </div>
+
+      <div id="rs-pane-params" role="tabpanel" aria-labelledby="rs-tab-params" class="card">
+        <div class="rs-toolbar">
+          <label class="rs-filter">Filter profiles <input type="text" id="rs-filter" placeholder="e.g. cohort-0" /></label>
+          <span class="muted small" id="rs-params-note"></span>
+        </div>
+        <div id="rs-params" class="table-scroll"></div>
+      </div>
+
+      <div id="rs-pane-summary" role="tabpanel" aria-labelledby="rs-tab-summary" class="card" hidden>
+        <p class="muted small">Sample SD (n &minus; 1). Geometric mean and CV% use strictly positive values only.
+          Profiles without a value for a parameter (for example no terminal phase) are not counted in <em>n</em>.</p>
+        <div id="rs-summary" class="table-scroll"></div>
+      </div>
+
+      <div id="rs-pane-profiles" role="tabpanel" aria-labelledby="rs-tab-profiles" class="card" hidden>
+        <div class="rs-toolbar">
+          <div class="segmented" role="group" aria-label="Profile plot type">
+            <button type="button" class="ghost" data-plot="overlay" aria-pressed="true">Overlay</button>
+            <button type="button" class="ghost" data-plot="mean" aria-pressed="false">Mean &plusmn; SD</button>
+            <button type="button" class="ghost" data-plot="grid" aria-pressed="false">Grid</button>
+          </div>
+          <button type="button" class="ghost" id="rs-log" aria-pressed="false">Log scale</button>
+          <span id="rs-grid-pager" class="rs-pager" hidden>
+            <button type="button" class="ghost" id="rs-grid-prev">&larr; Prev</button>
+            <span id="rs-grid-page" class="muted small"></span>
+            <button type="button" class="ghost" id="rs-grid-next">Next &rarr;</button>
+          </span>
+        </div>
+        <div id="rs-profile-chart" class="rs-chart"></div>
+        <p id="rs-profile-note" class="muted small"></p>
+      </div>
+
+      <div id="rs-pane-boxplots" role="tabpanel" aria-labelledby="rs-tab-boxplots" class="card" hidden>
+        <div id="rs-box-picker" class="chip-row" role="group" aria-label="Parameters to plot"></div>
+        <div id="rs-box-chart" class="rs-chart"></div>
+      </div>
+
+      <details id="rs-code-wrap"><summary>R code to reproduce these results</summary>
+        <p class="muted small">The analysis call, then the wide parameter table and the summary statistics shown here, in base R.</p>
+        <div id="rs-code"></div>
+      </details>
+    </div>
+  </section>
+
+  <section id="panel-export" class="tab-panel" hidden>
+    <h2 tabindex="-1">Export</h2>
+    <div id="ex-empty" class="card">
+      <h3>Nothing to export yet</h3>
+      <p>Run an analysis first. Tables, figures and the analysis record all describe a specific run. Morphometry and FIM results also appear here once you have run them.</p>
+      <button type="button" onclick="window.opncaShowView('codegen')">Go to Analyze</button>
+    </div>
+    <div id="ex-adv" class="card" hidden>
+      <h3>Advanced analyses</h3>
+      <p class="muted small">Tables from Morphometry and FIM, as they were last run. Excluded observations were left out.</p>
+      <ul class="ex-list" id="ex-adv-list"></ul>
+    </div>
+    <div id="ex-body" hidden>
+      <p id="ex-stale" class="banner banner-warn" hidden></p>
+      <div class="ex-grid">
+        <div class="card">
+          <h3>Tables</h3>
+          <p class="muted small">CSV files that open in Excel, R, SAS or anything else. Missing values are left blank.</p>
+          <ul class="ex-list">
+            <li>
+              <div><strong>Parameters, wide</strong><span class="muted small" id="ex-wide-info"></span></div>
+              <button type="button" id="ex-wide" class="ghost">Download CSV</button>
+            </li>
+            <li>
+              <div><strong>Parameters, long</strong><span class="muted small" id="ex-long-info"></span></div>
+              <button type="button" id="ex-long" class="ghost">Download CSV</button>
+            </li>
+            <li>
+              <div><strong>Summary statistics</strong><span class="muted small" id="ex-summary-info"></span></div>
+              <button type="button" id="ex-summary" class="ghost">Download CSV</button>
+            </li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Figure</h3>
+          <p class="muted small">Redrawn at publication size from the current results, without excluded observations.</p>
+          <div class="ex-fields">
+            <label>Figure
+              <select id="ex-fig">
+                <option value="profiles">Concentration-time profiles</option>
+                <option value="box">Boxplot of one parameter</option>
+              </select>
+            </label>
+            <label id="ex-fig-metric-wrap" hidden>Parameter <select id="ex-fig-metric"></select></label>
+            <label id="ex-fig-scale-wrap">Axis
+              <select id="ex-fig-scale"><option value="linear">Linear</option><option value="log">Log</option></select>
+            </label>
+            <label>Format
+              <select id="ex-fig-format"><option value="png">PNG</option><option value="svg">SVG</option></select>
+            </label>
+          </div>
+          <button type="button" id="ex-fig-go">Download figure</button>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Analysis record</h3>
+        <p class="muted small">Everything needed to reproduce this run: the settings, the terminal-phase rules, the exclusions and a fingerprint of the data, plus an R script that repeats the analysis on your own copy of the data.</p>
+        <dl class="ex-facts" id="ex-facts"></dl>
+        <div class="ex-actions">
+          <button type="button" id="ex-record">Download record (JSON)</button>
+          <button type="button" id="ex-script" class="ghost">Download script (.R)</button>
+        </div>
+        <div id="ex-code"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="panel-morphometry" class="tab-panel" hidden>
+    <h2 tabindex="-1">Morphometry</h2>
+    <p class="lede">Reconstructs each subject's curve with an uncertainty band and finds what the cohort shares.</p>
+    <form id="morphometry-form" class="column-form tool-form">
+      <div class="card runbar">
+        <button type="submit" id="morphometry-run">Run morphometry</button>
+        <p id="morphometry-exclusions" class="exclusion-note" aria-live="polite"></p>
+      </div>
+    <details class="tool-settings">
+      <summary>Settings <span class="muted small">- the defaults are usually fine</span></summary>
+        <details class="an-columns">
+          <summary>Columns <span class="muted small">- mapped on the Data view</span></summary>
       <fieldset>
-        <legend>Columns</legend>
         <label>Subject ID <select name="id" data-role="id"></select></label>
         <label>Time <select name="time" data-role="time"></select></label>
         <label>Concentration <select name="concentration" data-role="concentration"></select></label>
@@ -182,7 +487,6 @@
         <label>Route <select name="route" data-role="route"></select></label>
       </fieldset>
       <fieldset>
-        <legend>Optional columns</legend>
         <label>Nominal time <select name="nominal_time" data-role="nominal_time"><option value="">(none)</option></select></label>
         <label>Infusion duration <select name="infusion_duration" data-role="infusion_duration"><option value="">(none)</option></select></label>
         <label>LLOQ <select name="lloq" data-role="lloq"><option value="">(none)</option></select></label>
@@ -190,40 +494,77 @@
         <label>Missing <select name="missing" data-role="missing"><option value="">(none)</option></select></label>
         <label>Excluded <select name="excluded" data-role="excluded"><option value="">(none)</option></select></label>
       </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>Assay &amp; smoothing prior <span class="muted small">- how much to trust the assay versus the smoothness prior</span></summary>
       <fieldset>
-        <legend>Assay &amp; smoothing prior</legend>
         <label>Assay CV <input type="number" step="any" min="0" name="assay_cv" value="0.10" /></label>
         <label>Base smoothing penalty <input type="number" step="any" min="0" name="base_smoothing_penalty" value="16.0" /></label>
         <label>Prior smoothing scale <input type="number" step="any" min="0" name="prior_smoothing_scale" value="0.10" /></label>
         <label>Correlation length scale <input type="number" step="any" min="0" name="correlation_length_scale" value="0.20" /></label>
         <label>BLQ penalty weight <input type="number" step="any" min="0" name="blq_penalty_weight" value="1.0" /></label>
       </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>Cohort feature detection <span class="muted small">- when a bump or spike counts as shared by the cohort</span></summary>
       <fieldset>
-        <legend>Cohort feature detection</legend>
         <label>Cohort feature relaxation <input type="number" step="any" min="0" max="1" name="cohort_feature_relaxation" value="0.85" /></label>
         <label>Cohort evidence threshold <input type="number" step="any" min="0" name="cohort_evidence_threshold" value="0.20" /></label>
         <label>Spike Z-score threshold <input type="number" step="any" min="0" name="spike_z_threshold" value="3.5" /></label>
       </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>MCMC &amp; output <span class="muted small">- sampling of the posterior and of the output curve</span></summary>
       <fieldset>
-        <legend>MCMC &amp; output</legend>
         <label>MCMC step size <input type="number" step="any" min="0" name="mcmc_step_size" value="0.12" /></label>
         <label>MCMC draws <input type="number" step="1" min="1" name="mcmc_draws" value="20" /></label>
         <label>Dense points <input type="number" step="1" min="2" name="dense_points" value="100" /></label>
       </fieldset>
+        </details>
+    </details>
+    <details class="tool-settings tool-code">
+      <summary>R code <span class="muted small">- exactly what runs</span></summary>
+      <div class="card-head"><span class="muted small">Copy it into a script to repeat this run.</span>
+        <button type="button" id="morphometry-code-copy" class="ghost">Copy</button></div>
       <pre id="morphometry-code-output" aria-live="polite"></pre>
-      <button type="button" id="morphometry-code-copy">Copy to clipboard</button>
-      <button type="submit">Run morphometry</button>
+    </details>
     </form>
-    <div id="morphometry-profile-selector" class="profile-selector-mount" hidden></div>
-    <div id="morphometry-chart"></div>
-    <div id="morphometry-tables"></div>
-  </main>
+    <p id="morphometry-empty" class="muted empty-line">Run morphometry to see each subject's reconstructed curve and the cohort features.</p>
+    <div id="morphometry-result" hidden>
+      <div id="morphometry-stale" class="banner banner-warn" hidden></div>
+      <div id="morphometry-summary"></div>
+      <div class="card">
+        <div id="morphometry-profile-selector" class="profile-selector-mount" hidden></div>
+        <div id="morphometry-chart" class="rs-chart"></div>
+        <p id="morphometry-chart-note" class="muted small"></p>
+      </div>
+      <div id="morphometry-tables" class="card"></div>
+    </div>
+  </section>
 
-  <main id="panel-fim" class="tab-panel" hidden>
-    <h2 tabindex="-1">FIM Compartmental Analysis</h2>
-    <form id="fim-form" class="column-form">
+  <section id="panel-fim" class="tab-panel" hidden>
+    <h2 tabindex="-1">FIM</h2>
+    <p class="lede">Ranks candidate compartmental structures and turns the winner into starting values for NONMEM, Monolix, Pumas or nlmixr2.</p>
+    <form id="fim-form" class="column-form tool-form">
+      <div class="card runbar">
+        <div class="runbar-choice">
+          <label for="fim-mode-select"><strong>What do you want?</strong></label>
+          <select name="mode" id="fim-mode-select">
+            <option value="cohort">cohort - one structure for the whole study</option>
+            <option value="profile">profile - rank structures for one subject</option>
+            <option value="initial_estimates">initial estimates - starting values from NCA</option>
+          </select>
+        </div>
+        <button type="submit" id="fim-run">Run FIM analysis</button>
+        <p id="fim-mode-help" class="muted small runbar-help"></p>
+        <div id="fim-profile-selector" class="profile-selector-mount" hidden></div>
+        <p id="fim-exclusions" class="exclusion-note" aria-live="polite"></p>
+      </div>
+    <details class="tool-settings">
+      <summary>Settings <span class="muted small">- the defaults are usually fine</span></summary>
+        <details class="an-columns">
+          <summary>Columns <span class="muted small">- mapped on the Data view</span></summary>
       <fieldset>
-        <legend>Columns</legend>
         <label>Subject ID <select name="id" data-role="id"></select></label>
         <label>Time <select name="time" data-role="time"></select></label>
         <label>Concentration <select name="concentration" data-role="concentration"></select></label>
@@ -231,14 +572,15 @@
         <label>Route <select name="route" data-role="route"></select></label>
       </fieldset>
       <fieldset>
-        <legend>Optional columns</legend>
         <label>Infusion duration <select name="infusion_duration" data-role="infusion_duration"><option value="">(none)</option></select></label>
         <label>LLOQ <select name="lloq" data-role="lloq"><option value="">(none)</option></select></label>
         <label>Excluded <select name="excluded_col" data-role="excluded"><option value="">(none)</option></select></label>
         <p class="muted fieldset-note">opnca_fim() has no native excluded-observation concept; when set, excluded rows are dropped from the data before fitting.</p>
       </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>Residual error model <span class="muted small">- how residual scatter is modelled</span></summary>
       <fieldset>
-        <legend>Residual error model</legend>
         <label>Error model
           <select name="error_model">
             <option value="lognormal">lognormal</option>
@@ -252,14 +594,18 @@
         <label>Sigma, proportional <input type="number" step="any" min="0" name="sigma_prop" value="0.0" /></label>
         <p class="muted fieldset-note">Sigma applies under <code>lognormal</code>; the additive/proportional sigmas apply under <code>additive</code>/<code>proportional</code>/<code>combined</code>.</p>
       </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>Candidate search <span class="muted small">- limit the candidates or the optimiser</span></summary>
       <fieldset>
-        <legend>Candidate search</legend>
         <label>Target model (optional) <input type="text" name="target_model" placeholder="(search all candidates)" /></label>
         <label>Max iterations <input type="number" step="1" min="1" name="max_iterations" value="25" /></label>
         <label>Tolerance <input type="number" step="any" min="0" name="tolerance" value="0.0001" /></label>
       </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>Cohort IIV screening (<code>cohort</code> mode) <span class="muted small">- only used in cohort mode</span></summary>
       <fieldset>
-        <legend>Cohort IIV screening (<code>cohort</code> mode)</legend>
         <label>Min. cohort coverage <input type="number" step="any" min="0" max="1" name="min_coverage" value="0.80" /></label>
         <label>Delta-GIC margin <input type="number" step="any" min="0" name="delta_gic" value="2.0" /></label>
         <label>Min. subjects for IIV <input type="number" step="1" min="1" name="iiv_min_subjects" value="6" /></label>
@@ -267,41 +613,54 @@
         <label>Min. I&sup2; % for IIV <input type="number" step="any" min="0" max="100" name="iiv_min_i_squared" value="25.0" /></label>
         <label>Min. practical CV % for IIV <input type="number" step="any" min="0" name="iiv_min_variability" value="10.0" /></label>
       </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>Initial estimates <span class="muted small">- model-code blocks for other tools</span></summary>
       <fieldset>
-        <legend>Initial estimates</legend>
         <label><input type="checkbox" name="export_ie" checked /> Export NONMEM/Monolix/Pumas/nlmixr2 blocks</label>
       </fieldset>
-      <fieldset>
-        <legend>Mode</legend>
-        <label>
-          <select name="mode" id="fim-mode-select">
-            <option value="cohort">cohort</option>
-            <option value="profile">profile</option>
-            <option value="initial_estimates">initial_estimates</option>
-          </select>
-        </label>
-      </fieldset>
-      <div id="fim-profile-selector" class="profile-selector-mount" hidden></div>
+        </details>
+    </details>
+    <details class="tool-settings tool-code">
+      <summary>R code <span class="muted small">- exactly what runs</span></summary>
+      <div class="card-head"><span class="muted small">Copy it into a script to repeat this run.</span>
+        <button type="button" id="fim-code-copy" class="ghost">Copy</button></div>
       <pre id="fim-code-output" aria-live="polite"></pre>
-      <button type="button" id="fim-code-copy">Copy to clipboard</button>
-      <button type="submit">Run FIM analysis</button>
+    </details>
     </form>
-    <div id="fim-chart"></div>
-    <div id="fim-tables"></div>
-  </main>
+    <p id="fim-empty" class="muted empty-line">Run FIM to see which structures your data supports.</p>
+    <div id="fim-result" hidden>
+      <div id="fim-stale" class="banner banner-warn" hidden></div>
+      <div id="fim-summary"></div>
+      <div class="card" id="fim-chart-card"><div id="fim-chart" class="rs-chart"></div><p id="fim-chart-note" class="muted small"></p></div>
+      <div id="fim-tables" class="card"></div>
+    </div>
+  </section>
 
-  <main id="panel-outliers" class="tab-panel" hidden>
+  <section id="panel-outliers" class="tab-panel" hidden>
     <h2 tabindex="-1">Outliers</h2>
-    <p>Runs <code>screen_outliers()</code>. Each tier below can be switched
-      off independently - e.g. a small cohort that can't support Tier 2's
-      3-profile minimum can still run Tier 1/3 screening alone rather than
-      erroring - and the settings each tier actually reads are grouped with
-      it (some, like the point-rule thresholds, are read by more than one
-      tier, so they're called out as shared rather than nested under just
-      one).</p>
-    <form id="outliers-form" class="column-form">
+    <p class="lede">Looks for observations, profiles and values that stand apart from the cohort.
+      Screening only flags: nothing is excluded until you choose to.</p>
+    <form id="outliers-form" class="column-form tool-form">
+      <div class="card runbar">
+        <div class="runbar-choice">
+          <span class="runbar-label" id="ol-tiers-label"><strong>Tiers to run</strong></span>
+          <div class="chip-row" role="group" aria-labelledby="ol-tiers-label">
+          <label class="chip-toggle" title="Single observations that break a rule (z-score, MAD, IQR, Dixon, Grubbs, curvature)"><input type="checkbox" name="run_observation" checked /> <span>1 Points</span></label>
+          <label class="chip-toggle" title="Whole profiles whose shape differs from the cohort (needs 3 or more profiles)"><input type="checkbox" name="run_trajectory" checked /> <span>2 Profiles</span></label>
+          <label class="chip-toggle" title="Extreme scalar values such as Cmax or AUClast"><input type="checkbox" name="run_metric" checked /> <span>3 Parameters</span></label>
+          <label class="chip-toggle" title="How much each sample point moves the result"><input type="checkbox" name="loto_sensitivity" checked /> <span>4 Leave one time out</span></label>
+          <label class="chip-toggle" title="How much each profile moves the cohort mean"><input type="checkbox" name="bias_sensitivity" checked /> <span>5 Cohort bias</span></label>
+          </div>
+        </div>
+        <button type="submit" id="outliers-run">Screen for outliers</button>
+        <p id="outliers-exclusions" class="exclusion-note" aria-live="polite"></p>
+      </div>
+    <details class="tool-settings">
+      <summary>Settings <span class="muted small">- the defaults are usually fine</span></summary>
+        <details class="an-columns">
+          <summary>Columns <span class="muted small">- mapped on the Data view</span></summary>
       <fieldset>
-        <legend>Columns</legend>
         <label>Subject ID <select name="id" data-role="id"></select></label>
         <label>Time <select name="time" data-role="time"></select></label>
         <label>Concentration <select name="concentration" data-role="concentration"></select></label>
@@ -309,22 +668,15 @@
         <label>Route <select name="route" data-role="route"></select></label>
       </fieldset>
       <fieldset>
-        <legend>BLQ / missing / excluded (optional)</legend>
         <label>LLOQ <select name="lloq_col" data-role="lloq"><option value="">(none)</option></select></label>
         <label>BLQ <select name="blq_col" data-role="blq"><option value="">(none)</option></select></label>
         <label>Missing <select name="missing_col" data-role="missing"><option value="">(none)</option></select></label>
         <label>Excluded <select name="excluded_col" data-role="excluded"><option value="">(none)</option></select></label>
       </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>Point-rule thresholds (Tiers 1 &amp; 3) <span class="muted small">- which rules flag a point</span></summary>
       <fieldset>
-        <legend>Tiers to run</legend>
-        <label><input type="checkbox" name="run_observation" checked /> Tier 1 - Observation-level point rules</label>
-        <label><input type="checkbox" name="run_trajectory" checked /> Tier 2 - Trajectory-level (whole-profile)</label>
-        <label><input type="checkbox" name="run_metric" checked /> Tier 3 - Scalar metric outliers</label>
-        <label><input type="checkbox" name="loto_sensitivity" checked /> Tier 4 - LOTO (leave-one-time-out) sensitivity</label>
-        <label><input type="checkbox" name="bias_sensitivity" checked /> Tier 5 - Cohort mean bias sensitivity</label>
-      </fieldset>
-      <fieldset>
-        <legend>Point-rule thresholds (Tiers 1 &amp; 3)</legend>
         <label>Scale
           <select name="scale">
             <option value="identity">identity</option>
@@ -339,19 +691,21 @@
         <label>Max curvature (KineticCurvature) <input type="number" step="any" min="0" name="max_curvature" value="50.0" placeholder="(disabled)" /></label>
         <p class="muted fieldset-note">Clear any threshold to disable just that one rule everywhere it's used, rather than a whole tier. Scale also applies to Tier 2.</p>
       </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>Trajectory tuning (Tier 2 only) <span class="muted small">- shape comparison across profiles</span></summary>
       <fieldset class="tier-fieldset" data-tier-toggle="run_trajectory">
-        <legend>Trajectory tuning (Tier 2 only)</legend>
         <label>Trajectory quantile <input type="number" step="any" min="0" max="1" name="trajectory_quantile" value="0.90" /></label>
         <p class="muted fieldset-note">Regularized Mahalanobis distance across whole profiles; requires at least 3 profiles.</p>
       </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>Parameters and engine <span class="muted small">- used by tiers 3, 4 and 5</span></summary>
       <fieldset>
-        <legend>Metrics (Tiers 3, 4 &amp; 5)</legend>
         <label><input type="checkbox" name="metric_auclast" value="auclast" checked /> AUClast</label>
         <label><input type="checkbox" name="metric_cmax" value="cmax" checked /> Cmax</label>
         <label><input type="checkbox" name="metric_tmax" value="tmax" /> Tmax</label>
-      </fieldset>
-      <fieldset>
-        <legend>Engine</legend>
+            
         <label>Engine
           <select name="engine">
             <option value="tensor">tensor</option>
@@ -359,40 +713,96 @@
           </select>
         </label>
       </fieldset>
+        </details>
+    </details>
+    <details class="tool-settings tool-code">
+      <summary>R code <span class="muted small">- exactly what runs</span></summary>
+      <div class="card-head"><span class="muted small">Copy it into a script to repeat this run.</span>
+        <button type="button" id="outliers-code-copy" class="ghost">Copy</button></div>
       <pre id="outliers-code-output" aria-live="polite"></pre>
-      <button type="button" id="outliers-code-copy">Copy to clipboard</button>
-      <button type="submit">Screen for outliers</button>
+    </details>
     </form>
-    <div id="outliers-summary" class="muted"></div>
-    <div id="outliers-apply-section" hidden>
-      <h3>Apply to dataset</h3>
-      <p class="muted">Marks flagged rows in a shared <code>OPNCA_EXCLUDED</code> column on the
-        loaded dataset, which the NCA, Morphometry, and FIM tabs' own "Excluded" column picker
-        already auto-selects - so a screening result here can actually change what those tabs compute,
-        not just be read on its own.</p>
-      <button type="button" id="outliers-apply-observation">Exclude Tier 1 triggers</button>
-      <button type="button" id="outliers-apply-trajectory">Exclude Tier 2 flagged profiles</button>
-      <button type="button" id="outliers-apply-metric">Exclude Tier 3 flagged profiles</button>
-      <button type="button" id="outliers-clear-exclusions">Clear all applied exclusions</button>
-      <div id="outliers-apply-status" class="muted"></div>
+    <p id="outliers-empty" class="muted empty-line">Run the screening to see what stands out.</p>
+    <div id="outliers-result" hidden>
+      <div class="ol-tiers">
+        <div class="card ol-tier" id="ol-tier-1">
+          <h3>1 · Points</h3>
+          <p class="ol-count"><strong id="ol-count-1">0</strong> <span>points flagged</span></p>
+          <button type="button" id="outliers-apply-observation" class="ghost">Exclude these points</button>
+        </div>
+        <div class="card ol-tier" id="ol-tier-2">
+          <h3>2 · Profiles</h3>
+          <p class="ol-count"><strong id="ol-count-2">0</strong> <span>profiles flagged</span></p>
+          <button type="button" id="outliers-apply-trajectory" class="ghost">Exclude these profiles</button>
+        </div>
+        <div class="card ol-tier" id="ol-tier-3">
+          <h3>3 · Parameters</h3>
+          <p class="ol-count"><strong id="ol-count-3">0</strong> <span>profiles with an extreme value</span></p>
+          <button type="button" id="outliers-apply-metric" class="ghost">Exclude these profiles</button>
+        </div>
+        <div class="card ol-tier" id="ol-tier-4">
+          <h3>4 · Leave one time out</h3>
+          <p class="ol-count"><strong id="ol-count-4">0</strong> <span>influence rows</span></p>
+          <p class="muted small">Informational.</p>
+        </div>
+        <div class="card ol-tier" id="ol-tier-5">
+          <h3>5 · Cohort bias</h3>
+          <p class="ol-count"><strong id="ol-count-5">0</strong> <span>sensitivity rows</span></p>
+          <p class="muted small">Informational.</p>
+        </div>
+      </div>
+      <div class="card ol-review" id="ol-review">
+        <div class="card-head">
+          <h3>Review by profile</h3>
+          <span class="muted small">Tick the points to exclude, untick to keep or restore, then apply.</span>
+          <button type="button" id="outliers-clear-exclusions" class="ghost small-button">Restore all exclusions</button>
+        </div>
+        <div id="outliers-profile-selector" class="profile-selector-mount"></div>
+        <div class="ol-review-grid">
+          <div>
+            <div id="outliers-chart" class="rs-chart"></div>
+            <p class="muted small">Red crosses are flagged points. Grey crosses are excluded. Click a point to tick or untick it.</p>
+          </div>
+          <div>
+            <div id="ol-profile-flags" class="ol-profile-flags"></div>
+            <div id="ol-points" class="table-scroll"></div>
+            <div class="ol-review-actions">
+              <span id="ol-pending" class="muted small" aria-live="polite"></span>
+              <button type="button" id="ol-apply-selection">Apply changes</button>
+              <button type="button" id="ol-reset-selection" class="ghost">Reset</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="outliers-tables" class="card"></div>
     </div>
-    <div id="outliers-profile-selector" class="profile-selector-mount" hidden></div>
-    <div id="outliers-chart"></div>
-    <div id="outliers-tables"></div>
-  </main>
+  </section>
 
-  <noscript>This app needs JavaScript enabled to run.</noscript>
+        <noscript>This app needs JavaScript enabled to run.</noscript>
+      </main>
+    </div>
+  </div>
 
   <script src="api.js"></script>
-  <script src="tabs.js"></script>
+  <script src="shell.js"></script>
+  <script src="code-block.js"></script>
+  <script src="data-view.js"></script>
   <script src="profile-selector.js"></script>
   <script src="table-render.js"></script>
   <script src="r-code.js"></script>
-  <script src="profiles.js"></script>
+  <script src="plot-theme.js"></script>
+  <script src="intent.js"></script>
+  <script src="profile-viewer.js"></script>
   <script src="codegen.js"></script>
+  <script src="stats.js"></script>
+  <script src="results-view.js"></script>
+  <script src="export-view.js"></script>
+  <script src="subject-strip.js"></script>
+  <script src="exclusion-note.js"></script>
+  <script src="fim-compare.js"></script>
   <script src="morphometry.js"></script>
   <script src="fim.js"></script>
   <script src="outliers.js"></script>
-  <script src="app.js"></script>
+  <script src="help.js"></script>
 </body>
 </html>

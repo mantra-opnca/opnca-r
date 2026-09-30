@@ -63,13 +63,43 @@
   )
 }
 
+# A stable fingerprint of the loaded data (row/column counts and an MD5 of its
+# canonical CSV form), recorded in the analysis record so a result can be tied
+# to the exact data it came from. The app's own OPNCA_* bookkeeping columns are
+# included: they change what the analysis sees.
+.opnca_app_fingerprint <- function(data) {
+  path <- tempfile(fileext = ".csv")
+  on.exit(unlink(path), add = TRUE)
+  utils::write.csv(data, path, row.names = FALSE, na = "")
+  list(
+    n_rows = nrow(data),
+    n_columns = ncol(data),
+    md5 = unname(as.character(tools::md5sum(path)))
+  )
+}
+
+.opnca_route_dataset_fingerprint <- function(request, response, port, dataset_env) {
+  .opnca_route_validate_host(request, port)
+  missing_dataset <- .opnca_app_require_dataset(dataset_env)
+  if (!is.null(missing_dataset)) {
+    response$status <- 404L
+    return(missing_dataset)
+  }
+  .opnca_ok_envelope(c(
+    list(source_label = dataset_env$source_label),
+    .opnca_app_fingerprint(dataset_env$data)
+  ))
+}
+
 .opnca_app_schema <- function(data) {
   # `as.list()` matters here: jsonlite drops names from a plain atomic
   # vector when serializing (producing a bare JSON array), but keeps them
   # for a list (producing a column-name-keyed JSON object) - the frontend
   # looks up a column's type by name (`schema.types[col]`).
   list(
-    columns = names(data),
+    # I(): with auto_unbox, a one-column dataset would otherwise serialize
+    # `columns` as a bare string, not a one-element array.
+    columns = I(names(data)),
     types = as.list(vapply(data, function(col) class(col)[1], character(1))),
     n_rows = nrow(data)
   )
@@ -117,7 +147,7 @@
 
 # Build the [id, time, concentration(, dose, route)] tidy records
 # `/dataset/profiles` returns, from a caller-supplied column mapping.
-.opnca_app_profile_records <- function(data, id_col, time_col, conc_col, dose_col = NULL, route_col = NULL) {
+.opnca_app_profile_records <- function(data, id_col, time_col, conc_col, dose_col = NULL, route_col = NULL, excluded_col = NULL) {
   out <- data.frame(
     id = as.character(data[[id_col]]),
     time = as.double(data[[time_col]]),
@@ -129,6 +159,9 @@
   }
   if (!is.null(route_col) && route_col %in% names(data)) {
     out$route <- as.character(data[[route_col]])
+  }
+  if (!is.null(excluded_col) && excluded_col %in% names(data)) {
+    out$excluded <- as.logical(data[[excluded_col]]) %in% TRUE
   }
   out
 }
@@ -190,20 +223,13 @@
   engine <- body$engine %||% "tensor"
   blq_method <- body$blq_method %||% "conventional"
 
-  terminal_body <- body$terminal %||% list()
-  terminal_args <- .opnca_app_merge_args(.opnca_app_terminal_rule_defaults(), terminal_body)
-  for (key in c("min_adjusted_r2", "min_half_life_span", "max_auc_extrapolated_pct")) {
-    value <- terminal_body[[key]]
-    terminal_args[[key]] <- if (is.null(value) || (is.character(value) && !nzchar(value))) NULL else as.double(value)
-  }
-
   fit <- opnca(
     data,
     id = col_args$id, time = col_args$time, concentration = col_args$concentration,
     dose = col_args$dose, route = col_args$route,
     excluded = if (is.null(excluded_col) || !nzchar(excluded_col)) NULL else excluded_col,
     metrics = metrics, engine = engine, model = blq_model(blq_method),
-    terminal = do.call(terminal_rules, terminal_args)
+    terminal = .opnca_app_build_terminal_rules(body$terminal)
   )
   # `as.data.frame(fit)` carries ~40 provenance columns, most blank for an
   # ordinary observed-only result - the app's preview table shows just the
@@ -212,12 +238,376 @@
   as.data.frame(fit)[, c("profile_id", "metric", "estimand", "value", "unit", "status")]
 }
 
+# Builds an opnca_terminal_rules object from the (possibly partial) JSON
+# `terminal` block the NCA and Profiles views send. The three optional numeric
+# filters have no meaningful default to merge against, so "absent" and
+# "blank" both mean NULL (filter off).
+.opnca_app_build_terminal_rules <- function(terminal_body) {
+  terminal_body <- terminal_body %||% list()
+  terminal_args <- .opnca_app_merge_args(.opnca_app_terminal_rule_defaults(), terminal_body)
+  for (key in c("min_adjusted_r2", "min_half_life_span", "max_auc_extrapolated_pct")) {
+    value <- terminal_body[[key]]
+    terminal_args[[key]] <- if (is.null(value) || (is.character(value) && !nzchar(value))) NULL else as.double(value)
+  }
+  do.call(terminal_rules, terminal_args)
+}
+
+# Why a candidate terminal window fails the user's rules, as a comma-joined
+# string ("" when it passes). Covers the rules that can be judged from one
+# candidate's own numbers; max_auc_extrapolated_pct needs the AUC and is left
+# to opnca() itself (a window it rejects simply shows as not selected).
+.opnca_app_candidate_rejections <- function(cand, terminal, t_last) {
+  vapply(seq_len(nrow(cand)), function(i) {
+    why <- character()
+    lz <- cand$lambda_z[i]
+    if (cand$n[i] < terminal$min_points) {
+      why <- c(why, "min_points")
+    }
+    if (isTRUE(terminal$require_positive_lambda) && !isTRUE(lz > 0)) {
+      why <- c(why, "require_positive_lambda")
+    }
+    if (!is.null(terminal$min_adjusted_r2) && isTRUE(cand$adjusted_r2[i] < terminal$min_adjusted_r2)) {
+      why <- c(why, "min_adjusted_r2")
+    }
+    if (!is.null(terminal$min_half_life_span) && isTRUE(lz > 0) && is.finite(t_last) &&
+      (t_last - cand$start_time[i]) * lz / log(2) < terminal$min_half_life_span) {
+      why <- c(why, "min_half_life_span")
+    }
+    paste(why, collapse = ", ")
+  }, character(1))
+}
+
+# One profile's terminal-phase picture. `results` is the long-format opnca()
+# result, `cand` the terminal_candidates() frontier (both for all profiles in
+# the call). Returns the compact summary the profile list needs, plus - when
+# `detail` - the observed points (flagged eligible / used in the fit), the
+# fitted line, and the candidate table.
+#
+# The engine's own result stays authoritative: the selected window is found
+# by matching the candidate whose lambda_z equals the one opnca() reported,
+# then re-checked (same number of points, same slope) before a line is
+# drawn. If the check fails the profile reports why and draws no line rather
+# than a wrong one - terminal_candidates() always comes from the reference
+# engine, so an engine or BLQ method that selects differently can disagree.
+.opnca_app_terminal_profile <- function(pid, times, conc, excluded, results, cand, terminal, detail) {
+  metric_row <- function(metric) {
+    rows <- results[results$profile_id == pid & results$metric == metric & results$estimand == "observed_only", , drop = FALSE]
+    if (nrow(rows) == 0L) NULL else rows[1L, , drop = FALSE]
+  }
+  metric_value <- function(metric) {
+    row <- metric_row(metric)
+    if (is.null(row) || !is.finite(row$value)) NA_real_ else as.double(row$value)
+  }
+
+  lambda_row <- metric_row("lambda_z")
+  status <- if (is.null(lambda_row)) "missing" else as.character(lambda_row$status)
+  lambda_z <- metric_value("lambda_z")
+
+  ord <- order(times)
+  times <- times[ord]
+  conc <- conc[ord]
+  excluded <- excluded[ord]
+  # Excluded observations stay in the returned points (so the plot can show
+  # them struck out) but take no part in the fit: never eligible, and not
+  # considered when locating Cmax for `exclude_tmax`.
+  eligible <- is.finite(times) & is.finite(conc) & conc > 0 & !excluded
+  if (isTRUE(terminal$exclude_tmax) && any(is.finite(conc) & !excluded)) {
+    tmax <- times[which.max(ifelse(is.finite(conc) & !excluded, conc, -Inf))]
+    eligible <- eligible & times > tmax
+  }
+  t_last <- if (any(eligible)) max(times[eligible]) else NA_real_
+
+  cp <- cand[cand$profile_id == pid, , drop = FALSE]
+  cp <- cp[order(cp$start_time), c("start_time", "n", "lambda_z", "r2", "adjusted_r2"), drop = FALSE]
+  cp$half_life <- log(2) / cp$lambda_z
+  cp$rejected_by <- .opnca_app_candidate_rejections(cp, terminal, t_last)
+
+  selected <- NULL
+  used <- rep(FALSE, length(times))
+  reason <- NULL
+  hit <- integer()
+  if (is.finite(lambda_z) && nrow(cp) > 0L) {
+    close <- which(abs(cp$lambda_z - lambda_z) <= 1e-6 * max(1, abs(lambda_z)))
+    if (length(close) > 0L) {
+      hit <- close[which.max(cp$n[close])]
+      used <- eligible & times >= cp$start_time[hit] - 1e-9
+      if (sum(used) == cp$n[hit]) {
+        x <- times[used]
+        y <- log(conc[used])
+        slope <- sum((x - mean(x)) * (y - mean(y))) / sum((x - mean(x))^2)
+        intercept <- mean(y) - slope * mean(x)
+        if (abs(-slope - lambda_z) <= 1e-4 * max(1, abs(lambda_z))) {
+          selected <- list(
+            start_time = cp$start_time[hit], end_time = max(x), n = cp$n[hit],
+            slope = slope, intercept = intercept,
+            r2 = cp$r2[hit], adjusted_r2 = cp$adjusted_r2[hit]
+          )
+        }
+      }
+      if (is.null(selected)) {
+        used <- rep(FALSE, length(times))
+        hit <- integer()
+        reason <- "The engine's selected window could not be reconstructed from the candidate table, so no line is drawn."
+      }
+    } else {
+      reason <- "The engine's selected window is not among the candidate windows, so no line is drawn."
+    }
+  } else if (nrow(cp) == 0L) {
+    reason <- "Not enough eligible positive concentrations to fit a terminal phase."
+  } else if (all(nzchar(cp$rejected_by))) {
+    reason <- paste0(
+      "Every candidate window was rejected by: ",
+      paste(unique(unlist(strsplit(cp$rejected_by, ", ", fixed = TRUE))), collapse = ", "), "."
+    )
+  } else {
+    reason <- paste0("No terminal phase was selected (opnca() reported status '", status, "').")
+  }
+  cp$selected <- seq_len(nrow(cp)) %in% hit
+  if (all(excluded)) {
+    reason <- "Every observation of this profile is excluded."
+  }
+
+  out <- list(
+    profile_id = pid,
+    status = status,
+    lambda_z = lambda_z,
+    half_life = metric_value("half_life"),
+    terminal_span = metric_value("terminal_span"),
+    pct_auc_extrapolated = metric_value("pct_auc_extrapolated"),
+    n = if (is.null(selected)) NULL else selected$n,
+    adjusted_r2 = if (is.null(selected)) NULL else selected$adjusted_r2,
+    start_time = if (is.null(selected)) NULL else selected$start_time,
+    reason = reason
+  )
+  if (detail) {
+    out$selected <- selected
+    out$points <- data.frame(
+      time = times, concentration = conc, excluded = excluded, eligible = eligible, used = used
+    )
+    out$candidates <- cp
+  }
+  out
+}
+
+# The terminal-phase picture for one profile (`profile_id` given: full detail)
+# or every profile (compact summaries). Rows flagged in the `excluded` column
+# are dropped first, so the diagnostic matches what an analysis that excludes
+# them would fit. Exactly one opnca() call plus one terminal_candidates()
+# call, whatever the number of profiles.
+.opnca_app_terminal_fit <- function(data, body) {
+  body <- body %||% list()
+
+  col_args <- .opnca_app_merge_args(.opnca_app_calculate_column_defaults(), body)
+  excluded_col <- body$excluded
+  if (!is.null(excluded_col) && !nzchar(excluded_col)) {
+    excluded_col <- NULL
+  }
+  missing_cols <- .opnca_app_missing_columns(data, c(unlist(col_args, use.names = FALSE), excluded_col))
+  if (length(missing_cols) > 0) {
+    stop(paste0("Column(s) not found in the loaded dataset: ", paste(missing_cols, collapse = ", ")), call. = FALSE)
+  }
+
+  profile_id <- body$profile_id
+  detail <- !is.null(profile_id) && nzchar(profile_id)
+  if (detail) {
+    data <- data[as.character(data[[col_args$id]]) == profile_id, , drop = FALSE]
+    if (nrow(data) == 0L) {
+      stop(paste0("Profile '", profile_id, "' has no rows to fit."), call. = FALSE)
+    }
+  }
+  # Excluded rows are withheld from the engine (which is what an analysis
+  # using the same excluded column does) but kept for display.
+  is_excluded <- if (is.null(excluded_col)) rep(FALSE, nrow(data)) else as.logical(data[[excluded_col]]) %in% TRUE
+  full_data <- data
+  data <- data[!is_excluded, , drop = FALSE]
+  if (nrow(data) == 0L) {
+    stop("Every row of the selection is excluded.", call. = FALSE)
+  }
+
+  terminal <- .opnca_app_build_terminal_rules(body$terminal)
+  fit <- opnca(
+    data,
+    id = col_args$id, time = col_args$time, concentration = col_args$concentration,
+    dose = col_args$dose, route = col_args$route,
+    metrics = c("lambda_z", "half_life", "terminal_span", "pct_auc_extrapolated"),
+    engine = body$engine %||% "tensor",
+    model = blq_model(body$blq_method %||% "conventional"),
+    terminal = terminal
+  )
+  results <- as.data.frame(fit)
+  cand <- terminal_candidates(fit)
+
+  ids <- as.character(full_data[[col_args$id]])
+  times <- as.double(full_data[[col_args$time]])
+  conc <- as.double(full_data[[col_args$concentration]])
+  profiles <- lapply(unique(ids), function(pid) {
+    rows <- ids == pid
+    .opnca_app_terminal_profile(pid, times[rows], conc[rows], is_excluded[rows], results, cand, terminal, detail)
+  })
+  list(profiles = profiles)
+}
+
+# "a, b, c and 4 more" for a finding's profile list.
+.opnca_app_qc_ids <- function(ids, max_shown = 5L) {
+  ids <- unique(as.character(ids))
+  shown <- paste(utils::head(ids, max_shown), collapse = ", ")
+  if (length(ids) > max_shown) {
+    shown <- paste0(shown, " and ", length(ids) - max_shown, " more")
+  }
+  shown
+}
+
+# Pre-analysis data checks behind the Data view's "Data checks" card. Pure
+# inspection - nothing is transformed and no engine call is made. Findings
+# carry a severity: "error" means opnca() cannot give a meaningful answer for
+# the data as mapped (the UI blocks running the analysis), "warning" means it
+# will run but a result may be missing or suspect, "info" is context.
+.opnca_app_qc <- function(data, id, time, concentration, dose = NULL, route = NULL, excluded = NULL) {
+  findings <- list()
+  add <- function(severity, code, message, profiles = NULL) {
+    findings[[length(findings) + 1L]] <<- list(
+      severity = severity, code = code, message = message,
+      profiles = if (is.null(profiles)) NULL else utils::head(unique(as.character(profiles)), 20L)
+    )
+  }
+  not_number <- function(raw, num) {
+    is.na(num) & !is.na(raw) & nzchar(trimws(as.character(raw)))
+  }
+
+  ids <- as.character(data[[id]])
+  raw_time <- data[[time]]
+  raw_conc <- data[[concentration]]
+  t_num <- suppressWarnings(as.numeric(raw_time))
+  c_num <- suppressWarnings(as.numeric(raw_conc))
+
+  bad_time <- not_number(raw_time, t_num)
+  if (any(bad_time)) {
+    add("error", "time_not_numeric", paste0(
+      sum(bad_time), " time value(s) are not numbers (e.g. '", as.character(raw_time[which(bad_time)[1]]),
+      "'). Time must be elapsed time in a single unit, not a clock time."
+    ))
+  }
+  if (any(is.na(t_num) & !bad_time)) {
+    add("error", "time_missing", paste0(sum(is.na(t_num) & !bad_time), " row(s) have no time value."),
+      ids[is.na(t_num) & !bad_time])
+  }
+  bad_conc <- not_number(raw_conc, c_num)
+  if (any(bad_conc)) {
+    add("warning", "conc_not_numeric", paste0(
+      sum(bad_conc), " concentration value(s) are not numbers (e.g. '", as.character(raw_conc[which(bad_conc)[1]]),
+      "') and will be treated as missing. Below-quantification results need an LLOQ or BLQ column to be handled explicitly."
+    ), ids[bad_conc])
+  }
+  if (any(is.na(c_num) & !bad_conc)) {
+    add("warning", "conc_missing", paste0(sum(is.na(c_num) & !bad_conc), " row(s) have a missing concentration."),
+      ids[is.na(c_num) & !bad_conc])
+  }
+  if (any(c_num < 0, na.rm = TRUE)) {
+    add("error", "conc_negative", paste0(sum(c_num < 0, na.rm = TRUE), " negative concentration(s)."), ids[which(c_num < 0)])
+  }
+
+  by_id <- split(seq_along(ids), ids)
+  usable <- vapply(by_id, function(i) sum(is.finite(t_num[i]) & is.finite(c_num[i]) & c_num[i] > 0), integer(1))
+  none <- names(by_id)[usable == 0L]
+  few <- setdiff(names(by_id)[usable < 3L], none)
+  if (length(none) > 0L) {
+    add("warning", "no_positive_conc", paste0(
+      length(none), " profile(s) have no positive concentration, so no exposure can be calculated: ",
+      .opnca_app_qc_ids(none), "."
+    ), none)
+  }
+  if (length(few) > 0L) {
+    add("warning", "too_few_points", paste0(
+      length(few), " profile(s) have fewer than three positive concentrations, so no terminal phase (half-life) is possible: ",
+      .opnca_app_qc_ids(few), "."
+    ), few)
+  }
+
+  dup <- duplicated(data.frame(id = ids, time = t_num, stringsAsFactors = FALSE)) & is.finite(t_num)
+  if (any(dup)) {
+    add("warning", "duplicate_times", paste0(
+      sum(dup), " row(s) repeat a time already present in the same profile: ", .opnca_app_qc_ids(ids[dup]), "."
+    ), ids[dup])
+  }
+  unsorted <- names(by_id)[vapply(by_id, function(i) is.unsorted(t_num[i], na.rm = TRUE), logical(1))]
+  if (length(unsorted) > 0L) {
+    add("info", "time_not_sorted", paste0(
+      length(unsorted), " profile(s) are not in time order in the file; they are sorted before analysis: ",
+      .opnca_app_qc_ids(unsorted), "."
+    ), unsorted)
+  }
+
+  if (!is.null(dose)) {
+    d_num <- suppressWarnings(as.numeric(data[[dose]]))
+    if (any(is.na(d_num) | d_num <= 0)) {
+      add("warning", "dose_invalid", paste0(
+        sum(is.na(d_num) | d_num <= 0), " row(s) have a missing or non-positive dose; dose-based parameters (clearance, volume) will be unavailable for those profiles."
+      ), ids[is.na(d_num) | d_num <= 0])
+    }
+    varying <- names(by_id)[vapply(by_id, function(i) length(unique(d_num[i][is.finite(d_num[i])])) > 1L, logical(1))]
+    if (length(varying) > 0L) {
+      add("warning", "dose_varies", paste0(
+        length(varying), " profile(s) have more than one dose value: ", .opnca_app_qc_ids(varying), "."
+      ), varying)
+    }
+  }
+  if (!is.null(route)) {
+    r <- as.character(data[[route]])
+    if (any(is.na(r) | !nzchar(trimws(r)))) {
+      add("warning", "route_missing", paste0(sum(is.na(r) | !nzchar(trimws(r))), " row(s) have no route."), ids[is.na(r) | !nzchar(trimws(r))])
+    }
+  }
+  if (!is.null(excluded)) {
+    n_excl <- sum(as.logical(data[[excluded]]) %in% TRUE)
+    if (n_excl > 0L) {
+      add("info", "rows_excluded", paste0(n_excl, " row(s) are flagged as excluded and are left out of the analysis."))
+    }
+  }
+  if (length(by_id) == 1L) {
+    add("info", "single_profile", "The dataset has a single profile; summary statistics need several.")
+  }
+
+  # Sparse designs (a handful of samples per subject) cannot support a
+  # terminal phase at all; say so once instead of leaving it to look like a
+  # per-profile failure.
+  n_capable <- sum(usable >= 3L)
+  if (length(by_id) > 0L && n_capable == 0L) {
+    add("info", "sparse_sampling", paste0(
+      "No profile has three or more positive concentrations, so a terminal phase (half-life, AUCinf and the ",
+      "parameters that depend on them) cannot be estimated. Exposure parameters such as Cmax and AUClast are unaffected."
+    ))
+  }
+
+  counts <- lengths(by_id)
+  list(
+    summary = list(
+      n_terminal_capable = n_capable,
+      n_rows = nrow(data),
+      n_subjects = length(by_id),
+      obs_min = if (length(counts)) min(counts) else NA_integer_,
+      obs_median = if (length(counts)) .opnca_app_median(counts) else NA_real_,
+      obs_max = if (length(counts)) max(counts) else NA_integer_,
+      time_min = if (any(is.finite(t_num))) min(t_num, na.rm = TRUE) else NA_real_,
+      time_max = if (any(is.finite(t_num))) max(t_num, na.rm = TRUE) else NA_real_,
+      n_missing_concentration = sum(is.na(c_num))
+    ),
+    findings = findings
+  )
+}
+
+# median() without importing stats (which the package does not declare).
+.opnca_app_median <- function(x) {
+  x <- sort(x)
+  n <- length(x)
+  if (n %% 2L == 1L) x[(n + 1L) %/% 2L] else mean(x[n / 2L + 0:1])
+}
+
 .opnca_app_fim_defaults <- function() {
   list(
     id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "DOSE", route = "ROUTE",
     infusion_duration = NULL, lloq = NULL, excluded_col = NULL,
     mode = "cohort", error_model = "lognormal", sigma = 0.10, sigma_add = 0.0, sigma_prop = 0.0,
-    target_model = NULL, max_iterations = 25L, tolerance = 1e-4, min_coverage = 0.80, delta_gic = 2.0,
+    target_model = NULL, top_k = 0L, max_iterations = 25L, tolerance = 1e-4, min_coverage = 0.80, delta_gic = 2.0,
     iiv_min_subjects = 6L, iiv_alpha = 0.05, iiv_min_i_squared = 25.0, iiv_min_variability = 10.0,
     export_ie = TRUE
   )
@@ -368,6 +758,49 @@
   .opnca_ok_envelope(.opnca_app_schema(dataset_env$data))
 }
 
+# Same payload the demo/upload routes return on load (source label, format
+# report, schema, first rows), for a page that opens onto an
+# already-loaded dataset - opnca_app() always preloads one - and so has no
+# load response to render from.
+.opnca_route_dataset_preview <- function(request, response, port, dataset_env) {
+  .opnca_route_validate_host(request, port)
+  missing_dataset <- .opnca_app_require_dataset(dataset_env)
+  if (!is.null(missing_dataset)) {
+    response$status <- 404L
+    return(missing_dataset)
+  }
+  .opnca_ok_envelope(.opnca_app_dataset_loaded_payload(dataset_env$data, dataset_env$source_label))
+}
+
+.opnca_route_dataset_qc <- function(request, response, port, dataset_env) {
+  .opnca_route_validate_host(request, port)
+  missing_dataset <- .opnca_app_require_dataset(dataset_env)
+  if (!is.null(missing_dataset)) {
+    response$status <- 404L
+    return(missing_dataset)
+  }
+
+  data <- dataset_env$data
+  q <- request$query
+  id_col <- q$id %||% "USUBJID"
+  time_col <- q$time %||% "ACTUAL_TIME"
+  conc_col <- q$concentration %||% "CONC"
+  optional <- function(name) if (is.null(q[[name]]) || !nzchar(q[[name]])) NULL else q[[name]]
+  dose_col <- optional("dose")
+  route_col <- optional("route")
+  excluded_col <- optional("excluded")
+
+  missing_cols <- .opnca_app_missing_columns(data, c(id_col, time_col, conc_col, dose_col, route_col, excluded_col))
+  if (length(missing_cols) > 0) {
+    response$status <- 400L
+    return(.opnca_error_envelope(
+      "UNKNOWN_COLUMN",
+      paste0("Column(s) not found in the loaded dataset: ", paste(missing_cols, collapse = ", "))
+    ))
+  }
+  .opnca_ok_envelope(.opnca_app_qc(data, id_col, time_col, conc_col, dose_col, route_col, excluded_col))
+}
+
 .opnca_route_dataset_profiles <- function(request, response, port, dataset_env) {
   .opnca_route_validate_host(request, port)
   missing_dataset <- .opnca_app_require_dataset(dataset_env)
@@ -383,8 +816,9 @@
   conc_col <- q$concentration %||% "CONC"
   dose_col <- q$dose
   route_col <- q$route
+  excluded_col <- if (is.null(q$excluded) || !nzchar(q$excluded)) NULL else q$excluded
 
-  missing_cols <- .opnca_app_missing_columns(data, c(id_col, time_col, conc_col))
+  missing_cols <- .opnca_app_missing_columns(data, c(id_col, time_col, conc_col, excluded_col))
   if (length(missing_cols) > 0) {
     response$status <- 400L
     return(.opnca_error_envelope(
@@ -393,7 +827,7 @@
     ))
   }
 
-  .opnca_ok_envelope(list(profiles = .opnca_app_profile_records(data, id_col, time_col, conc_col, dose_col, route_col)))
+  .opnca_ok_envelope(list(profiles = .opnca_app_profile_records(data, id_col, time_col, conc_col, dose_col, route_col, excluded_col)))
 }
 
 # The synthetic boolean column the Outliers tab's "Apply exclusions"
@@ -410,6 +844,31 @@
 # with a fresh all-FALSE column.
 .opnca_app_exclusion_column_name <- function() "OPNCA_EXCLUDED"
 
+# Where each exclusion came from ("manual" for a hand pick in the Profiles
+# view, "rule: ..." for a screening result), kept beside the boolean column so
+# a person reviewing the analysis can tell judgement calls from rules.
+.opnca_app_exclusion_source_column_name <- function() "OPNCA_EXCLUDED_BY"
+
+.opnca_app_exclusion_counts <- function(data) {
+  col <- .opnca_app_exclusion_column_name()
+  by_col <- .opnca_app_exclusion_source_column_name()
+  flagged <- if (is.null(data[[col]])) logical(nrow(data)) else as.logical(data[[col]]) %in% TRUE
+  sources <- if (is.null(data[[by_col]])) rep("", nrow(data)) else as.character(data[[by_col]])
+  sources[is.na(sources) | !nzchar(sources)] <- "unspecified"
+  by_source <- table(sources[flagged])
+  list(
+    excluded_count = sum(flagged),
+    by_source = .opnca_app_table_list(by_source)
+  )
+}
+
+# table() -> named integer list without needing the stats package.
+.opnca_app_table_list <- function(tab) {
+  out <- as.list(as.integer(tab))
+  names(out) <- names(tab)
+  out
+}
+
 .opnca_route_dataset_exclude <- function(request, response, body, port, dataset_env) {
   .opnca_route_validate_host(request, port)
   missing_dataset <- .opnca_app_require_dataset(dataset_env)
@@ -421,11 +880,21 @@
   data <- dataset_env$data
   body <- body %||% list()
   col <- .opnca_app_exclusion_column_name()
+  by_col <- .opnca_app_exclusion_source_column_name()
+
+  respond <- function(data) {
+    dataset_env$data <- data
+    counts <- .opnca_app_exclusion_counts(data)
+    .opnca_ok_envelope(list(
+      schema = .opnca_app_schema(data), excluded_count = counts$excluded_count,
+      by_source = counts$by_source, column = col
+    ))
+  }
 
   if (isTRUE(body$clear)) {
     data[[col]] <- NULL
-    dataset_env$data <- data
-    return(.opnca_ok_envelope(list(schema = .opnca_app_schema(data), excluded_count = 0L, column = col)))
+    data[[by_col]] <- NULL
+    return(respond(data))
   }
 
   id_col <- body$id %||% "USUBJID"
@@ -439,11 +908,36 @@
     ))
   }
 
+  # Points are addressed by (subject, time): the time column must be numeric,
+  # or the comparison below would fail with an opaque server error.
+  if (length(body$point_ids %||% character(0)) > 0 && !is.null(time_col) && nzchar(time_col) &&
+    !is.numeric(data[[time_col]])) {
+    response$status <- 400L
+    return(.opnca_error_envelope(
+      "TIME_NOT_NUMERIC",
+      paste0("The time column '", time_col, "' is not numeric, so individual points cannot be located.")
+    ))
+  }
+
   if (is.null(data[[col]])) {
     data[[col]] <- FALSE
   }
   data[[col]] <- as.logical(data[[col]])
   data[[col]][is.na(data[[col]])] <- FALSE
+  if (is.null(data[[by_col]])) {
+    data[[by_col]] <- ""
+  }
+  data[[by_col]] <- as.character(data[[by_col]])
+  data[[by_col]][is.na(data[[by_col]])] <- ""
+
+  # `value = FALSE` restores (un-excludes) the given points/profiles;
+  # `source` records who excluded them.
+  value <- !identical(body$value, FALSE)
+  source <- as.character(body$source %||% "rule")[1]
+  mark <- function(rows) {
+    data[[col]][rows] <<- value
+    data[[by_col]][rows] <<- if (value) source else ""
+  }
 
   # Parallel `point_ids`/`point_times` vectors, not an array of `{id, time}`
   # objects: reqres/jsonlite's default JSON body parsing auto-simplifies a
@@ -455,18 +949,56 @@
   point_times <- body$point_times %||% numeric(0)
   if (length(point_ids) > 0 && !is.null(time_col) && nzchar(time_col)) {
     for (i in seq_along(point_ids)) {
-      match_rows <- data[[id_col]] == point_ids[[i]] & abs(data[[time_col]] - as.double(point_times[[i]])) < 1e-9
-      data[[col]][match_rows] <- TRUE
+      mark(as.character(data[[id_col]]) == as.character(point_ids[[i]]) &
+        abs(data[[time_col]] - as.double(point_times[[i]])) < 1e-9)
     }
   }
 
   profiles <- body$profiles %||% list()
   if (length(profiles) > 0) {
-    data[[col]][data[[id_col]] %in% unlist(profiles)] <- TRUE
+    mark(as.character(data[[id_col]]) %in% as.character(unlist(profiles)))
   }
 
-  dataset_env$data <- data
-  .opnca_ok_envelope(list(schema = .opnca_app_schema(data), excluded_count = sum(data[[col]]), column = col))
+  respond(data)
+}
+
+# The excluded observations, for the "Exclusions" ledger in the Profiles view.
+.opnca_route_dataset_exclusions <- function(request, response, port, dataset_env) {
+  .opnca_route_validate_host(request, port)
+  missing_dataset <- .opnca_app_require_dataset(dataset_env)
+  if (!is.null(missing_dataset)) {
+    response$status <- 404L
+    return(missing_dataset)
+  }
+  data <- dataset_env$data
+  q <- request$query
+  id_col <- q$id %||% "USUBJID"
+  time_col <- q$time %||% "ACTUAL_TIME"
+  conc_col <- q$concentration %||% "CONC"
+  missing_cols <- .opnca_app_missing_columns(data, c(id_col, time_col, conc_col))
+  if (length(missing_cols) > 0) {
+    response$status <- 400L
+    return(.opnca_error_envelope(
+      "UNKNOWN_COLUMN",
+      paste0("Column(s) not found in the loaded dataset: ", paste(missing_cols, collapse = ", "))
+    ))
+  }
+  col <- .opnca_app_exclusion_column_name()
+  by_col <- .opnca_app_exclusion_source_column_name()
+  flagged <- if (is.null(data[[col]])) logical(nrow(data)) else as.logical(data[[col]]) %in% TRUE
+  sources <- if (is.null(data[[by_col]])) rep("", nrow(data)) else as.character(data[[by_col]])
+  sources[is.na(sources) | !nzchar(sources)] <- "unspecified"
+  counts <- .opnca_app_exclusion_counts(data)
+  rows <- data.frame(
+    id = as.character(data[[id_col]])[flagged],
+    time = as.double(data[[time_col]])[flagged],
+    concentration = as.double(data[[conc_col]])[flagged],
+    source = sources[flagged],
+    stringsAsFactors = FALSE
+  )
+  .opnca_ok_envelope(list(
+    excluded_count = counts$excluded_count, by_source = counts$by_source, rows = rows
+  ))
 }
 
 .opnca_route_analysis_calculate <- function(request, response, body, port, dataset_env) {
@@ -484,6 +1016,22 @@
   }
 
   .opnca_ok_envelope(list(results = result))
+}
+
+.opnca_route_analysis_terminal <- function(request, response, body, port, dataset_env) {
+  .opnca_route_validate_host(request, port)
+  missing_dataset <- .opnca_app_require_dataset(dataset_env)
+  if (!is.null(missing_dataset)) {
+    response$status <- 404L
+    return(missing_dataset)
+  }
+
+  result <- tryCatch(.opnca_app_terminal_fit(dataset_env$data, body), error = function(e) e)
+  if (inherits(result, "error")) {
+    response$status <- if (grepl("^Column\\(s\\) not found", conditionMessage(result))) 400L else 422L
+    return(.opnca_error_envelope("TERMINAL_FAILED", conditionMessage(result)))
+  }
+  .opnca_ok_envelope(result)
 }
 
 .opnca_route_analysis_morphometry <- function(request, response, body, port, dataset_env) {
@@ -551,9 +1099,11 @@
   # needing a new opnca_fim()/rust_fim() parameter.
   excluded_col <- args$excluded_col
   args$excluded_col <- NULL
+  excluded_rows <- NULL
   if (!is.null(excluded_col) && nzchar(excluded_col)) {
     excluded_values <- as.logical(data[[excluded_col]])
     keep_rows <- is.na(excluded_values) | !excluded_values
+    excluded_rows <- data[!keep_rows, , drop = FALSE]
     data <- data[keep_rows, , drop = FALSE]
   }
 
@@ -566,9 +1116,26 @@
     subset_rows <- data[[args$id]] == profile_id
     if (!any(subset_rows, na.rm = TRUE)) {
       response$status <- 400L
+      if (!is.null(excluded_rows) && any(excluded_rows[[args$id]] == profile_id, na.rm = TRUE)) {
+        return(.opnca_error_envelope(
+          "ALL_EXCLUDED",
+          paste0("Every observation of ", profile_id, " is excluded, so there is nothing to fit. Restore some points in Outliers.")
+        ))
+      }
       return(.opnca_error_envelope("UNKNOWN_PROFILE", paste0("Profile not found: ", profile_id)))
     }
     data <- data[subset_rows, , drop = FALSE]
+    if (!is.null(excluded_rows)) {
+      excluded_rows <- excluded_rows[excluded_rows[[args$id]] == profile_id, , drop = FALSE]
+    }
+  }
+
+  # `top_k` (fitted curves and parameters of the best k candidates) only exists
+  # for a single profile; leave it out everywhere else.
+  if (!identical(args$mode, "profile")) {
+    args$top_k <- NULL
+  } else if (is.na(args$top_k) || args$top_k < 0L) {
+    args$top_k <- 0L
   }
 
   result <- tryCatch(do.call(opnca_fim, c(list(data = data), args)), error = function(e) e)
@@ -577,7 +1144,15 @@
     return(.opnca_error_envelope("ANALYSIS_FAILED", conditionMessage(result)))
   }
 
-  .opnca_ok_envelope(unclass(result))
+  result <- unclass(result)
+  if (identical(args$mode, "profile") && !is.null(excluded_rows)) {
+    # Shown on the chart as crosses so a dropped point is never silent.
+    result$excluded_observations <- lapply(seq_len(nrow(excluded_rows)), function(i) {
+      list(time = excluded_rows[[args$time]][i], concentration = excluded_rows[[args$concentration]][i])
+    })
+  }
+
+  .opnca_ok_envelope(result)
 }
 
 .opnca_route_analysis_outliers <- function(request, response, body, port, dataset_env) {
@@ -653,14 +1228,29 @@
     plumber2::api_get("/api/v1/dataset/schema", function(request, response) {
       .opnca_route_dataset_schema(request, response, port, dataset_env)
     }) |>
+    plumber2::api_get("/api/v1/dataset/preview", function(request, response) {
+      .opnca_route_dataset_preview(request, response, port, dataset_env)
+    }) |>
+    plumber2::api_get("/api/v1/dataset/qc", function(request, response) {
+      .opnca_route_dataset_qc(request, response, port, dataset_env)
+    }) |>
+    plumber2::api_get("/api/v1/dataset/fingerprint", function(request, response) {
+      .opnca_route_dataset_fingerprint(request, response, port, dataset_env)
+    }) |>
     plumber2::api_get("/api/v1/dataset/profiles", function(request, response) {
       .opnca_route_dataset_profiles(request, response, port, dataset_env)
+    }) |>
+    plumber2::api_get("/api/v1/dataset/exclusions", function(request, response) {
+      .opnca_route_dataset_exclusions(request, response, port, dataset_env)
     }) |>
     plumber2::api_post("/api/v1/dataset/exclude", function(request, response, body) {
       .opnca_route_dataset_exclude(request, response, body, port, dataset_env)
     }) |>
     plumber2::api_post("/api/v1/analysis/calculate", function(request, response, body) {
       .opnca_route_analysis_calculate(request, response, body, port, dataset_env)
+    }) |>
+    plumber2::api_post("/api/v1/analysis/terminal", function(request, response, body) {
+      .opnca_route_analysis_terminal(request, response, body, port, dataset_env)
     }) |>
     plumber2::api_post("/api/v1/analysis/morphometry", function(request, response, body) {
       .opnca_route_analysis_morphometry(request, response, body, port, dataset_env)

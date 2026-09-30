@@ -1,0 +1,697 @@
+// Results view: the analysis output as a per-subject parameter table, summary
+// statistics, profile plots (overlay, mean +/- SD, small-multiples grid) and
+// boxplots, all built client-side from the long-format rows opnca() returned
+// (one row per profile x metric) plus the raw concentration-time points.
+(function () {
+  var theme = window.opncaPlotTheme;
+  var stats = window.opncaStats;
+  var els = {
+    empty: document.getElementById("rs-empty"),
+    body: document.getElementById("rs-body"),
+    meta: document.getElementById("rs-meta"),
+    notes: document.getElementById("rs-notes"),
+    tabs: Array.prototype.slice.call(document.querySelectorAll('#panel-results [role="tab"]')),
+    group: document.getElementById("rs-group"),
+    filter: document.getElementById("rs-filter"),
+    params: document.getElementById("rs-params"),
+    paramsNote: document.getElementById("rs-params-note"),
+    summary: document.getElementById("rs-summary"),
+    plotButtons: Array.prototype.slice.call(document.querySelectorAll("#rs-pane-profiles [data-plot]")),
+    log: document.getElementById("rs-log"),
+    pager: document.getElementById("rs-grid-pager"),
+    pagerLabel: document.getElementById("rs-grid-page"),
+    prev: document.getElementById("rs-grid-prev"),
+    next: document.getElementById("rs-grid-next"),
+    profileChart: document.getElementById("rs-profile-chart"),
+    profileNote: document.getElementById("rs-profile-note"),
+    boxPicker: document.getElementById("rs-box-picker"),
+    boxChart: document.getElementById("rs-box-chart"),
+    code: document.getElementById("rs-code")
+  };
+  var codeBlock = window.opncaCode.block(els.code);
+  var LABELS = {
+    cmax: "Cmax", tmax: "Tmax", cmin: "Cmin", tmin: "Tmin", clast: "Clast", tlast: "Tlast",
+    auclast: "AUClast", auctau: "AUCtau", aumclast: "AUMClast", lambda_z: "λz", half_life: "t½",
+    aucinf_obs: "AUCinf (obs)", aucinf_pred: "AUCinf (pred)", pct_auc_extrapolated: "% AUC extrap.",
+    terminal_span: "Terminal span", number_terminal_half_lives: "N terminal t½", cl: "CL", vz: "Vz",
+    cl_f: "CL/F", vz_f: "Vz/F", mrt_inf: "MRTinf", vss: "Vss", mrt_system: "MRT (system)",
+    cavgss: "Cavg,ss", fluctuation_pct: "Fluctuation %", swing_pct: "Swing %",
+    peak_trough_ratio: "Peak/trough", racc_auc: "Racc (AUC)",
+    cmax_dose_normalized: "Cmax / dose", auclast_dose_normalized: "AUClast / dose"
+  };
+  var PREFERRED_BOX = ["cmax", "auclast", "aucinf_obs", "half_life", "tmax", "clast", "cl_f", "vz_f"];
+  var GRID_PER_PAGE = 12;
+
+  var state = {
+    results: null, metrics: [], profiles: [], wide: {}, units: {}, raw: null,
+    groupOf: {}, groups: [], groupBy: "",
+    pane: "params", plot: "overlay", log: false, gridPage: 0,
+    boxSel: null, sortCol: null, asc: true, filter: ""
+  };
+
+  function isNum(x) {
+    return typeof x === "number" && isFinite(x);
+  }
+
+  function fmt(x, digits) {
+    if (!isNum(x)) {
+      return "—";
+    }
+    var text = Number(x).toPrecision(digits || 4);
+    return text.indexOf("e") === -1 && text.indexOf(".") !== -1 ? text.replace(/\.?0+$/, "") : text;
+  }
+
+  function label(metric) {
+    return LABELS[metric] || metric.replace(/_/g, " ");
+  }
+
+  function heading(metric) {
+    var unit = state.units[metric];
+    return label(metric) + (unit ? " (" + unit + ")" : "");
+  }
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) {
+      node.className = className;
+    }
+    if (text !== undefined) {
+      node.textContent = text;
+    }
+    return node;
+  }
+
+  // Excluded observations are not part of a profile: they are left out of
+  // every line, mean and fit (the grid shows them as faint crosses).
+  function included(series) {
+    var t = [];
+    var c = [];
+    series.t.forEach(function (v, i) {
+      if (!series.x[i]) { t.push(v); c.push(series.c[i]); }
+    });
+    return { t: t, c: c };
+  }
+
+  function excludedTotal() {
+    var n = 0;
+    Object.keys(state.raw || {}).forEach(function (id) { n += state.raw[id].x.filter(Boolean).length; });
+    return n;
+  }
+
+  function groupOfProfile(id) {
+    return state.groupBy ? state.groupOf[id] || "(unknown)" : "All";
+  }
+
+  function groupColor(group) {
+    var i = Math.max(0, state.groups.indexOf(group));
+    return theme.palette[i % theme.palette.length];
+  }
+
+  // ---- data preparation -------------------------------------------------
+
+  function prepare(results) {
+    var rows = results.rows || [];
+    var observed = rows.filter(function (r) { return !r.estimand || r.estimand === "observed_only"; });
+    var requested = (results.config && results.config.metrics) || [];
+    var seenMetrics = [];
+    var profiles = [];
+    var wide = {};
+    var units = {};
+    observed.forEach(function (r) {
+      if (seenMetrics.indexOf(r.metric) === -1) {
+        seenMetrics.push(r.metric);
+      }
+      if (!wide[r.profile_id]) {
+        wide[r.profile_id] = {};
+        profiles.push(r.profile_id);
+      }
+      wide[r.profile_id][r.metric] = { value: isNum(r.value) ? r.value : null, status: r.status };
+      if (r.unit && !units[r.metric]) {
+        units[r.metric] = r.unit;
+      }
+    });
+    var ordered = requested.filter(function (m) { return seenMetrics.indexOf(m) !== -1; });
+    seenMetrics.forEach(function (m) { if (ordered.indexOf(m) === -1) { ordered.push(m); } });
+    state.results = results;
+    state.metrics = ordered;
+    state.profiles = profiles;
+    state.wide = wide;
+    state.units = units;
+    state.hiddenEstimands = rows.length - observed.length;
+    state.boxSel = null;
+    state.gridPage = 0;
+  }
+
+  function values(metric, filterFn) {
+    return state.profiles
+      .filter(function (id) { return !filterFn || filterFn(id); })
+      .map(function (id) { var cell = state.wide[id][metric]; return cell ? cell.value : null; });
+  }
+
+  async function fetchRaw() {
+    var m = window.opncaMapping ? window.opncaMapping() : {};
+    if (!m.id || !m.time || !m.concentration) {
+      state.raw = null;
+      return;
+    }
+    var params = new URLSearchParams({ id: m.id, time: m.time, concentration: m.concentration });
+    if (m.dose) {
+      params.set("dose", m.dose);
+    }
+    if (m.excluded) {
+      params.set("excluded", m.excluded);
+    }
+    var data = await window.opncaApi.getJson("/api/v1/dataset/profiles?" + params.toString());
+    var raw = {};
+    var groupOf = {};
+    data.profiles.forEach(function (row) {
+      if (!raw[row.id]) {
+        raw[row.id] = { t: [], c: [], x: [] };
+      }
+      raw[row.id].t.push(row.time);
+      raw[row.id].c.push(row.concentration);
+      raw[row.id].x.push(row.excluded === true);
+      if (isNum(row.dose) && groupOf[row.id] === undefined) {
+        groupOf[row.id] = fmt(row.dose, 6);
+      }
+    });
+    state.raw = raw;
+    state.groupOf = groupOf;
+    // Dose groups: only offered when the profiles actually differ.
+    var offered = m.dose && new Set(Object.keys(groupOf).map(function (k) { return groupOf[k]; })).size > 1;
+    els.group.innerHTML = '<option value="">(none)</option>' + (offered ? '<option value="dose">Dose</option>' : "");
+    els.group.value = offered && state.groupBy === "dose" ? "dose" : "";
+    state.groupBy = els.group.value;
+    updateGroups();
+  }
+
+  function updateGroups() {
+    var set = {};
+    state.profiles.forEach(function (id) { set[groupOfProfile(id)] = true; });
+    state.groups = Object.keys(set).sort(function (a, b) {
+      var na = Number(a);
+      var nb = Number(b);
+      return isNum(na) && isNum(nb) ? na - nb : a < b ? -1 : 1;
+    });
+  }
+
+  // ---- parameters table -------------------------------------------------
+
+  function renderParams() {
+    var needle = state.filter.trim().toLowerCase();
+    var ids = state.profiles.filter(function (id) { return !needle || id.toLowerCase().indexOf(needle) !== -1; });
+    if (state.sortCol) {
+      var col = state.sortCol;
+      ids = ids.slice().sort(function (a, b) {
+        var va = col === "__id" ? a : (state.wide[a][col] || {}).value;
+        var vb = col === "__id" ? b : (state.wide[b][col] || {}).value;
+        if (va === null || va === undefined) { return 1; }
+        if (vb === null || vb === undefined) { return -1; }
+        return (va < vb ? -1 : va > vb ? 1 : 0) * (state.asc ? 1 : -1);
+      });
+    }
+    var grouped = !!state.groupBy;
+    var table = el("table");
+    var thead = el("thead");
+    var tr = el("tr");
+    function th(text, col, numeric) {
+      var cell = el("th", numeric ? "cell-numeric" : null, text + (state.sortCol === col ? (state.asc ? " ▲" : " ▼") : ""));
+      cell.tabIndex = 0;
+      cell.setAttribute("role", "button");
+      cell.setAttribute("aria-label", "Sort by " + text);
+      function sort() {
+        state.asc = state.sortCol === col ? !state.asc : true;
+        state.sortCol = col;
+        renderParams();
+      }
+      cell.addEventListener("click", sort);
+      cell.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); sort(); } });
+      tr.appendChild(cell);
+    }
+    th("Profile", "__id", false);
+    if (grouped) {
+      tr.appendChild(el("th", null, "Dose"));
+    }
+    state.metrics.forEach(function (m) { th(heading(m), m, true); });
+    thead.appendChild(tr);
+    table.appendChild(thead);
+
+    var tbody = el("tbody");
+    ids.forEach(function (id) {
+      var row = el("tr");
+      row.appendChild(el("td", null, id));
+      if (grouped) {
+        row.appendChild(el("td", null, groupOfProfile(id)));
+      }
+      state.metrics.forEach(function (m) {
+        var cell = state.wide[id][m];
+        var td = el("td", "cell-numeric");
+        if (!cell || cell.value === null) {
+          td.textContent = "—";
+          td.className += " cell-na";
+          td.title = cell && cell.status ? "Not available: " + cell.status.replace(/_/g, " ") : "Not calculated";
+        } else {
+          td.textContent = fmt(cell.value);
+          if (m === "pct_auc_extrapolated" && cell.value > 20) {
+            td.className += " cell-warn";
+            td.title = "More than 20% of AUCinf is extrapolated - review the terminal phase";
+          } else if (cell.status && cell.status !== "ok") {
+            td.className += " cell-warn";
+            td.title = cell.status.replace(/_/g, " ");
+          }
+        }
+        row.appendChild(td);
+      });
+      tbody.appendChild(row);
+    });
+    table.appendChild(tbody);
+    els.params.innerHTML = "";
+    if (ids.length === 0) {
+      els.params.appendChild(el("p", "muted", "No profiles match the filter."));
+    } else {
+      els.params.appendChild(table);
+    }
+    els.paramsNote.textContent = ids.length + " of " + state.profiles.length + " profiles";
+  }
+
+  // ---- summary table ----------------------------------------------------
+
+  function renderSummary() {
+    var grouped = !!state.groupBy;
+    var table = el("table");
+    var head = ["Parameter"].concat(grouped ? ["Dose"] : []).concat(["n", "Mean", "SD", "CV %", "Median", "Min", "Max", "Geo. mean", "Geo. CV %"]);
+    var tr = el("tr");
+    head.forEach(function (h, i) { tr.appendChild(el("th", i === 0 || (grouped && i === 1) ? null : "cell-numeric", h)); });
+    var thead = el("thead");
+    thead.appendChild(tr);
+    table.appendChild(thead);
+    var tbody = el("tbody");
+    state.metrics.forEach(function (m) {
+      state.groups.forEach(function (g) {
+        var s = stats.summarize(values(m, function (id) { return groupOfProfile(id) === g; }));
+        var row = el("tr");
+        row.appendChild(el("td", null, heading(m)));
+        if (grouped) {
+          row.appendChild(el("td", null, g));
+        }
+        [s.n, s.mean, s.sd, s.cv, s.median, s.min, s.max, s.geoMean, s.geoCv].forEach(function (v, i) {
+          var td = el("td", "cell-numeric", i === 0 ? String(v) : fmt(v));
+          if (i > 0 && s.n === 0) { td.className += " cell-na"; }
+          row.appendChild(td);
+        });
+        tbody.appendChild(row);
+      });
+    });
+    table.appendChild(tbody);
+    els.summary.innerHTML = "";
+    els.summary.appendChild(table);
+  }
+
+  // ---- profile plots ----------------------------------------------------
+
+  function yType() {
+    return state.log ? "log" : "linear";
+  }
+
+  function drawOverview() {
+    var seen = {};
+    var traces = state.profiles.filter(function (id) { return state.raw[id]; }).map(function (id) {
+      var g = groupOfProfile(id);
+      var first = !seen[g];
+      seen[g] = true;
+      var s = included(state.raw[id]);
+      return {
+        x: s.t, y: s.c, mode: "lines+markers", type: "scatter", name: state.groupBy ? "Dose " + g : id,
+        legendgroup: g, showlegend: state.groupBy ? first : state.profiles.length <= 12,
+        line: { color: groupColor(g), width: 1.3 }, marker: { size: 5 },
+        hovertemplate: id + "<br>t=%{x}, C=%{y}<extra></extra>"
+      };
+    });
+    theme.draw(els.profileChart, traces, theme.layout({ yaxis: { type: yType() } }));
+    els.profileNote.textContent = exclusionNote();
+  }
+
+  function exclusionNote() {
+    var n = excludedTotal();
+    return n > 0 ? n + " excluded observation" + (n === 1 ? " is" : "s are") + " left out of these plots (manage them on the Profiles view)." : "";
+  }
+
+  function drawMean() {
+    var buckets = {};
+    state.profiles.forEach(function (id) {
+      var s = state.raw[id];
+      if (!s) { return; }
+      var g = groupOfProfile(id);
+      buckets[g] = buckets[g] || {};
+      s.t.forEach(function (t, i) {
+        if (s.x[i]) { return; }
+        var key = Number(t).toPrecision(6);
+        (buckets[g][key] = buckets[g][key] || { t: t, c: [] }).c.push(s.c[i]);
+      });
+    });
+    var traces = state.groups.filter(function (g) { return buckets[g]; }).map(function (g) {
+      var pts = Object.keys(buckets[g]).map(function (k) { return buckets[g][k]; })
+        .sort(function (a, b) { return a.t - b.t; })
+        .map(function (p) { var xs = stats.finite(p.c); return { t: p.t, n: xs.length, mean: xs.length ? stats.mean(xs) : null, sd: stats.sd(xs) }; })
+        .filter(function (p) { return p.mean !== null; });
+      return {
+        x: pts.map(function (p) { return p.t; }), y: pts.map(function (p) { return p.mean; }),
+        error_y: { type: "data", array: pts.map(function (p) { return p.sd === null ? 0 : p.sd; }), visible: true, color: groupColor(g), thickness: 1.2 },
+        customdata: pts.map(function (p) { return p.n; }),
+        mode: "lines+markers", type: "scatter", name: state.groupBy ? "Dose " + g : "Mean ± SD",
+        line: { color: groupColor(g), width: 2 }, marker: { size: 7 },
+        hovertemplate: "t=%{x}<br>mean=%{y}<br>n=%{customdata}<extra></extra>"
+      };
+    });
+    theme.draw(els.profileChart, traces, theme.layout({ yaxis: { type: yType() } }));
+    els.profileNote.textContent = "Samples are pooled by identical time value; use nominal times for cleaner means. Bars are ±1 SD (none where only one observation exists). " + exclusionNote();
+  }
+
+  // Small multiples on manually laid-out axes (a fixed grid of independent
+  // panels), so each profile keeps its own y scale.
+  function panelLayout(count, cols, rowHeight) {
+    var rows = Math.ceil(count / cols);
+    var layout = { margin: { t: 24, r: 10, b: 40, l: 50 }, showlegend: false, annotations: [] };
+    var c = theme.colors();
+    for (var i = 0; i < count; i++) {
+      var r = Math.floor(i / cols);
+      var col = i % cols;
+      var xGap = 0.05;
+      var yGap = 0.16;
+      var w = (1 - xGap * (cols - 1)) / cols;
+      var h = (1 - yGap * (rows - 1)) / rows;
+      var x0 = col * (w + xGap);
+      var y1 = 1 - r * (h + yGap);
+      var n = i === 0 ? "" : String(i + 1);
+      layout["xaxis" + n] = { domain: [x0, x0 + w], anchor: "y" + n, gridcolor: c.border, linecolor: c.border, tickfont: { size: 10 }, automargin: true };
+      layout["yaxis" + n] = { domain: [y1 - h, y1], anchor: "x" + n, gridcolor: c.border, linecolor: c.border, tickfont: { size: 10 }, automargin: true };
+      layout.annotations.push({
+        xref: "paper", yref: "paper", x: x0 + w / 2, y: y1 + 0.02, xanchor: "center", yanchor: "bottom",
+        showarrow: false, font: { size: 12, color: c.fg }, text: ""
+      });
+    }
+    layout.height = rows * rowHeight + 60;
+    return { layout: layout, rows: rows };
+  }
+
+  function drawGrid() {
+    if (!state.raw) { renderProfiles(); return; }
+    var ids = state.profiles.filter(function (id) { return state.raw[id]; });
+    var pages = Math.max(1, Math.ceil(ids.length / GRID_PER_PAGE));
+    state.gridPage = Math.min(state.gridPage, pages - 1);
+    var pageIds = ids.slice(state.gridPage * GRID_PER_PAGE, (state.gridPage + 1) * GRID_PER_PAGE);
+    var panel = panelLayout(pageIds.length, 4, 190);
+    var c = theme.colors();
+    var traces = [];
+    pageIds.forEach(function (id, i) {
+      var n = i === 0 ? "" : String(i + 1);
+      var s = included(state.raw[id]);
+      var full = state.raw[id];
+      var hl = (state.wide[id].half_life || {}).value;
+      panel.layout.annotations[i].text = id + (isNum(hl) ? " · t½ " + fmt(hl, 3) : "");
+      panel.layout["yaxis" + n].type = yType();
+      traces.push({
+        x: s.t, y: s.c, mode: "lines+markers", type: "scatter", xaxis: "x" + n, yaxis: "y" + n,
+        line: { color: groupColor(groupOfProfile(id)), width: 1.5 }, marker: { size: 5 },
+        hovertemplate: id + "<br>t=%{x}, C=%{y}<extra></extra>"
+      });
+      var gone = full.t.map(function (t, k) { return k; }).filter(function (k) { return full.x[k]; });
+      if (gone.length) {
+        traces.push({
+          x: gone.map(function (k) { return full.t[k]; }), y: gone.map(function (k) { return full.c[k]; }),
+          mode: "markers", type: "scatter", xaxis: "x" + n, yaxis: "y" + n, hoverinfo: "skip",
+          marker: { symbol: "x", size: 7, color: c.danger, opacity: 0.55 }
+        });
+      }
+    });
+    var layout = theme.layout({});
+    Object.keys(panel.layout).forEach(function (k) {
+      layout[k] = panel.layout[k];
+    });
+    delete layout.legend;
+    layout.font = { family: layout.font.family, color: c.fg, size: 11 };
+    theme.draw(els.profileChart, traces, layout);
+    els.pager.hidden = pages <= 1;
+    els.pagerLabel.textContent = "Page " + (state.gridPage + 1) + " of " + pages;
+    els.prev.disabled = state.gridPage === 0;
+    els.next.disabled = state.gridPage >= pages - 1;
+    els.profileNote.textContent = ids.length + " profiles, each on its own y scale. " + exclusionNote().replace("left out of these plots", "drawn as crosses and left out of the lines");
+  }
+
+  function renderProfiles() {
+    els.pager.hidden = true;
+    var plottable = state.raw ? state.profiles.filter(function (id) { return state.raw[id]; }) : [];
+    if (plottable.length === 0) {
+      // No raw points for any profile of this analysis (columns unmapped, or
+      // the loaded data no longer contains them): say so, don't draw nothing.
+      theme.clear(els.profileChart);
+      els.profileNote.textContent = state.raw
+        ? "None of this analysis's profiles are in the loaded data any more. Run the analysis again."
+        : "Map the subject, time and concentration columns to plot profiles.";
+      return;
+    }
+    if (state.plot === "mean") {
+      drawMean();
+    } else if (state.plot === "grid") {
+      drawGrid();
+    } else {
+      drawOverview();
+    }
+  }
+
+  // ---- boxplots ---------------------------------------------------------
+
+  function renderBoxes() {
+    if (state.boxSel === null) {
+      var preferred = PREFERRED_BOX.filter(function (m) { return state.metrics.indexOf(m) !== -1; });
+      state.boxSel = (preferred.length ? preferred : state.metrics).slice(0, 6);
+    }
+    els.boxPicker.innerHTML = "";
+    state.metrics.forEach(function (m) {
+      var on = state.boxSel.indexOf(m) !== -1;
+      var chip = el("button", "chip ghost", label(m));
+      chip.type = "button";
+      chip.setAttribute("aria-pressed", String(on));
+      chip.addEventListener("click", function () {
+        state.boxSel = on ? state.boxSel.filter(function (x) { return x !== m; }) : state.boxSel.concat([m]);
+        renderBoxes();
+      });
+      els.boxPicker.appendChild(chip);
+    });
+    var sel = state.boxSel;
+    if (sel.length === 0) {
+      theme.clear(els.boxChart);
+      els.boxChart.innerHTML = '<p class="muted">Choose one or more parameters above.</p>';
+      return;
+    }
+    var cols = Math.min(3, sel.length);
+    var panel = panelLayout(sel.length, cols, 260);
+    var c = theme.colors();
+    var traces = [];
+    sel.forEach(function (m, i) {
+      var n = i === 0 ? "" : String(i + 1);
+      panel.layout.annotations[i].text = heading(m);
+      var anyValues = false;
+      state.groups.forEach(function (g) {
+        var ids = state.profiles.filter(function (id) {
+          var cell = state.wide[id][m];
+          return groupOfProfile(id) === g && cell && cell.value !== null;
+        });
+        if (ids.length === 0) {
+          return;
+        }
+        anyValues = true;
+        traces.push({
+          type: "box", y: ids.map(function (id) { return state.wide[id][m].value; }), text: ids,
+          name: state.groupBy ? "Dose " + g : "All", xaxis: "x" + n, yaxis: "y" + n,
+          marker: { color: groupColor(g), size: 5 }, line: { color: groupColor(g) },
+          boxpoints: "all", jitter: 0.4, pointpos: 0, boxmean: false,
+          showlegend: i === 0 && !!state.groupBy, legendgroup: g,
+          hovertemplate: "%{text}: %{y}<extra></extra>"
+        });
+      });
+      if (!anyValues) {
+        // A box of nothing renders as NaN paths; say so instead.
+        var a = panel.layout.annotations[i];
+        panel.layout.annotations.push({
+          xref: "paper", yref: "paper", x: a.x, y: a.y - 0.2, xanchor: "center", showarrow: false,
+          text: "No values available", font: { size: 12, color: c.muted }
+        });
+        traces.push({ type: "scatter", x: [0], y: [0], xaxis: "x" + n, yaxis: "y" + n, mode: "markers", marker: { opacity: 0 }, hoverinfo: "skip", showlegend: false });
+      }
+    });
+    var layout = theme.layout({});
+    Object.keys(panel.layout).forEach(function (k) { layout[k] = panel.layout[k]; });
+    layout.showlegend = !!state.groupBy;
+    layout.legend = { orientation: "h", y: -0.08 };
+    layout.font = { family: layout.font.family, color: c.fg, size: 12 };
+    theme.draw(els.boxChart, traces, layout);
+  }
+
+  // ---- shell ------------------------------------------------------------
+
+  // The analysis call exactly as it ran, then the tables on screen in base R.
+  function renderCode() {
+    var base = (state.results && state.results.code) || "# run the analysis to generate code";
+    var text = base + [
+      "",
+      "",
+      "# One row per profile and parameter (long format), observed-only estimand",
+      "res <- as.data.frame(fit)",
+      "res <- res[res$estimand == \"observed_only\", ]",
+      "",
+      "# Wide table: one row per profile, one column per parameter",
+      "wide <- reshape(res[, c(\"profile_id\", \"metric\", \"value\")],",
+      "                idvar = \"profile_id\", timevar = \"metric\", direction = \"wide\")",
+      "names(wide) <- sub(\"^value\\\\.\", \"\", names(wide))",
+      "",
+      "# Summary statistics per parameter",
+      "summary_stats <- t(sapply(wide[-1], function(x) {",
+      "  x <- x[is.finite(x)]",
+      "  c(n = length(x), mean = mean(x), sd = sd(x), cv_pct = 100 * sd(x) / mean(x),",
+      "    median = median(x), min = min(x), max = max(x),",
+      "    geo_mean = exp(mean(log(x[x > 0]))))",
+      "}))",
+      "summary_stats"
+    ].join("\n");
+    codeBlock.set(text);
+  }
+
+  function renderNotes() {
+    els.notes.innerHTML = "";
+    if (state.results && state.results.dataVersion !== undefined && state.results.dataVersion !== window.opncaDataVersion) {
+      var stale = el("div", "banner banner-warn");
+      stale.appendChild(document.createTextNode("The data, column mapping or exclusions changed after this analysis ran, so these results may be out of date. "));
+      var again = el("button", "ghost small-button", "Run it again");
+      again.type = "button";
+      again.addEventListener("click", function () { window.opncaShowView("codegen"); });
+      stale.appendChild(again);
+      els.notes.appendChild(stale);
+    }
+    var missing = [];
+    state.metrics.forEach(function (m) {
+      var n = state.profiles.filter(function (id) {
+        var cell = state.wide[id][m];
+        return !cell || cell.value === null;
+      }).length;
+      if (n > 0) {
+        missing.push(n + " profile" + (n === 1 ? "" : "s") + " without " + label(m));
+      }
+    });
+    if (missing.length) {
+      els.notes.appendChild(el("div", "banner banner-warn", "Some values are not available: " + missing.slice(0, 4).join("; ").replace(/\.$/, "") +
+        (missing.length > 4 ? "; and more" : "") + ". Hover a dash in the table for the reason."));
+    }
+    if (state.hiddenEstimands > 0) {
+      els.notes.appendChild(el("div", "banner", "Showing the observed-only estimand; " + state.hiddenEstimands + " model-assisted or imputed rows are not shown here."));
+    }
+  }
+
+  function renderPane() {
+    if (!state.results) {
+      return;
+    }
+    if (state.pane === "params") { renderParams(); }
+    else if (state.pane === "summary") { renderSummary(); }
+    else if (state.pane === "profiles") { renderProfiles(); }
+    else { renderBoxes(); }
+  }
+
+  function showPane(name) {
+    state.pane = name;
+    els.tabs.forEach(function (tab) {
+      var on = tab.getAttribute("data-pane") === name;
+      tab.setAttribute("aria-selected", String(on));
+      document.getElementById("rs-pane-" + tab.getAttribute("data-pane")).hidden = !on;
+    });
+    renderPane();
+  }
+
+  function render() {
+    var has = !!state.results;
+    els.empty.hidden = has;
+    els.body.hidden = !has;
+    if (!has) {
+      return;
+    }
+    var ran = state.results.ranAt ? new Date(state.results.ranAt) : null;
+    els.meta.textContent = state.profiles.length + " profiles · " + state.metrics.length + " parameters" +
+      (ran ? " · run at " + ran.toLocaleTimeString() : "");
+    renderNotes();
+    renderCode();
+    showPane(state.pane);
+  }
+
+  async function setResults(results) {
+    prepare(results);
+    try {
+      await fetchRaw();
+    } catch (err) {
+      state.raw = null;
+      window.opncaSetStatus("Could not load profiles for the plots: " + err.message, true);
+    }
+    updateGroups();
+    render();
+  }
+
+  els.tabs.forEach(function (tab) {
+    tab.addEventListener("click", function () { showPane(tab.getAttribute("data-pane")); });
+    tab.addEventListener("keydown", function (e) {
+      var i = els.tabs.indexOf(tab);
+      var move = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+      if (move) {
+        e.preventDefault();
+        var nextTab = els.tabs[(i + move + els.tabs.length) % els.tabs.length];
+        nextTab.focus();
+        showPane(nextTab.getAttribute("data-pane"));
+      }
+    });
+  });
+  els.group.addEventListener("change", function () {
+    state.groupBy = els.group.value;
+    updateGroups();
+    renderPane();
+  });
+  els.filter.addEventListener("input", function () {
+    state.filter = els.filter.value;
+    renderParams();
+  });
+  els.plotButtons.forEach(function (button) {
+    button.addEventListener("click", function () {
+      state.plot = button.getAttribute("data-plot");
+      els.plotButtons.forEach(function (b) { b.setAttribute("aria-pressed", String(b === button)); });
+      renderProfiles();
+    });
+  });
+  els.log.addEventListener("click", function () {
+    state.log = !state.log;
+    els.log.setAttribute("aria-pressed", String(state.log));
+    renderProfiles();
+  });
+  // Through renderProfiles, which also handles "the points are not there (any more)".
+  els.prev.addEventListener("click", function () { state.gridPage -= 1; renderProfiles(); });
+  els.next.addEventListener("click", function () { state.gridPage += 1; renderProfiles(); });
+
+  document.addEventListener("opnca:results", function (event) { setResults(event.detail); });
+  // Exclusions, mapping or data moved: refresh the plotted points and say so.
+  document.addEventListener("opnca:dataversion", async function () {
+    if (!state.results) { return; }
+    try { await fetchRaw(); } catch (err) { state.raw = null; }
+    updateGroups();
+    renderNotes();
+    renderPane();
+  });
+  document.addEventListener("opnca:view", function (event) {
+    if (event.detail.view === "results") {
+      renderPane();
+    }
+  });
+  document.addEventListener("opnca:theme", function () {
+    if (state.results && !document.getElementById("panel-results").hidden) {
+      renderPane();
+    }
+  });
+  if (window.opncaResults) {
+    setResults(window.opncaResults);
+  }
+})();
