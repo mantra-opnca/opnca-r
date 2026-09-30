@@ -1099,9 +1099,11 @@
   # needing a new opnca_fim()/rust_fim() parameter.
   excluded_col <- args$excluded_col
   args$excluded_col <- NULL
+  excluded_rows <- NULL
   if (!is.null(excluded_col) && nzchar(excluded_col)) {
     excluded_values <- as.logical(data[[excluded_col]])
     keep_rows <- is.na(excluded_values) | !excluded_values
+    excluded_rows <- data[!keep_rows, , drop = FALSE]
     data <- data[keep_rows, , drop = FALSE]
   }
 
@@ -1114,9 +1116,18 @@
     subset_rows <- data[[args$id]] == profile_id
     if (!any(subset_rows, na.rm = TRUE)) {
       response$status <- 400L
+      if (!is.null(excluded_rows) && any(excluded_rows[[args$id]] == profile_id, na.rm = TRUE)) {
+        return(.opnca_error_envelope(
+          "ALL_EXCLUDED",
+          paste0("Every observation of ", profile_id, " is excluded, so there is nothing to fit. Restore some points in Outliers.")
+        ))
+      }
       return(.opnca_error_envelope("UNKNOWN_PROFILE", paste0("Profile not found: ", profile_id)))
     }
     data <- data[subset_rows, , drop = FALSE]
+    if (!is.null(excluded_rows)) {
+      excluded_rows <- excluded_rows[excluded_rows[[args$id]] == profile_id, , drop = FALSE]
+    }
   }
 
   # `top_k` (fitted curves and parameters of the best k candidates) only exists
@@ -1133,7 +1144,15 @@
     return(.opnca_error_envelope("ANALYSIS_FAILED", conditionMessage(result)))
   }
 
-  .opnca_ok_envelope(unclass(result))
+  result <- unclass(result)
+  if (identical(args$mode, "profile") && !is.null(excluded_rows)) {
+    # Shown on the chart as crosses so a dropped point is never silent.
+    result$excluded_observations <- lapply(seq_len(nrow(excluded_rows)), function(i) {
+      list(time = excluded_rows[[args$time]][i], concentration = excluded_rows[[args$concentration]][i])
+    })
+  }
+
+  .opnca_ok_envelope(result)
 }
 
 .opnca_route_analysis_outliers <- function(request, response, body, port, dataset_env) {

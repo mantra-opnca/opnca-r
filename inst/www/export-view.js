@@ -316,9 +316,50 @@
       : "";
   }
 
+  function renderAdvanced() {
+    var list = document.getElementById("ex-adv-list");
+    var tools = Object.keys(window.opncaAdvanced || {});
+    document.getElementById("ex-adv").hidden = !tools.length;
+    list.innerHTML = "";
+    tools.forEach(function (tool) {
+      var entry = window.opncaAdvanced[tool];
+      var stale = entry.version !== window.opncaDataVersion;
+      entry.tables.forEach(function (table) {
+        if (!table.rows || !table.rows.length) { return; }
+        var li = document.createElement("li");
+        var text = document.createElement("div");
+        var title = document.createElement("strong");
+        title.textContent = entry.label + ": " + table.name;
+        var info = document.createElement("span");
+        info.className = "muted small";
+        info.textContent = table.rows.length + " rows" + (stale ? " · out of date, re-run the tool" : "");
+        text.appendChild(title);
+        text.appendChild(info);
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className = "ghost";
+        button.textContent = "Download CSV";
+        button.addEventListener("click", function () {
+          var header = Object.keys(table.rows[0]);
+          var body = table.rows.map(function (row) {
+            return header.map(function (k) {
+              var v = row[k];
+              return v !== null && typeof v === "object" ? JSON.stringify(v) : v;
+            });
+          });
+          download("opnca-" + tool + "-" + table.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-" + stamp() + ".csv", toCsv(header, body));
+        });
+        li.appendChild(text);
+        li.appendChild(button);
+        list.appendChild(li);
+      });
+    });
+  }
+
   async function render() {
     var results = window.opncaResults;
-    els.empty.hidden = !!results;
+    renderAdvanced();
+    els.empty.hidden = !!results || !!Object.keys(window.opncaAdvanced || {}).length;
     els.body.hidden = !results;
     if (!results) { return; }
     if (state.results !== results) {
@@ -369,6 +410,7 @@
   });
 
   document.addEventListener("opnca:results", render);
+  document.addEventListener("opnca:advancedresults", render);
   document.addEventListener("opnca:dataversion", function () { if (state.results) { renderStale(); } });
   document.addEventListener("opnca:view", function (event) {
     if (event.detail.view === "export") { render(); }

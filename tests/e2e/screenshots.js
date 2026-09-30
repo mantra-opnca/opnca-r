@@ -58,6 +58,9 @@ const SHOTS = [
   { name: "fim-idle", scheme: "light", width: 1280, height: 640, prepare: (p) => prepareAdvanced(p, "fim", "idle") },
   { name: "fim-profile-compare", scheme: "light", width: 1280, height: 1500, prepare: (p) => prepareFimProfile(p, "compare") },
   { name: "morphometry-excluded", scheme: "light", width: 1280, height: 1000, prepare: (p) => prepareAdvanced(p, "morphometry", "excluded") },
+  { name: "fim-profile-excluded", scheme: "light", width: 1280, height: 1000, prepare: (p) => prepareExcludedAdvanced(p, "fim") },
+  { name: "export-advanced", scheme: "light", width: 1280, height: 1000, prepare: (p) => prepareExcludedAdvanced(p, "export") },
+  { name: "help-drawer", scheme: "light", width: 1280, height: 900, prepare: prepareHelp },
   { name: "results-code", scheme: "light", width: 1280, height: 900, prepare: prepareResultsCode }
 ];
 
@@ -224,6 +227,44 @@ async function prepareFimProfile(page, state) {
   }
 }
 
+// Exclude cohort-03's peak, run Morphometry and a FIM profile fit on it, then
+// show either the FIM plot (crosses) or the Export view (advanced tables).
+async function prepareExcludedAdvanced(page, view) {
+  await prepareData(page);
+  await page.evaluate(async () => {
+    await fetch("/api/v1/dataset/exclude", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: "USUBJID", time: "ACTUAL_TIME", point_ids: ["cohort-03"], point_times: [4], source: "manual" }) });
+    await window.opncaRefreshSchema();
+  });
+  await page.waitForTimeout(800);
+  if (view === "export") {
+    await page.locator('.tab-button[data-tab="morphometry"]').click();
+    await page.locator("#panel-morphometry button[type=submit]").click();
+    await page.waitForSelector("#morphometry-result:not([hidden]) .js-plotly-plot", { timeout: 90000 });
+    await page.waitForFunction(() => !document.querySelector("#panel-morphometry button.busy"), null, { timeout: 90000 });
+  }
+  await page.locator('.tab-button[data-tab="fim"]').click();
+  await page.locator("#fim-mode-select").selectOption("profile");
+  await page.locator("#fim-profile-selector .subject-chip", { hasText: "cohort-03" }).click();
+  await page.locator("#fim-run").click();
+  await page.waitForSelector("#fim-result:not([hidden]) .fim-insight", { timeout: 90000 });
+  await page.waitForFunction(() => !document.querySelector("#panel-fim button.busy"), null, { timeout: 90000 });
+  await page.waitForTimeout(800);
+  if (view === "export") {
+    await page.locator('.tab-button[data-tab="export"]').click();
+    await page.waitForSelector("#ex-adv-list li");
+    await page.waitForTimeout(400);
+  }
+}
+
+async function prepareHelp(page) {
+  await prepareData(page);
+  await page.locator('.tab-button[data-tab="fim"]').click();
+  await page.locator("#help-button").click();
+  await page.waitForSelector("#help-dialog[open]");
+  await page.waitForTimeout(300);
+}
+
 async function prepareExport(page) {
   await openViewer(page);
   // One hand-excluded point so the record has an exclusion to report.
@@ -319,7 +360,9 @@ async function prepareResultsCode(page) {
     process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}
   );
   try {
+    const only = process.env.SHOT_ONLY ? process.env.SHOT_ONLY.split(",") : null;
     for (const shot of SHOTS) {
+      if (only && only.indexOf(shot.name) === -1) { continue; }
       const context = await browser.newContext({
         colorScheme: shot.scheme,
         viewport: { width: shot.width, height: shot.height },

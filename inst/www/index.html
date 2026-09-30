@@ -41,7 +41,15 @@
           <span class="dot" aria-hidden="true"></span>
           <span id="dataset-label" aria-live="polite">No dataset loaded.</span>
         </div>
+        <button type="button" id="help-button" class="ghost help-button" aria-haspopup="dialog" aria-label="Help for this view" title="Help (?)">?</button>
       </header>
+      <dialog id="help-dialog" class="help-dialog" aria-labelledby="help-title">
+        <div class="help-head">
+          <h2 id="help-title">Help</h2>
+          <button type="button" id="help-close" class="ghost" aria-label="Close help">Close</button>
+        </div>
+        <div id="help-body"></div>
+      </dialog>
       <div id="status" role="status" aria-live="polite" class="status-region"></div>
 
       <main id="main" class="views">
@@ -396,8 +404,13 @@
     <h2 tabindex="-1">Export</h2>
     <div id="ex-empty" class="card">
       <h3>Nothing to export yet</h3>
-      <p>Run an analysis first. Tables, figures and the analysis record all describe a specific run.</p>
+      <p>Run an analysis first. Tables, figures and the analysis record all describe a specific run. Morphometry and FIM results also appear here once you have run them.</p>
       <button type="button" onclick="window.opncaShowView('codegen')">Go to Analyze</button>
+    </div>
+    <div id="ex-adv" class="card" hidden>
+      <h3>Advanced analyses</h3>
+      <p class="muted small">Tables from Morphometry and FIM, as they were last run. Excluded observations were left out.</p>
+      <ul class="ex-list" id="ex-adv-list"></ul>
     </div>
     <div id="ex-body" hidden>
       <p id="ex-stale" class="banner banner-warn" hidden></p>
@@ -790,5 +803,6 @@
   <script src="morphometry.js"></script>
   <script src="fim.js"></script>
   <script src="outliers.js"></script>
+  <script src="help.js"></script>
 </body>
 </html>

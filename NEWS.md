@@ -14,6 +14,11 @@
 
 ## Interactive app
 
+* Export lists the Morphometry and FIM tables as CSV downloads once those tools have run.
+* FIM draws excluded observations as grey crosses, and explains when every observation of the
+  chosen subject is excluded.
+* A help drawer (the **?** button or the `?` key) explains the current view.
+
 * FIM's profile mode has a Compare models tab: a sentence on whether the best structure is
   well identified, bars and a fit-versus-identifiability scatter coloured by identifiability,
   a sortable table with every criterion, criterion and convergence / identifiability filters,

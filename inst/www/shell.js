@@ -167,6 +167,18 @@
     });
   });
 
+  // Advanced tools (Morphometry, FIM) publish their latest tables here so the
+  // Export view can offer them without knowing how each tool works.
+  window.opncaAdvanced = {};
+  window.opncaPublishAdvanced = function (tool, entry) {
+    if (entry) {
+      window.opncaAdvanced[tool] = Object.assign({ version: window.opncaDataVersion }, entry);
+    } else {
+      delete window.opncaAdvanced[tool];
+    }
+    document.dispatchEvent(new CustomEvent("opnca:advancedresults"));
+  };
+
   // The first view is shown now (so the page never flashes the wrong panel),
   // but announced only once every script has registered its opnca:view
   // listener - otherwise a reload or deep link to a view would leave that

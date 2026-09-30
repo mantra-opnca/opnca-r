@@ -1186,3 +1186,73 @@ test("fim cohort mode: subject winners are summarised by structure", async ({ pa
   await expect(page.locator("#fim-tables [role=tabpanel]:visible tbody tr").first()).toBeVisible();
   await healthy(page, monitor, "subject winners");
 });
+
+test("fim and morphometry: excluded points are drawn as crosses, results reach Export, and an all-excluded subject is explained", async ({ page }) => {
+  test.setTimeout(240000);
+  const monitor = await open(page);
+  await runTool(page, "outliers");
+  await page.locator("#outliers-profile-selector .subject-chip", { hasText: "cohort-03" }).click();
+  await page.locator("#ol-points tbody tr", { hasText: "265.056" }).locator("input").check();
+  await page.locator("#ol-apply-selection").click();
+  await expect(page.locator("#outliers-exclusions")).toContainText("excluded");
+
+  await nav(page, "export");
+  await expect(page.locator("#ex-empty")).toBeVisible();
+  await expect(page.locator("#ex-adv")).toBeHidden();
+
+  await runTool(page, "morphometry");
+  await nav(page, "fim");
+  await page.locator("#fim-mode-select").selectOption("profile");
+  await page.locator("#fim-profile-selector .subject-chip", { hasText: "cohort-03" }).click();
+  await page.locator("#fim-run").click();
+  await expect(page.locator("#fim-result .fim-insight")).toBeVisible({ timeout: 90000 });
+  await settle(page);
+  await expect(page.locator("#fim-chart")).toContainText("Excluded (not fitted)");
+  await healthy(page, monitor, "fim with an excluded point");
+
+  await nav(page, "export");
+  await expect(page.locator("#ex-empty")).toBeHidden();
+  await expect(page.locator("#ex-adv")).toBeVisible();
+  await expect(page.locator("#ex-adv-list li")).toContainText(["Morphometry: Exposures", "Morphometry: Cohort features", "FIM (profile, cohort-03): Ranked candidates", "FIM (profile, cohort-03): Parameter estimates"]);
+  const ranked = await download(page, () => page.locator("#ex-adv-list li", { hasText: "Ranked candidates" }).getByRole("button").click());
+  expect(ranked.name).toMatch(/^opnca-fim-ranked-candidates-\d{8}\.csv$/);
+  expect(ranked.text.split("\r\n")[0]).toContain("structure");
+  expect(ranked.text).not.toMatch(/NaN|undefined/);
+  await healthy(page, monitor, "export with advanced results");
+
+  // Excluding every observation of the subject is explained, not reported as "not found".
+  const base = baseUrl.replace(/\/$/, "");
+  const all = await page.request.post(base + "/api/v1/dataset/exclude", { data: { profiles: ["cohort-03"] } });
+  expect(all.ok()).toBeTruthy();
+  await page.reload();
+  await nav(page, "fim");
+  await page.locator("#fim-mode-select").selectOption("profile");
+  await page.locator("#fim-profile-selector .subject-chip", { hasText: "cohort-03" }).click();
+  await page.locator("#fim-run").click();
+  await expect(page.locator("#status")).toContainText("Every observation of cohort-03 is excluded", { timeout: 30000 });
+});
+
+test("help: the drawer explains the current view, follows navigation, and stays out of the way while typing", async ({ page }) => {
+  const monitor = await open(page);
+  const dialog = page.locator("#help-dialog");
+  await expect(dialog).toBeHidden();
+  await page.keyboard.press("?");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator("h3")).toHaveText("Loading data");
+  await healthy(page, monitor, "help open");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+
+  await nav(page, "fim");
+  await page.locator("#help-button").click();
+  await expect(dialog.locator("h3")).toHaveText("FIM model comparison");
+  await page.locator("#help-close").click();
+  await expect(dialog).toBeHidden();
+
+  // Typing a question mark in a field is just typing.
+  await nav(page, "data");
+  await page.locator('[data-mapping-role="id"]').focus();
+  await page.keyboard.press("?");
+  await expect(dialog).toBeHidden();
+  await healthy(page, monitor, "help closed");
+});

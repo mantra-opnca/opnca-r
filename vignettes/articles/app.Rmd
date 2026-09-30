@@ -228,6 +228,12 @@ The **Export** view takes a finished run away as files:
   writes the wide table. If the data or exclusions change after the run, the
   view warns that the export is out of date.
 
+![Once Morphometry or FIM has been run, their tables can be downloaded from the same view.](img/export-advanced.png)
+
+Morphometry and FIM tables (exposures, cohort features, ranked candidates,
+parameter estimates, ...) are listed under *Advanced analyses* as soon as you have run
+those tools, each as a CSV, marked out of date if the data changed afterwards.
+
 ## 6. Screen for outliers
 
 ![Outliers at rest: pick the tiers, press one button. Settings and the generated R call are one click away, and the line under the button says whether anything is excluded.](img/outliers-setup.png)
@@ -356,12 +362,27 @@ what the better-fitting model costs in precision. The curves for the best ten co
 back with the fit (`opnca_fim(top_k = 10)`); any other model you mark is fitted on
 its own when you tick it.
 
+### Exclusions in FIM
+
+![With cohort-03's peak excluded, the point is drawn as a cross, the fit ignores it, and the best structure changes.](img/fim-profile-excluded.png)
+
+FIM fits only the observations that are not excluded. The plot draws the ones it
+left out as grey crosses, so a dropped point is never silent. Compare this with the
+earlier figure, where the peak was fitted: without it the one-compartment model is no longer
+an overparameterized winner. If every observation of a subject is excluded, FIM says so
+instead of trying to fit nothing.
+
 ![The Initial estimates tab: copyable, highlighted starting values for NONMEM, Monolix, Pumas and nlmixr2.](img/fim-initial-estimates.png)
 
 The results come as tabs. *Initial estimates* holds one highlighted code block
 per tool, each with a Copy button, ready to paste into a control file or script.
 
 ## Getting around
+
+![The help drawer explains the current view; `?` opens it from anywhere.](img/help-drawer.png)
+
+The **?** button in the top bar (or the `?` key) opens a short explanation of the view
+you are on, what is easy to miss, and the keyboard shortcuts.
 
 A left rail lists the views in workflow order, with a link for each
 (`#/data`, `#/codegen`, ...), so the browser's Back button and bookmarks work.

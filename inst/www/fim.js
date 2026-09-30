@@ -263,6 +263,7 @@
   // A different dataset makes the last result meaningless: go back to the empty state.
   function resetResults() {
     lastResult = null;
+    window.opncaPublishAdvanced("fim", null);
     resultDiv.hidden = true;
     emptyCard.hidden = false;
   }
@@ -401,6 +402,12 @@
     });
     traces.push({ x: observed.map(function (r) { return r.time; }), y: observed.map(function (r) { return r.concentration; }),
       mode: "markers", name: "Observed", marker: { color: c.fg, size: 8 } });
+    var dropped = result.excluded_observations || [];
+    if (dropped.length) {
+      traces.push({ x: dropped.map(function (r) { return r.time; }), y: dropped.map(function (r) { return r.concentration; }),
+        mode: "markers", name: "Excluded (not fitted)",
+        marker: { symbol: "x-thin", color: c.muted, size: 9, line: { width: 2, color: c.muted } } });
+    }
     theme.draw(chartDiv, traces, theme.layout({
       xaxis: { title: "Time" }, yaxis: { title: "Concentration" },
       legend: { orientation: "h", y: -0.3 }, margin: { t: 24, r: 16, b: 90, l: 64 }
@@ -458,8 +465,22 @@
     summaryDiv.appendChild(card);
   }
 
+  function publishTables(result) {
+    var tables;
+    if (result.mode === "cohort") {
+      tables = [{ name: "Candidate support", rows: result.candidate_support }, { name: "Cohort parameters", rows: result.cohort_parameters },
+        { name: "Subject winners", rows: result.subject_winners }];
+    } else if (result.mode === "profile") {
+      tables = [{ name: "Ranked candidates", rows: result.ranked_candidates }, { name: "Parameter estimates", rows: result.parameter_estimates }];
+    } else {
+      tables = [{ name: "NCA anchors", rows: namedValues(result.nca_anchors) }, { name: "Refined parameters", rows: result.refined_parameters }];
+    }
+    window.opncaPublishAdvanced("fim", { label: "FIM (" + result.mode.replace("_", " ") + (result.profile_id ? ", " + result.profile_id : "") + ")", tables: tables });
+  }
+
   function renderFimResult(result) {
     lastResult = result;
+    publishTables(result);
     ranSig = window.opncaSchemaSig;
     staleBanner.hidden = true;
     tablesDiv.innerHTML = "";

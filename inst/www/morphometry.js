@@ -140,6 +140,9 @@
     if (exposures !== undefined) {
       lastExposures = exposures || [];
       lastAttributions = attributions || [];
+      window.opncaPublishAdvanced("morphometry", { label: "Morphometry", tables: [
+        { name: "Exposures", rows: lastExposures }, { name: "Cohort features", rows: lastAttributions }
+      ] });
     }
     var subject = selector ? selector.getSelected() : null;
     function pick(rows) {
@@ -246,6 +249,7 @@
     // keeps the signature and only marks the run stale.)
     if (window.opncaSchemaSig === ranSig) { return; }
     lastBySubject = null;
+    window.opncaPublishAdvanced("morphometry", null);
     resultDiv.hidden = true;
     emptyCard.hidden = false;
   });

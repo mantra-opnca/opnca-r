@@ -623,6 +623,9 @@ test_that(".opnca_route_analysis_fim leaves excluded observations out, and says 
   expect_equal(nrow(with_all$data$observed), 8L)
   expect_equal(nrow(without$data$observed), 7L)
   expect_false(4 %in% without$data$observed$time)
+  expect_length(without$data$excluded_observations, 1L)
+  expect_equal(without$data$excluded_observations[[1]]$time, 4)
+  expect_null(with_all$data$excluded_observations)
   expect_false(isTRUE(all.equal(with_all$data$ranked_candidates$aic[1], without$data$ranked_candidates$aic[1])))
 
   # Every observation of the chosen subject excluded: a clear 400, not "profile not found".
