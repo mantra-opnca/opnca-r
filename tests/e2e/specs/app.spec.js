@@ -16,14 +16,29 @@ test.afterAll(() => {
   stopApp(appProcess);
 });
 
-test("loads with the demo dataset already in the header", async ({ page }) => {
+test("opens on the Data view with the demo dataset already loaded", async ({ page }) => {
   await page.goto(baseUrl);
   await expect(page.locator("#dataset-label")).toHaveText(/theoph_sample\.csv/);
-  await expect(page.locator("#demo-select")).toBeVisible();
+  await expect(page.locator("#view-title")).toHaveText("Data");
+  await expect(page.locator('[data-demo="cohort_sample.csv"]')).toBeVisible();
+  await expect(page.locator("#mapping-card")).toBeVisible();
+  await expect(page.locator("#data-preview tbody tr").first()).toBeVisible();
+});
+
+test("column mapping is shared with the other views and the theme switch works", async ({ page }) => {
+  await page.goto(baseUrl);
+  await expect(page.locator('[data-mapping-role="id"]')).toHaveValue("USUBJID");
+  await page.locator('.tab-button[data-tab="codegen"]').click();
+  await expect(page).toHaveURL(/#\/codegen$/);
+  await expect(page.locator("#view-title")).toHaveText("Analyze");
+  await expect(page.locator('#codegen-form select[name="id"]')).toHaveValue("USUBJID");
+  await page.locator("#theme-toggle").click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 
 test("plots profiles for the default dataset, with working log-scale and table toggles", async ({ page }) => {
   await page.goto(baseUrl);
+  await page.locator('.tab-button[data-tab="profiles"]').click();
   await page.getByRole("button", { name: "Plot profiles" }).click();
   await expect(page.locator("#status")).toHaveText(/Loaded \d+ points\./);
   await expect(page.locator("#profiles-chart svg").first()).toBeVisible();
@@ -40,9 +55,10 @@ test("plots profiles for the default dataset, with working log-scale and table t
 
 test("steps through individual profiles on the multi-subject demo via the shared profile selector", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.locator("#demo-select").selectOption("cohort_sample.csv");
+  await page.locator(\'[data-demo="cohort_sample.csv"]\').click();
   await expect(page.locator("#dataset-label")).toHaveText(/cohort_sample\.csv/);
 
+  await page.locator('.tab-button[data-tab="profiles"]').click();
   await page.getByRole("button", { name: "Plot profiles" }).click();
   await expect(page.locator("#status")).toHaveText(/Loaded \d+ points\./);
 
@@ -66,7 +82,7 @@ test("steps through individual profiles on the multi-subject demo via the shared
 
 test("generates an opnca() call in the code generator and updates it live", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.getByRole("button", { name: "NCA" }).click();
+  await page.locator('.tab-button[data-tab="codegen"]').click();
 
   const output = page.locator("#codegen-output");
   await expect(output).toContainText('id = "USUBJID"');
@@ -79,7 +95,7 @@ test("generates an opnca() call in the code generator and updates it live", asyn
 
 test("code generator's preview runs a real opnca() call and shows a results table", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.getByRole("button", { name: "NCA" }).click();
+  await page.locator('.tab-button[data-tab="codegen"]').click();
   await page.getByRole("button", { name: "Preview results" }).click();
 
   await expect(page.locator("#status")).toHaveText(/Preview complete\./, { timeout: 15000 });
@@ -91,7 +107,7 @@ test("code generator's preview runs a real opnca() call and shows a results tabl
 
 test("code generator's preview reflects a changed terminal-phase rule", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.getByRole("button", { name: "NCA" }).click();
+  await page.locator('.tab-button[data-tab="codegen"]').click();
   await page.locator('input[name="terminal_min_points"]').fill("6");
   await page.getByRole("button", { name: "Preview results" }).click();
   await expect(page.locator("#status")).toHaveText(/Preview complete\./, { timeout: 15000 });
@@ -110,10 +126,10 @@ test("uploading a CSV replaces the loaded dataset", async ({ page }) => {
 
 test("runs cohort morphometry on the multi-subject demo dataset", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.locator("#demo-select").selectOption("cohort_sample.csv");
+  await page.locator(\'[data-demo="cohort_sample.csv"]\').click();
   await expect(page.locator("#dataset-label")).toHaveText(/cohort_sample\.csv/);
 
-  await page.getByRole("button", { name: "Morphometry" }).click();
+  await page.locator('.tab-button[data-tab="morphometry"]').click();
   await page.locator('input[name="mcmc_draws"]').fill("5");
   await page.locator('input[name="dense_points"]').fill("10");
   await page.getByRole("button", { name: "Run morphometry" }).click();
@@ -128,10 +144,10 @@ test("runs cohort morphometry on the multi-subject demo dataset", async ({ page 
 
 test("runs a cohort-mode FIM analysis on the multi-subject demo dataset", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.locator("#demo-select").selectOption("cohort_sample.csv");
+  await page.locator(\'[data-demo="cohort_sample.csv"]\').click();
   await expect(page.locator("#dataset-label")).toHaveText(/cohort_sample\.csv/);
 
-  await page.getByRole("button", { name: "FIM" }).click();
+  await page.locator('.tab-button[data-tab="fim"]').click();
   await page.getByRole("button", { name: "Run FIM analysis" }).click();
 
   await expect(page.locator("#status")).toHaveText(/FIM analysis complete\./, { timeout: 60000 });
@@ -140,10 +156,10 @@ test("runs a cohort-mode FIM analysis on the multi-subject demo dataset", async 
 
 test("FIM's profile mode reveals a profile selector and plots a fitted-curve-vs-observed overlay", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.locator("#demo-select").selectOption("cohort_sample.csv");
+  await page.locator(\'[data-demo="cohort_sample.csv"]\').click();
   await expect(page.locator("#dataset-label")).toHaveText(/cohort_sample\.csv/);
 
-  await page.getByRole("button", { name: "FIM" }).click();
+  await page.locator('.tab-button[data-tab="fim"]').click();
   const profileSelector = page.locator("#fim-profile-selector");
   await expect(profileSelector).toBeHidden();
 
@@ -198,10 +214,10 @@ test("FIM's profile mode reveals a profile selector and plots a fitted-curve-vs-
 
 test("screens for outliers on the multi-subject demo dataset and marks flagged points on the chart", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.locator("#demo-select").selectOption("cohort_sample.csv");
+  await page.locator(\'[data-demo="cohort_sample.csv"]\').click();
   await expect(page.locator("#dataset-label")).toHaveText(/cohort_sample\.csv/);
 
-  await page.getByRole("button", { name: "Outliers" }).click();
+  await page.locator('.tab-button[data-tab="outliers"]').click();
   await page.getByRole("button", { name: "Screen for outliers" }).click();
 
   await expect(page.locator("#status")).toHaveText(/Outlier screening complete\./, { timeout: 30000 });
@@ -212,10 +228,10 @@ test("screens for outliers on the multi-subject demo dataset and marks flagged p
 
 test("applying Tier 1 exclusions from Outliers makes the new column available on the NCA tab", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.locator("#demo-select").selectOption("cohort_sample.csv");
+  await page.locator(\'[data-demo="cohort_sample.csv"]\').click();
   await expect(page.locator("#dataset-label")).toHaveText(/cohort_sample\.csv/);
 
-  await page.getByRole("button", { name: "Outliers" }).click();
+  await page.locator('.tab-button[data-tab="outliers"]').click();
   await page.getByRole("button", { name: "Screen for outliers" }).click();
   await expect(page.locator("#status")).toHaveText(/Outlier screening complete\./, { timeout: 30000 });
 
@@ -224,10 +240,10 @@ test("applying Tier 1 exclusions from Outliers makes the new column available on
   await applyButton.click();
   await expect(page.locator("#outliers-apply-status")).toContainText("OPNCA_EXCLUDED now marks");
 
-  await page.getByRole("button", { name: "NCA" }).click();
+  await page.locator('.tab-button[data-tab="codegen"]').click();
   await expect(page.locator('#codegen-form select[name="excluded"]')).toHaveValue("OPNCA_EXCLUDED");
 
-  await page.getByRole("button", { name: "Outliers" }).click();
+  await page.locator('.tab-button[data-tab="outliers"]').click();
   await page.getByRole("button", { name: "Clear all applied exclusions" }).click();
   await expect(page.locator("#outliers-apply-status")).toContainText("OPNCA_EXCLUDED now marks 0 row(s)");
 });

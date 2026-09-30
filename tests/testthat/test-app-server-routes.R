@@ -117,6 +117,23 @@ test_that(".opnca_route_dataset_schema 404s with no dataset, and reports schema 
   expect_identical(result2$data$columns, c("USUBJID", "ACTUAL_TIME"))
 })
 
+test_that(".opnca_route_dataset_preview 404s with no dataset, and returns the load payload once loaded", {
+  empty_env <- new.env(parent = emptyenv())
+  empty_env$data <- NULL
+  response <- fake_response()
+  result <- .opnca_route_dataset_preview(fake_request(headers = valid_host()), response, PORT, empty_env)
+  expect_false(result$ok)
+  expect_identical(response$status, 404L)
+
+  loaded_env <- new.env(parent = emptyenv())
+  loaded_env$data <- .opnca_app_load_demo_dataset("theoph_sample.csv")
+  loaded_env$source_label <- "demo: theoph_sample.csv"
+  result2 <- .opnca_route_dataset_preview(fake_request(headers = valid_host()), fake_response(), PORT, loaded_env)
+  expect_true(result2$ok)
+  expect_identical(result2$data$source_label, "demo: theoph_sample.csv")
+  expect_true(all(c("report", "schema", "preview") %in% names(result2$data)))
+})
+
 profile_env <- function() {
   env <- new.env(parent = emptyenv())
   env$data <- data.frame(

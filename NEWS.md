@@ -1,5 +1,16 @@
 # opnca
 
+# opnca (development version)
+
+## Interactive app
+
+* `opnca_app()` has a redesigned shell: a left-rail workflow navigation, a
+  Data view with demo cards, drag-and-drop CSV upload, a dataset summary with
+  format checks, a shared column mapping (remembered in the browser and applied
+  to every view) and a preview table, light/dark/auto theming, and toast
+  notifications. Plotly and the UI font are now bundled, so the app no longer
+  needs internet access. New `GET /api/v1/dataset/preview` route.
+
 # opnca 0.2.1
 
 ## Bug fixes

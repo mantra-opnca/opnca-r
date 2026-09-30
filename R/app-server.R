@@ -368,6 +368,20 @@
   .opnca_ok_envelope(.opnca_app_schema(dataset_env$data))
 }
 
+# Same payload the demo/upload routes return on load (source label, format
+# report, schema, first rows), for a page that opens onto an
+# already-loaded dataset - opnca_app() always preloads one - and so has no
+# load response to render from.
+.opnca_route_dataset_preview <- function(request, response, port, dataset_env) {
+  .opnca_route_validate_host(request, port)
+  missing_dataset <- .opnca_app_require_dataset(dataset_env)
+  if (!is.null(missing_dataset)) {
+    response$status <- 404L
+    return(missing_dataset)
+  }
+  .opnca_ok_envelope(.opnca_app_dataset_loaded_payload(dataset_env$data, dataset_env$source_label))
+}
+
 .opnca_route_dataset_profiles <- function(request, response, port, dataset_env) {
   .opnca_route_validate_host(request, port)
   missing_dataset <- .opnca_app_require_dataset(dataset_env)
@@ -652,6 +666,9 @@
     }) |>
     plumber2::api_get("/api/v1/dataset/schema", function(request, response) {
       .opnca_route_dataset_schema(request, response, port, dataset_env)
+    }) |>
+    plumber2::api_get("/api/v1/dataset/preview", function(request, response) {
+      .opnca_route_dataset_preview(request, response, port, dataset_env)
     }) |>
     plumber2::api_get("/api/v1/dataset/profiles", function(request, response) {
       .opnca_route_dataset_profiles(request, response, port, dataset_env)

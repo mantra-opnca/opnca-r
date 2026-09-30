@@ -1,0 +1,150 @@
+// App shell: view routing (hash-based, so a view is linkable and the browser
+// Back button works), the aria-live status region, error toasts, the shared
+// "button in flight" state, and the light/dark/auto theme switch. Every other
+// script talks to the shell only through the window.opnca* helpers below.
+(function () {
+  var statusEl = document.getElementById("status");
+  var titleEl = document.getElementById("view-title");
+  var buttons = Array.prototype.slice.call(document.querySelectorAll(".tab-button"));
+  var panels = Array.prototype.slice.call(document.querySelectorAll(".tab-panel"));
+  var toastHost = null;
+
+  function storageGet(key) {
+    try {
+      return window.localStorage.getItem(key);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function storageSet(key, value) {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch (e) {
+      // Private windows / blocked storage: the app just doesn't remember.
+    }
+  }
+  window.opncaStorage = { get: storageGet, set: storageSet };
+
+  function toast(message, kind) {
+    if (!toastHost) {
+      toastHost = document.createElement("div");
+      toastHost.className = "toast-host";
+      document.body.appendChild(toastHost);
+    }
+    var el = document.createElement("div");
+    el.className = "toast toast-" + (kind || "info");
+    el.textContent = message;
+    toastHost.appendChild(el);
+    window.setTimeout(function () {
+      el.classList.add("toast-out");
+      window.setTimeout(function () {
+        if (el.parentNode) {
+          el.parentNode.removeChild(el);
+        }
+      }, 250);
+    }, kind === "error" ? 9000 : 3500);
+  }
+  window.opncaToast = toast;
+
+  // The status region stays the single aria-live channel (screen readers and
+  // the e2e specs read it); errors are additionally raised as a toast so a
+  // failure is visible even when the user has scrolled away from the top.
+  function setStatus(message, isError) {
+    statusEl.textContent = message;
+    statusEl.classList.toggle("status-error", !!isError);
+    if (isError) {
+      toast(message, "error");
+    }
+  }
+  window.opncaSetStatus = setStatus;
+
+  // Disables the button and shows a small inline spinner while its request
+  // is pending, so a multi-second Morphometry/FIM call doesn't look like
+  // nothing happened. Restores the button's original label when done.
+  function setBusy(button, isBusy) {
+    if (!button) {
+      return;
+    }
+    if (isBusy) {
+      if (!button.dataset.opncaLabel) {
+        button.dataset.opncaLabel = button.textContent;
+      }
+      button.disabled = true;
+      button.classList.add("busy");
+      button.textContent = button.dataset.opncaLabel;
+    } else {
+      button.disabled = false;
+      button.classList.remove("busy");
+      if (button.dataset.opncaLabel) {
+        button.textContent = button.dataset.opncaLabel;
+      }
+    }
+  }
+  window.opncaSetBusy = setBusy;
+
+  function viewFromHash() {
+    var name = (window.location.hash || "").replace(/^#\/?/, "");
+    return panels.some(function (p) { return p.id === "panel-" + name; }) ? name : "data";
+  }
+
+  function show(name, moveFocus) {
+    buttons.forEach(function (b) {
+      var selected = b.getAttribute("data-tab") === name;
+      b.setAttribute("aria-selected", String(selected));
+      if (selected) {
+        b.setAttribute("aria-current", "page");
+        titleEl.textContent = b.textContent.replace(/^\s*[\d·]\s*/, "");
+      } else {
+        b.removeAttribute("aria-current");
+      }
+    });
+    panels.forEach(function (panel) {
+      var isTarget = panel.id === "panel-" + name;
+      panel.hidden = !isTarget;
+      if (isTarget && moveFocus) {
+        var heading = panel.querySelector("h2");
+        if (heading) {
+          heading.focus({ preventScroll: true });
+        }
+      }
+    });
+    document.dispatchEvent(new CustomEvent("opnca:view", { detail: { view: name } }));
+    window.scrollTo(0, 0);
+  }
+  window.opncaShowView = function (name) {
+    window.location.hash = "#/" + name;
+  };
+
+  buttons.forEach(function (button) {
+    button.addEventListener("click", function () {
+      window.opncaShowView(button.getAttribute("data-tab"));
+    });
+  });
+  window.addEventListener("hashchange", function () {
+    show(viewFromHash(), true);
+  });
+
+  // Theme: "auto" follows the OS (the CSS media query); light/dark pin it.
+  var themeButton = document.getElementById("theme-toggle");
+  var themes = ["auto", "light", "dark"];
+  function applyTheme(theme) {
+    if (theme === "auto") {
+      document.documentElement.removeAttribute("data-theme");
+    } else {
+      document.documentElement.setAttribute("data-theme", theme);
+    }
+    themeButton.textContent = "Theme: " + theme;
+    document.dispatchEvent(new CustomEvent("opnca:theme", { detail: { theme: theme } }));
+  }
+  var savedTheme = storageGet("opnca.theme");
+  var theme = themes.indexOf(savedTheme) === -1 ? "auto" : savedTheme;
+  applyTheme(theme);
+  themeButton.addEventListener("click", function () {
+    theme = themes[(themes.indexOf(theme) + 1) % themes.length];
+    storageSet("opnca.theme", theme);
+    applyTheme(theme);
+  });
+
+  show(viewFromHash(), false);
+})();

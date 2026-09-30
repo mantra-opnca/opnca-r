@@ -5,32 +5,94 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>opnca</title>
   <link rel="stylesheet" href="style.css" />
-  <!-- Pinned exact version - bump deliberately, not via @latest, for reproducibility. -->
-  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <!-- Vendored (MIT, plotly.js cartesian bundle v2.35.2) so the app works offline. -->
+  <script src="vendor/plotly-cartesian.min.js"></script>
 </head>
 <body>
-  <header class="app-header">
-    <h1>opnca</h1>
-    <div class="dataset-controls">
-      <label for="demo-select">Load demo dataset</label>
-      <select id="demo-select"><option value="">(choose a demo dataset)</option></select>
-      <label for="upload-input">Or upload a CSV</label>
-      <input id="upload-input" type="file" accept=".csv,text/csv" />
-      <span id="dataset-label" aria-live="polite">No dataset loaded.</span>
-    </div>
-  </header>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="app">
+    <aside class="rail" aria-label="Primary">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">o</span>
+        <span class="brand-name">opnca</span>
+      </div>
+      <nav class="rail-nav" aria-label="App sections">
+        <p class="rail-heading">Workflow</p>
+        <button type="button" class="tab-button" data-tab="data" aria-selected="true"><span class="step" aria-hidden="true">1</span>Data</button>
+        <button type="button" class="tab-button" data-tab="profiles" aria-selected="false"><span class="step" aria-hidden="true">2</span>Profiles</button>
+        <button type="button" class="tab-button" data-tab="codegen" aria-selected="false"><span class="step" aria-hidden="true">3</span>Analyze</button>
+        <p class="rail-heading">Advanced</p>
+        <button type="button" class="tab-button" data-tab="morphometry" aria-selected="false"><span class="step" aria-hidden="true">&middot;</span>Morphometry</button>
+        <button type="button" class="tab-button" data-tab="fim" aria-selected="false"><span class="step" aria-hidden="true">&middot;</span>FIM</button>
+        <button type="button" class="tab-button" data-tab="outliers" aria-selected="false"><span class="step" aria-hidden="true">&middot;</span>Outliers</button>
+      </nav>
+      <div class="rail-foot">
+        <button type="button" id="theme-toggle" class="ghost" aria-label="Switch color theme">Theme: auto</button>
+        <span id="app-version" class="muted small"></span>
+      </div>
+    </aside>
 
-  <nav class="tabs" aria-label="App sections">
-    <button type="button" class="tab-button" data-tab="profiles" aria-selected="true">Profiles</button>
-    <button type="button" class="tab-button" data-tab="codegen" aria-selected="false">NCA</button>
-    <button type="button" class="tab-button" data-tab="morphometry" aria-selected="false">Morphometry</button>
-    <button type="button" class="tab-button" data-tab="fim" aria-selected="false">FIM</button>
-    <button type="button" class="tab-button" data-tab="outliers" aria-selected="false">Outliers</button>
-  </nav>
+    <div class="main-col">
+      <header class="topbar">
+        <h1 id="view-title">Data</h1>
+        <div class="dataset-chip" id="dataset-chip">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="dataset-label" aria-live="polite">No dataset loaded.</span>
+        </div>
+      </header>
+      <div id="status" role="status" aria-live="polite" class="status-region"></div>
 
-  <div id="status" role="status" aria-live="polite" class="status-region"></div>
+      <main id="main" class="views">
+        <section id="panel-data" class="tab-panel">
+          <h2 tabindex="-1">Data</h2>
+          <p class="lede">Load a dataset, tell opnca which columns hold the subject, time and
+            concentration, and check that the rows look right before analysing.</p>
 
-  <main id="panel-profiles" class="tab-panel">
+          <div class="grid two">
+            <div class="card" id="demo-card">
+              <h3>Try a demo</h3>
+              <div id="demo-cards" class="demo-list"></div>
+            </div>
+            <div class="card">
+              <h3>Upload a CSV</h3>
+              <label class="dropzone" id="dropzone" for="upload-input">
+                <span class="dropzone-title">Drop a .csv file here</span>
+                <span class="muted small">or click to browse &middot; parsed in this R session, up to 5&nbsp;MB, never sent elsewhere</span>
+                <span class="dropzone-button" aria-hidden="true">Browse files</span>
+                <input id="upload-input" type="file" accept=".csv,text/csv" />
+              </label>
+            </div>
+          </div>
+
+          <div class="card" id="data-summary-card" hidden>
+            <div class="card-head">
+              <h3>Current dataset</h3>
+              <span id="data-format-badge" class="badge"></span>
+            </div>
+            <dl class="stats" id="data-stats"></dl>
+            <ul id="data-issues" class="issue-list"></ul>
+          </div>
+
+          <div class="card" id="mapping-card" hidden>
+            <h3>Column mapping</h3>
+            <p class="muted small">Choices are remembered in this browser and applied to every analysis screen.</p>
+            <form id="mapping-form" class="mapping-grid" onsubmit="return false">
+              <label>Subject ID <select data-mapping-role="id"></select></label>
+              <label>Time <select data-mapping-role="time"></select></label>
+              <label>Concentration <select data-mapping-role="concentration"></select></label>
+              <label>Dose <select data-mapping-role="dose"><option value="">(none)</option></select></label>
+              <label>Route <select data-mapping-role="route"><option value="">(none)</option></select></label>
+              <label>Excluded flag <select data-mapping-role="excluded"><option value="">(none)</option></select></label>
+            </form>
+          </div>
+
+          <div class="card" id="preview-card" hidden>
+            <h3>Preview <span class="muted small" id="preview-note"></span></h3>
+            <div id="data-preview" class="table-scroll"></div>
+          </div>
+        </section>
+
+  <section id="panel-profiles" class="tab-panel" hidden>
     <h2 tabindex="-1">Profiles</h2>
     <form id="profiles-column-form" class="column-form">
       <fieldset>
@@ -50,10 +112,10 @@
     <div id="profiles-table-wrapper" hidden>
       <div id="profiles-table" class="table-scroll"></div>
     </div>
-  </main>
+  </section>
 
-  <main id="panel-codegen" class="tab-panel" hidden>
-    <h2 tabindex="-1">NCA</h2>
+  <section id="panel-codegen" class="tab-panel" hidden>
+    <h2 tabindex="-1">Analyze</h2>
     <p>Builds a copy-pasteable <code>opnca()</code> call from the dataset's
       columns and the options below. Building the code itself never calls
       the server - it is plain text templating in your browser. "Preview
@@ -168,10 +230,10 @@
     <button type="button" id="codegen-preview">Preview results</button>
     <div id="codegen-preview-profile-selector" class="profile-selector-mount" hidden></div>
     <div id="codegen-preview-wrapper" class="table-scroll"></div>
-  </main>
+  </section>
 
-  <main id="panel-morphometry" class="tab-panel" hidden>
-    <h2 tabindex="-1">Cohort Morphometry</h2>
+  <section id="panel-morphometry" class="tab-panel" hidden>
+    <h2 tabindex="-1">Cohort morphometry</h2>
     <form id="morphometry-form" class="column-form">
       <fieldset>
         <legend>Columns</legend>
@@ -217,10 +279,10 @@
     <div id="morphometry-profile-selector" class="profile-selector-mount" hidden></div>
     <div id="morphometry-chart"></div>
     <div id="morphometry-tables"></div>
-  </main>
+  </section>
 
-  <main id="panel-fim" class="tab-panel" hidden>
-    <h2 tabindex="-1">FIM Compartmental Analysis</h2>
+  <section id="panel-fim" class="tab-panel" hidden>
+    <h2 tabindex="-1">FIM compartmental analysis</h2>
     <form id="fim-form" class="column-form">
       <fieldset>
         <legend>Columns</legend>
@@ -288,10 +350,10 @@
     </form>
     <div id="fim-chart"></div>
     <div id="fim-tables"></div>
-  </main>
+  </section>
 
-  <main id="panel-outliers" class="tab-panel" hidden>
-    <h2 tabindex="-1">Outliers</h2>
+  <section id="panel-outliers" class="tab-panel" hidden>
+    <h2 tabindex="-1">Outlier screening</h2>
     <p>Runs <code>screen_outliers()</code>. Each tier below can be switched
       off independently - e.g. a small cohort that can't support Tier 2's
       3-profile minimum can still run Tier 1/3 screening alone rather than
@@ -379,12 +441,16 @@
     <div id="outliers-profile-selector" class="profile-selector-mount" hidden></div>
     <div id="outliers-chart"></div>
     <div id="outliers-tables"></div>
-  </main>
+  </section>
 
-  <noscript>This app needs JavaScript enabled to run.</noscript>
+        <noscript>This app needs JavaScript enabled to run.</noscript>
+      </main>
+    </div>
+  </div>
 
   <script src="api.js"></script>
-  <script src="tabs.js"></script>
+  <script src="shell.js"></script>
+  <script src="data-view.js"></script>
   <script src="profile-selector.js"></script>
   <script src="table-render.js"></script>
   <script src="r-code.js"></script>
@@ -393,6 +459,5 @@
   <script src="morphometry.js"></script>
   <script src="fim.js"></script>
   <script src="outliers.js"></script>
-  <script src="app.js"></script>
 </body>
 </html>
