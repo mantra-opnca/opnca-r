@@ -25,6 +25,8 @@
     profileChart: document.getElementById("rs-profile-chart"),
     profileNote: document.getElementById("rs-profile-note"),
     boxPicker: document.getElementById("rs-box-picker"),
+    boxLog: document.getElementById("rs-box-log"),
+    boxNote: document.getElementById("rs-box-note"),
     boxChart: document.getElementById("rs-box-chart"),
     code: document.getElementById("rs-code")
   };
@@ -45,7 +47,7 @@
   var state = {
     results: null, metrics: [], profiles: [], wide: {}, units: {}, raw: null,
     groupOf: {}, groups: [], groupBy: "",
-    pane: "params", plot: "overlay", log: false, gridPage: 0,
+    pane: "params", plot: "overlay", log: false, boxLog: false, gridPage: 0,
     boxSel: null, sortCol: null, asc: true, filter: ""
   };
 
@@ -369,15 +371,21 @@
 
   // Small multiples on manually laid-out axes (a fixed grid of independent
   // panels), so each profile keeps its own y scale.
-  function panelLayout(count, cols, rowHeight) {
+  // Gaps and margins are in pixels (converted to paper fractions), so a
+  // two-line panel title always has room above its panel, in the top margin
+  // for the first row and in the gap between rows below that.
+  function panelLayout(count, cols, rowHeight, titleLines) {
     var rows = Math.ceil(count / cols);
-    var layout = { margin: { t: 24, r: 10, b: 40, l: 50 }, showlegend: false, annotations: [] };
+    var lines = titleLines || 1;
+    var titlePx = 16 * lines + 8;
+    var area = rows * rowHeight;
+    var layout = { margin: { t: titlePx + 10, r: 10, b: 40, l: 50 }, showlegend: false, annotations: [] };
     var c = theme.colors();
     for (var i = 0; i < count; i++) {
       var r = Math.floor(i / cols);
       var col = i % cols;
       var xGap = 0.05;
-      var yGap = 0.16;
+      var yGap = (titlePx + 40) / area;
       var w = (1 - xGap * (cols - 1)) / cols;
       var h = (1 - yGap * (rows - 1)) / rows;
       var x0 = col * (w + xGap);
@@ -386,11 +394,11 @@
       layout["xaxis" + n] = { domain: [x0, x0 + w], anchor: "y" + n, gridcolor: c.border, linecolor: c.border, tickfont: { size: 10 }, automargin: true };
       layout["yaxis" + n] = { domain: [y1 - h, y1], anchor: "x" + n, gridcolor: c.border, linecolor: c.border, tickfont: { size: 10 }, automargin: true };
       layout.annotations.push({
-        xref: "paper", yref: "paper", x: x0 + w / 2, y: y1 + 0.02, xanchor: "center", yanchor: "bottom",
+        xref: "paper", yref: "paper", x: x0 + w / 2, y: y1 + 4 / area, xanchor: "center", yanchor: "bottom",
         showarrow: false, font: { size: 12, color: c.fg }, text: ""
       });
     }
-    layout.height = rows * rowHeight + 60;
+    layout.height = area + layout.margin.t + layout.margin.b;
     return { layout: layout, rows: rows };
   }
 
@@ -484,13 +492,19 @@
       els.boxChart.innerHTML = '<p class="muted">Choose one or more parameters above.</p>';
       return;
     }
-    var cols = Math.min(3, sel.length);
-    var panel = panelLayout(sel.length, cols, 260);
+    // Titles are the parameter name over its unit, on two lines; fewer
+    // columns when a name is long, so none is cut off at the panel edge.
+    var longest = Math.max.apply(null, sel.map(function (m) {
+      return Math.max(label(m).length, (state.units[m] || "").length + 2);
+    }));
+    var cols = Math.min(longest > 26 ? 2 : 3, sel.length);
+    var panel = panelLayout(sel.length, cols, 260, 2);
     var c = theme.colors();
     var traces = [];
     sel.forEach(function (m, i) {
       var n = i === 0 ? "" : String(i + 1);
-      panel.layout.annotations[i].text = heading(m);
+      panel.layout.annotations[i].text = label(m) + (state.units[m] ? "<br>(" + state.units[m] + ")" : "");
+      panel.layout["yaxis" + n].type = state.boxLog ? "log" : "linear";
       var anyValues = false;
       state.groups.forEach(function (g) {
         var ids = state.profiles.filter(function (id) {
@@ -514,7 +528,7 @@
         // A box of nothing renders as NaN paths; say so instead.
         var a = panel.layout.annotations[i];
         panel.layout.annotations.push({
-          xref: "paper", yref: "paper", x: a.x, y: a.y - 0.2, xanchor: "center", showarrow: false,
+          xref: "paper", yref: "paper", x: a.x, y: a.y - 80 / panel.layout.height, xanchor: "center", showarrow: false,
           text: "No values available", font: { size: 12, color: c.muted }
         });
         traces.push({ type: "scatter", x: [0], y: [0], xaxis: "x" + n, yaxis: "y" + n, mode: "markers", marker: { opacity: 0 }, hoverinfo: "skip", showlegend: false });
@@ -524,6 +538,18 @@
     Object.keys(panel.layout).forEach(function (k) { layout[k] = panel.layout[k]; });
     layout.showlegend = !!state.groupBy;
     layout.legend = { orientation: "h", y: -0.08 };
+    var dropped = 0;
+    if (state.boxLog) {
+      sel.forEach(function (m) {
+        state.profiles.forEach(function (id) {
+          var cell = state.wide[id][m];
+          if (cell && cell.value !== null && cell.value <= 0) { dropped += 1; }
+        });
+      });
+    }
+    els.boxNote.textContent = dropped
+      ? dropped + " zero or negative value" + (dropped === 1 ? " is" : "s are") + " not shown on the log scale."
+      : "";
     layout.font = { family: layout.font.family, color: c.fg, size: 12 };
     theme.draw(els.boxChart, traces, layout);
   }
@@ -622,7 +648,24 @@
     showPane(state.pane);
   }
 
+  function clearResults() {
+    state.results = null;
+    state.metrics = [];
+    state.profiles = [];
+    state.wide = {};
+    state.units = {};
+    state.raw = null;
+    state.groupOf = {};
+    state.groups = [];
+    state.groupBy = "";
+    render();
+  }
+
   async function setResults(results) {
+    if (!results) {
+      clearResults();
+      return;
+    }
     prepare(results);
     try {
       await fetchRaw();
@@ -662,6 +705,11 @@
       els.plotButtons.forEach(function (b) { b.setAttribute("aria-pressed", String(b === button)); });
       renderProfiles();
     });
+  });
+  els.boxLog.addEventListener("click", function () {
+    state.boxLog = !state.boxLog;
+    els.boxLog.setAttribute("aria-pressed", String(state.boxLog));
+    renderBoxes();
   });
   els.log.addEventListener("click", function () {
     state.log = !state.log;

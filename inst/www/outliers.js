@@ -403,34 +403,38 @@
       });
     }
 
-    var args = [
-      { name: "id", value: config.id, raw: R.quote(config.id) },
-      { name: "time", value: config.time, raw: R.quote(config.time) },
-      { name: "concentration", value: config.concentration, raw: R.quote(config.concentration) },
-      { name: "dose", value: config.dose, raw: R.quote(config.dose) },
-      { name: "route", value: config.route, raw: R.quote(config.route) },
-      { name: "lloq_col", value: config.lloq_col, raw: R.quote(config.lloq_col) },
-      { name: "blq_col", value: config.blq_col, raw: R.quote(config.blq_col) },
-      { name: "missing_col", value: config.missing_col, raw: R.quote(config.missing_col) },
-      { name: "excluded_col", value: config.excluded_col, raw: R.quote(config.excluded_col) },
-      { name: "scale", value: config.scale, default: "identity", raw: R.quote(config.scale) },
-      {
-        name: "rules", value: ruleArgs.length > 0 ? ruleArgs : null,
-        raw: "point_outlier_rules(" + ruleArgs.join(", ") + ")"
-      },
-      {
-        name: "trajectory_quantile", value: config.run_trajectory ? config.trajectory_quantile : null,
-        default: 0.90, raw: String(config.trajectory_quantile)
-      },
-      { name: "metrics", value: config.metrics, default: ["auclast", "cmax"], raw: R.rVector(config.metrics, true) },
-      { name: "run_observation", value: !config.run_observation ? true : null, raw: "FALSE" },
-      { name: "run_trajectory", value: !config.run_trajectory ? true : null, raw: "FALSE" },
-      { name: "run_metric", value: !config.run_metric ? true : null, raw: "FALSE" },
-      { name: "loto_sensitivity", value: !config.loto_sensitivity ? true : null, raw: "FALSE" },
-      { name: "bias_sensitivity", value: !config.bias_sensitivity ? true : null, raw: "FALSE" },
-      { name: "engine", value: config.engine, default: "tensor", raw: R.quote(config.engine) }
-    ];
-    window.opncaCode.set(codeOutput, R.render("outliers", "screen_outliers", "data", args));
+    R.setCode(codeOutput, config.excluded_col, function (exclusionCode) {
+      var args = [
+        { name: "id", value: config.id, raw: R.quote(config.id) },
+        { name: "time", value: config.time, raw: R.quote(config.time) },
+        { name: "concentration", value: config.concentration, raw: R.quote(config.concentration) },
+        { name: "dose", value: config.dose, raw: R.quote(config.dose) },
+        { name: "route", value: config.route, raw: R.quote(config.route) },
+        { name: "lloq_col", value: config.lloq_col, raw: R.quote(config.lloq_col) },
+        { name: "blq_col", value: config.blq_col, raw: R.quote(config.blq_col) },
+        { name: "missing_col", value: config.missing_col, raw: R.quote(config.missing_col) },
+        { name: "excluded_col", value: exclusionCode === null ? null : config.excluded_col, raw: R.quote(config.excluded_col) },
+        { name: "scale", value: config.scale, default: "identity", raw: R.quote(config.scale) },
+        {
+          name: "rules", value: ruleArgs.length > 0 ? ruleArgs : null,
+          raw: "point_outlier_rules(" + ruleArgs.join(", ") + ")"
+        },
+        {
+          name: "trajectory_quantile", value: config.run_trajectory ? config.trajectory_quantile : null,
+          default: 0.90, raw: String(config.trajectory_quantile)
+        },
+        { name: "metrics", value: config.metrics, default: ["auclast", "cmax"], raw: R.rVector(config.metrics, true) },
+        { name: "run_observation", value: !config.run_observation ? true : null, raw: "FALSE" },
+        { name: "run_trajectory", value: !config.run_trajectory ? true : null, raw: "FALSE" },
+        { name: "run_metric", value: !config.run_metric ? true : null, raw: "FALSE" },
+        { name: "loto_sensitivity", value: !config.loto_sensitivity ? true : null, raw: "FALSE" },
+        { name: "bias_sensitivity", value: !config.bias_sensitivity ? true : null, raw: "FALSE" },
+        { name: "engine", value: config.engine, default: "tensor", raw: R.quote(config.engine) }
+      ];
+          var head = R.loadLines();
+      if (exclusionCode) { head.push("", exclusionCode); }
+      return head.join("\n") + "\n\n" + R.render("outliers", "screen_outliers", R.dataName(), args);
+    });
   }
 
   // Only Tier 2's own trajectory_quantile is tier-exclusive - the point-rule

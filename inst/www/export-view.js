@@ -212,13 +212,13 @@
       "",
       "library(opnca)",
       "",
-      "# Replace with the path to your own copy of the data.",
-      "data <- read.csv(\"your_data.csv\")"
     ];
+    var results = state.results;
+    window.opncaRCode.loadLines(results.dataset).forEach(function (line) { lines.push(line); });
     if (exclusionCode) {
       lines.push("", exclusionCode);
     }
-    lines.push("", state.results.code || "# (no analysis call recorded)", "", "# Long-format results, the parameter table and a CSV copy");
+    lines.push("", results.call || results.code || "# (no analysis call recorded)", "", "# Long-format results, the parameter table and a CSV copy");
     lines.push(
       "res <- as.data.frame(fit)",
       "res <- res[res$estimand == \"observed_only\", ]",
@@ -254,7 +254,7 @@
       created: new Date().toISOString(),
       run_at: results.ranAt ? new Date(results.ranAt).toISOString() : null,
       data: {
-        label: fingerprint.source_label || null,
+        label: (results.dataset && results.dataset.label) || fingerprint.source_label || null,
         n_rows: fingerprint.n_rows === undefined ? null : fingerprint.n_rows,
         n_columns: fingerprint.n_columns === undefined ? null : fingerprint.n_columns,
         md5: fingerprint.md5 || null
@@ -361,7 +361,11 @@
     renderAdvanced();
     els.empty.hidden = !!results || !!Object.keys(window.opncaAdvanced || {}).length;
     els.body.hidden = !results;
-    if (!results) { return; }
+    if (!results) {
+      state.results = null;
+      record = null;
+      return;
+    }
     if (state.results !== results) {
       prepare(results);
       els.wideInfo.textContent = state.profiles.length + " profiles × " + state.metrics.length + " parameters";

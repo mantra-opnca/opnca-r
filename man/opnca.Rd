@@ -19,6 +19,7 @@ opnca(
   blq = NULL,
   missing = NULL,
   excluded = NULL,
+  tau = NULL,
   blq_predose = "zero",
   blq_postdose = "exclude",
   blq_terminal = "exclude",
@@ -58,6 +59,14 @@ remain orthogonal; structural padding is created only after batching. An interio
 AUCinf and AUMC equal those of the same profile with that row deleted; under
 \code{"exclude-no-bridge"} it blocks integration over the adjacent intervals. An
 excluded or missing final observation is simply not part of the profile.}
+
+\item{tau}{Optional dosing interval for steady-state analysis, in the same unit as
+\code{time}: either a single positive number or the name of a column holding one
+value per observation (a profile's interval is its first row's). Each profile is
+taken to be one dosing interval at steady state, with \code{time} measured from that
+interval's dose; supplying \code{tau} enables the steady-state metrics (\code{auctau},
+\code{cavgss}, \code{fluctuation_pct}, \code{swing_pct}, \code{peak_trough_ratio}). Without it they
+are reported as not identifiable.}
 
 \item{blq_predose, blq_postdose, blq_terminal}{Deterministic BLQ rules: one of
 \code{"exclude"}, \code{"zero"}, \code{"half-lloq"}, or \code{"lloq-over-sqrt2"}.}

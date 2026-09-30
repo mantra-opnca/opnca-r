@@ -224,24 +224,28 @@
   function renderCode() {
     var config = buildConfig();
     var R = window.opncaRCode;
-    var args = [
-      { name: "id", value: config.id, raw: R.quote(config.id) },
-      { name: "time", value: config.time, raw: R.quote(config.time) },
-      { name: "nominal_time", value: config.nominal_time, raw: R.quote(config.nominal_time) },
-      { name: "concentration", value: config.concentration, raw: R.quote(config.concentration) },
-      { name: "dose", value: config.dose, raw: R.quote(config.dose) },
-      { name: "route", value: config.route, raw: R.quote(config.route) },
-      { name: "infusion_duration", value: config.infusion_duration, raw: R.quote(config.infusion_duration) },
-      { name: "lloq", value: config.lloq, raw: R.quote(config.lloq) },
-      { name: "blq", value: config.blq, raw: R.quote(config.blq) },
-      { name: "missing", value: config.missing, raw: R.quote(config.missing) },
-      { name: "excluded", value: config.excluded, raw: R.quote(config.excluded) }
-    ];
-    Object.keys(DEFAULTS).forEach(function (key) {
-      var raw = (key === "mcmc_draws" || key === "dense_points") ? config[key] + "L" : String(config[key]);
-      args.push({ name: key, value: config[key], default: DEFAULTS[key], raw: raw });
+    R.setCode(codeOutput, config.excluded, function (exclusionCode) {
+      var args = [
+        { name: "id", value: config.id, raw: R.quote(config.id) },
+        { name: "time", value: config.time, raw: R.quote(config.time) },
+        { name: "nominal_time", value: config.nominal_time, raw: R.quote(config.nominal_time) },
+        { name: "concentration", value: config.concentration, raw: R.quote(config.concentration) },
+        { name: "dose", value: config.dose, raw: R.quote(config.dose) },
+        { name: "route", value: config.route, raw: R.quote(config.route) },
+        { name: "infusion_duration", value: config.infusion_duration, raw: R.quote(config.infusion_duration) },
+        { name: "lloq", value: config.lloq, raw: R.quote(config.lloq) },
+        { name: "blq", value: config.blq, raw: R.quote(config.blq) },
+        { name: "missing", value: config.missing, raw: R.quote(config.missing) },
+        { name: "excluded", value: exclusionCode === null ? null : config.excluded, raw: R.quote(config.excluded) }
+      ];
+      Object.keys(DEFAULTS).forEach(function (key) {
+        var raw = (key === "mcmc_draws" || key === "dense_points") ? config[key] + "L" : String(config[key]);
+        args.push({ name: key, value: config[key], default: DEFAULTS[key], raw: raw });
+      });
+          var head = R.loadLines();
+      if (exclusionCode) { head.push("", exclusionCode); }
+      return head.join("\n") + "\n\n" + R.render("morphometry_fit", "opnca_morphometry", R.dataName(), args);
     });
-    window.opncaCode.set(codeOutput, R.render("morphometry_fit", "opnca_morphometry", "data", args));
   }
 
   document.addEventListener("opnca:schema", function () {

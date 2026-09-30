@@ -638,3 +638,15 @@ test_that(".opnca_route_analysis_fim leaves excluded observations out, and says 
   expect_match(none$error$message, "excluded", ignore.case = TRUE)
   expect_false(grepl("not found", none$error$message, ignore.case = TRUE))
 })
+
+test_that("each load moves load_id, and a payload carries the source", {
+  env <- new.env(parent = emptyenv())
+  response <- fake_response()
+  first <- .opnca_route_datasets_demo_load(fake_request(headers = valid_host()), response, "theoph_sample.csv", PORT, env)
+  second <- .opnca_route_datasets_demo_load(fake_request(headers = valid_host()), response, "theoph_sample.csv", PORT, env)
+  expect_gt(second$data$load_id, first$data$load_id)
+  expect_identical(first$data$source$file, "theoph_sample.csv")
+  expect_identical(first$data$source$kind, "demo")
+  fingerprint <- .opnca_route_dataset_fingerprint(fake_request(headers = valid_host()), response, PORT, env)
+  expect_identical(fingerprint$data$load_id, second$data$load_id)
+})

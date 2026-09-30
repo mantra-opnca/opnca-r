@@ -69,6 +69,7 @@ fn sample_raw_columns() -> RawColumns {
         blq: Some(blq),
         missing: Some(missing),
         excluded: Some(excluded),
+        interval: None,
     }
 }
 

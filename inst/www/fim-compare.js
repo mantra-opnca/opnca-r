@@ -11,7 +11,7 @@ window.opncaFimCompare = (function () {
     { key: "gic", label: "GIC" },
     { key: "deviance", label: "Deviance" }
   ];
-  var STATUS_TONE = { WellIdentified: "ok", WeaklyIdentified: "warn", Overparameterized: "danger" };
+  var STATUS_TONE = { WellIdentified: "ok", WeaklyIdentified: "warn", Overparameterized: "danger", RankDeficient: "danger" };
 
   function num(x) {
     return typeof x === "number" && isFinite(x) ? x : null;

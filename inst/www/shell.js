@@ -144,17 +144,33 @@
     applyTheme(theme);
   });
 
-  // A signature of "which dataset is loaded": rows and columns, ignoring the
-  // app's own OPNCA_* bookkeeping columns. It moves on a new upload but not
-  // when observations are merely excluded, so a tool can tell "this is new
-  // data, start over" from "an exclusion changed, mark my result stale".
+  // A signature of "which dataset is loaded": the server's load id (it moves on
+  // every demo or upload, even of a same-shaped file) plus rows and columns,
+  // ignoring the app's own OPNCA_* bookkeeping columns. It moves on a new load
+  // but not when observations are merely excluded, so a tool can tell "this is
+  // new data, start over" from "an exclusion changed, mark my result stale".
   window.opncaSchemaSig = "";
   window.opncaColumns = [];
+  // What is loaded, for labelling results and generating code: the load id,
+  // the source label and {kind, file, r_name, package} (see R/app-server.R).
+  window.opncaDataset = null;
   document.addEventListener("opnca:schema", function (event) {
     var schema = event.detail || {};
     var columns = (schema.columns || []).filter(function (c) { return !/^OPNCA_/.test(c); });
-    window.opncaSchemaSig = schema.n_rows + "|" + columns.join(",");
+    var previous = window.opncaDataset;
+    window.opncaDataset = {
+      loadId: schema.load_id === undefined ? null : schema.load_id,
+      label: schema.source_label || "",
+      source: schema.source || { kind: "upload", file: null, r_name: "df", package: "opnca" }
+    };
+    window.opncaSchemaSig = (schema.load_id === undefined ? "" : schema.load_id) + "|" + schema.n_rows + "|" + columns.join(",");
     window.opncaColumns = schema.columns || [];
+    // A different dataset: results describing the old one must not be shown
+    // (or exported) as if they were about this one.
+    if (previous && previous.loadId !== window.opncaDataset.loadId && window.opncaResults) {
+      window.opncaResults = null;
+      document.dispatchEvent(new CustomEvent("opnca:results", { detail: null }));
+    }
   });
 
   // A counter that moves whenever the loaded data, the column mapping or the

@@ -201,6 +201,9 @@
     payload.schema.columns = asArray(payload.schema.columns);
     lastPayload = payload;
     currentSchema = payload.schema;
+    currentSchema.source_label = payload.source_label;
+    currentSchema.source = payload.source;
+    currentSchema.load_id = payload.load_id;
     mapping = resolveMapping(currentSchema.columns);
     var rows = payload.schema.n_rows;
     els.label.textContent = payload.source_label + " (" + rows + " rows)";

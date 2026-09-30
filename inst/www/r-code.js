@@ -50,5 +50,57 @@ window.opncaRCode = (function () {
     return header + "\n" + argLines.map(function (line) { return "  " + line; }).join(",\n") + "\n)";
   }
 
-  return { render: render, quote: quote, rVector: rVector, valuesEqual: valuesEqual };
+  // The R variable the generated code uses for the data. A bundled example is
+  // the package's own data, so it takes the example's name (theoph_sample);
+  // anything else is the user's own data frame, "df" - never "data", which is
+  // also the name of a base R function (utils::data).
+  function dataName(dataset) {
+    var ds = dataset || window.opncaDataset;
+    return ds && ds.source && ds.source.kind === "demo" && ds.source.r_name ? ds.source.r_name : "df";
+  }
+
+  // The line(s) that put that data in scope: read the example straight from
+  // the installed package, or note that df is the reader's own data frame.
+  function loadLines(dataset) {
+    var ds = dataset || window.opncaDataset;
+    var source = ds && ds.source;
+    if (source && source.kind === "demo" && source.file) {
+      return [
+        "# Example data bundled with the package",
+        dataName(ds) + " <- read.csv(system.file(\"extdata\", " + quote(source.file) +
+          ", package = " + quote(source.package || "opnca") + "))"
+      ];
+    }
+    return [
+      "# df stands for your own data frame, e.g. read from a CSV file (replace the path)",
+      "df <- read.csv(\"your_data.csv\")"
+    ];
+  }
+
+  // Put generated code in a <pre>, including - when `column` is the app's own
+  // OPNCA_EXCLUDED column, which exists only inside the app - the R that
+  // recreates that column, so the snippet runs on the reader's own copy of the
+  // data. build(exclusionCode) makes the text: exclusionCode is undefined for
+  // an ordinary column the data already has, null while there is nothing to
+  // exclude (leave the `excluded` argument out), or the setup R to splice in.
+  // Returns a promise that settles once the final text is in place.
+  function setCode(output, column, build) {
+    var internal = column === "OPNCA_EXCLUDED";
+    output._codeSeq = (output._codeSeq || 0) + 1;
+    var seq = output._codeSeq;
+    window.opncaCode.set(output, build(internal ? null : undefined));
+    var m = window.opncaMapping ? window.opncaMapping() : {};
+    if (!internal || !window.opncaExclusionCode || !m.id || !m.time || !m.concentration) {
+      return Promise.resolve();
+    }
+    var params = new URLSearchParams({ id: m.id, time: m.time, concentration: m.concentration });
+    return window.opncaApi.getJson("/api/v1/dataset/exclusions?" + params.toString()).then(function (ex) {
+      var rows = [].concat(ex.rows || []);
+      if (seq !== output._codeSeq || rows.length === 0) { return; }
+      ex.rows = rows;
+      window.opncaCode.set(output, build(window.opncaExclusionCode(m, ex)));
+    }).catch(function () { /* keep the text without the exclusions */ });
+  }
+
+  return { render: render, setCode: setCode, quote: quote, rVector: rVector, valuesEqual: valuesEqual, dataName: dataName, loadLines: loadLines };
 })();

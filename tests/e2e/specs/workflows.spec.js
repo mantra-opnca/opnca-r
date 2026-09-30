@@ -475,7 +475,7 @@ test("code panels are highlighted, copyable and stay plain text", async ({ page,
   await expect(page.locator("#codegen-output .tok-function").first()).toBeVisible();
   await expect(page.locator("#codegen-output .tok-string").first()).toBeVisible();
   const code = await page.locator("#codegen-output").textContent();
-  expect(code).toMatch(/^fit <- opnca\(/);
+  expect(code).toMatch(/^# Example data bundled with the package\ncohort_sample <- read\.csv\(system\.file\("extdata", "cohort_sample\.csv", package = "opnca"\)\)\n\nfit <- opnca\(\n  cohort_sample,/);
   await page.locator("#codegen-copy").click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(code);
 
@@ -673,7 +673,7 @@ test("results: profiles without a terminal phase show dashes with a reason, and 
 
 test("results: grouping by dose splits the table, statistics and plots, and un-grouping restores them", async ({ page }) => {
   const monitor = await open(page);
-  // No bundled demo has more than one dose, so the selector is only offered for data that does.
+  // The cohort demo has a single dose, so the selector is only offered for data that has several.
   await runStandard(page, "results");
   await expect(page.locator("#rs-group option")).toHaveCount(1);
 

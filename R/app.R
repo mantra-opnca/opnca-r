@@ -232,8 +232,14 @@ stop_opnca_app <- function(session_or_port) {
   }
 
   dataset_env <- new.env(parent = emptyenv())
-  dataset_env$data <- data
-  dataset_env$source_label <- if (nzchar(data_path)) "provided data frame" else "demo: theoph_sample.csv"
+  if (nzchar(data_path)) {
+    .opnca_app_set_dataset(dataset_env, data, "provided data frame", .opnca_app_source_info("provided"))
+  } else {
+    .opnca_app_set_dataset(
+      dataset_env, data, "demo: theoph_sample.csv",
+      .opnca_app_source_info("demo", "theoph_sample.csv")
+    )
+  }
 
   api <- .opnca_build_api(dataset_env, port = port)
   plumber2::api_run(api, host = host, port = port, block = TRUE, showcase = FALSE)

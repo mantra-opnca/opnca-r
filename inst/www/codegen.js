@@ -55,6 +55,7 @@
       dose: formData.get("dose"),
       route: formData.get("route"),
       excluded: formData.get("excluded"),
+      tau: String(formData.get("tau") || "").trim(),
       engine: formData.get("engine"),
       blq_method: formData.get("blq_method"),
       metrics: selectedMetrics(formData),
@@ -66,50 +67,64 @@
     return "c(" + values.map(function (v) { return '"' + v + '"'; }).join(", ") + ")";
   }
 
+  var lastCall = "";
+  var codeReady = Promise.resolve();
+
   function render() {
     var config = buildConfig();
-    // Collected without trailing commas, then joined with ",\n" - R's parser
-    // actually accepts a trailing comma before a closing paren (unlike a
-    // syntax error in most C-like languages), but it's parsed as a real
-    // extra empty argument, not simply ignored: calling a function with no
-    // `...` in its signature (true of every function this app generates
-    // code for) then fails at call time with "unused argument (alist())".
-    // Verified directly against a real R session before fixing this.
-    var argLines = ["data"];
-    if (config.id) argLines.push('id = "' + config.id + '"');
-    if (config.time) argLines.push('time = "' + config.time + '"');
-    if (config.concentration) argLines.push('concentration = "' + config.concentration + '"');
-    if (config.dose) argLines.push('dose = "' + config.dose + '"');
-    if (config.route) argLines.push('route = "' + config.route + '"');
-    if (config.excluded) argLines.push('excluded = "' + config.excluded + '"');
-    if (config.metrics.length > 0) {
-      argLines.push("metrics = " + rVector(config.metrics));
-    }
-    if (config.engine && config.engine !== "tensor") argLines.push('engine = "' + config.engine + '"');
-    if (config.blq_method && config.blq_method !== "conventional") {
-      argLines.push('model = blq_model("' + config.blq_method + '")');
-    }
+    var R = window.opncaRCode;
+    // Built as a function of the exclusion setup because the app's own
+    // OPNCA_EXCLUDED column does not exist in the reader's copy of the data:
+    // R.setCode splices in the code that recreates it (or drops the argument
+    // when nothing is excluded), so the snippet runs as shown.
+    codeReady = R.setCode(output, config.excluded, function (exclusionCode) {
+      // Collected without trailing commas, then joined with ",\n" - R's parser
+      // actually accepts a trailing comma before a closing paren (unlike a
+      // syntax error in most C-like languages), but it's parsed as a real
+      // extra empty argument, not simply ignored: calling a function with no
+      // `...` in its signature (true of every function this app generates
+      // code for) then fails at call time with "unused argument (alist())".
+      // Verified directly against a real R session before fixing this.
+      var argLines = [R.dataName()];
+      if (config.id) argLines.push('id = "' + config.id + '"');
+      if (config.time) argLines.push('time = "' + config.time + '"');
+      if (config.concentration) argLines.push('concentration = "' + config.concentration + '"');
+      if (config.dose) argLines.push('dose = "' + config.dose + '"');
+      if (config.route) argLines.push('route = "' + config.route + '"');
+      if (config.excluded && exclusionCode !== null) argLines.push('excluded = "' + config.excluded + '"');
+      if (config.tau !== "" && isFinite(Number(config.tau)) && Number(config.tau) > 0) argLines.push("tau = " + Number(config.tau));
+      if (config.metrics.length > 0) {
+        argLines.push("metrics = " + rVector(config.metrics));
+      }
+      if (config.engine && config.engine !== "tensor") argLines.push('engine = "' + config.engine + '"');
+      if (config.blq_method && config.blq_method !== "conventional") {
+        argLines.push('model = blq_model("' + config.blq_method + '")');
+      }
 
-    var t = config.terminal;
-    var terminalArgs = [];
-    var terminalOn = !window.opncaIntent || window.opncaIntent.terminalMode() === "on";
-    if (terminalOn && t.min_points !== TERMINAL_DEFAULTS.min_points) terminalArgs.push("min_points = " + t.min_points + "L");
-    if (t.adjusted_r2_tolerance !== TERMINAL_DEFAULTS.adjusted_r2_tolerance) {
-      terminalArgs.push("adjusted_r2_tolerance = " + t.adjusted_r2_tolerance);
-    }
-    if (t.exclude_tmax !== TERMINAL_DEFAULTS.exclude_tmax) terminalArgs.push("exclude_tmax = " + t.exclude_tmax.toString().toUpperCase());
-    if (t.require_positive_lambda !== TERMINAL_DEFAULTS.require_positive_lambda) {
-      terminalArgs.push("require_positive_lambda = " + t.require_positive_lambda.toString().toUpperCase());
-    }
-    if (t.min_adjusted_r2 !== null) terminalArgs.push("min_adjusted_r2 = " + t.min_adjusted_r2);
-    if (t.min_half_life_span !== null) terminalArgs.push("min_half_life_span = " + t.min_half_life_span);
-    if (t.max_auc_extrapolated_pct !== null) terminalArgs.push("max_auc_extrapolated_pct = " + t.max_auc_extrapolated_pct);
-    if (t.compatibility !== TERMINAL_DEFAULTS.compatibility) terminalArgs.push('compatibility = "' + t.compatibility + '"');
+      var t = config.terminal;
+      var terminalArgs = [];
+      var terminalOn = !window.opncaIntent || window.opncaIntent.terminalMode() === "on";
+      if (terminalOn && t.min_points !== TERMINAL_DEFAULTS.min_points) terminalArgs.push("min_points = " + t.min_points + "L");
+      if (t.adjusted_r2_tolerance !== TERMINAL_DEFAULTS.adjusted_r2_tolerance) {
+        terminalArgs.push("adjusted_r2_tolerance = " + t.adjusted_r2_tolerance);
+      }
+      if (t.exclude_tmax !== TERMINAL_DEFAULTS.exclude_tmax) terminalArgs.push("exclude_tmax = " + t.exclude_tmax.toString().toUpperCase());
+      if (t.require_positive_lambda !== TERMINAL_DEFAULTS.require_positive_lambda) {
+        terminalArgs.push("require_positive_lambda = " + t.require_positive_lambda.toString().toUpperCase());
+      }
+      if (t.min_adjusted_r2 !== null) terminalArgs.push("min_adjusted_r2 = " + t.min_adjusted_r2);
+      if (t.min_half_life_span !== null) terminalArgs.push("min_half_life_span = " + t.min_half_life_span);
+      if (t.max_auc_extrapolated_pct !== null) terminalArgs.push("max_auc_extrapolated_pct = " + t.max_auc_extrapolated_pct);
+      if (t.compatibility !== TERMINAL_DEFAULTS.compatibility) terminalArgs.push('compatibility = "' + t.compatibility + '"');
 
-    if (terminalOn && terminalArgs.length > 0) {
-      argLines.push("terminal = terminal_rules(" + terminalArgs.join(", ") + ")");
-    }
-    window.opncaCode.set(output, "fit <- opnca(\n" + argLines.map(function (line) { return "  " + line; }).join(",\n") + "\n)");
+      if (terminalOn && terminalArgs.length > 0) {
+        argLines.push("terminal = terminal_rules(" + terminalArgs.join(", ") + ")");
+      }
+      lastCall = "fit <- opnca(\n" + argLines.map(function (line) { return "  " + line; }).join(",\n") + "\n)";
+      var head = R.loadLines();
+      if (exclusionCode) { head.push("", exclusionCode); }
+      return head.join("\n") + "\n\n" + lastCall;
+    });
   }
 
   var PRESETS = {
@@ -118,6 +133,10 @@
   };
 
   function applyPreset(name) {
+    if (name === "steady_state" && form.elements.tau && !form.elements.tau.value) {
+      window.opncaSetStatus("Steady-state parameters need the dosing interval: enter \u03c4 below the presets.");
+      form.elements.tau.focus();
+    }
     Array.from(form.elements).forEach(function (el) {
       if (el.type === "checkbox" && el.name.indexOf("metric_") === 0) {
         var metric = el.name.replace("metric_", "");
@@ -161,7 +180,17 @@
   document.addEventListener("opnca:intent", applyIntent);
 
   form.addEventListener("input", render);
-  document.addEventListener("opnca:schema", render);
+  // A newly loaded dataset starts from its own interval: a steady-state demo
+  // carries one, anything else clears the last dataset's.
+  var tauLoadId = null;
+  document.addEventListener("opnca:schema", function () {
+    var ds = window.opncaDataset;
+    if (ds && ds.loadId !== tauLoadId && form.elements.tau) {
+      tauLoadId = ds.loadId;
+      form.elements.tau.value = ds.source && ds.source.tau ? ds.source.tau : "";
+    }
+    render();
+  });
   applyIntent();
 
   copyButton.addEventListener("click", async function () {
@@ -178,8 +207,9 @@
       window.opncaSetBusy(previewButton, true);
       window.opncaSetStatus("Running opnca() with these options...");
       var config = buildConfig();
+      await codeReady;
       var data = await window.opncaApi.postJson("/api/v1/analysis/calculate", config);
-      window.opncaResults = { rows: data.results || [], config: config, code: output.textContent, ranAt: new Date(), dataVersion: window.opncaDataVersion };
+      window.opncaResults = { rows: data.results || [], config: config, code: output.textContent, call: lastCall, ranAt: new Date(), dataVersion: window.opncaDataVersion, dataset: window.opncaDataset };
       document.dispatchEvent(new CustomEvent("opnca:results", { detail: window.opncaResults }));
       window.opncaSetStatus("Analysis complete.");
       window.opncaShowView("results");

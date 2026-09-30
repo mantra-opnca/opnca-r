@@ -285,6 +285,7 @@ pub fn extract_admiral_single_dose_batch(
         blq: None,
         missing: None,
         excluded: None,
+        interval: None,
     };
     let batch = opnca_io::input::batch_from_columns(&raw)
         .map_err(|error| MlError::Dataset(error.to_string()))?;
