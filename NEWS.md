@@ -19,8 +19,10 @@
   a sortable table with every criterion, criterion and convergence / identifiability filters,
   grouping of equivalent fits, and up to four models marked across the charts. Fitted subjects
   get a warning badge in the subject strip when their top structure is not well identified.
-  Cohort runs summarise subject winners by structure. The engine returns a curve only for the
-  top structure; overlaying others awaits jprybylski/opnca#50.
+  Marked models are drawn as dotted curves on the subject's plot (the best ten come back with
+  the fit via `top_k`, others are fitted when marked) and their parameter estimates are shown
+  side by side. The generated R code now restricts the data to the chosen subject, and runs
+  `opnca_fim(top_k = )` in profile mode. Cohort runs summarise subject winners by structure.
 * Outliers gains a per-profile review: a strip of profiles with flagged-point
   badges, a plot where clicking a point ticks or unticks it, and a table of the
   profile's points with the rules that flagged them. Flagged points are

@@ -1143,8 +1143,21 @@ test("fim profile mode: Compare models explains the ranking, filters and groups 
   await boxes.nth(4).check();
   await expect(page.locator("#status")).toContainText("up to 4 models");
   await expect(page.locator(".fim-selected .selected-chip")).toHaveCount(4);
+  // The marked models are drawn on the main plot: rank 3 comes with the top-k the engine returned,
+  // ranks 57 and 28 are fitted on demand (exact structure selection).
+  const legend = (name) => page.locator("#fim-chart .legendtext", { hasText: name });
+  await expect(legend("2-Comp Oral / zero-order")).toBeVisible({ timeout: 30000 });
+  await expect(legend("2-Comp Oral / first-order / MM elimination")).toBeVisible({ timeout: 30000 });
+  await expect(legend("2-Comp Oral / saturable absorption")).toBeVisible({ timeout: 30000 });
+  await expect(page.locator("#fim-chart-note")).toContainText("dotted lines");
+  // Their parameter estimates sit side by side, with no placeholder left behind.
+  await expect(page.locator(".fim-params table")).toBeVisible();
+  await expect(page.locator(".fim-params table")).not.toContainText("fitting");
+  await expect(page.locator(".fim-params thead th")).toHaveCount(5);   // parameter + 4 marked models
+  await healthy(page, monitor, "overlay of marked models");
   await page.locator(".fim-selected .selected-chip button").first().click();
   await expect(page.locator(".fim-selected .selected-chip")).toHaveCount(3);
+  await expect(page.locator("#fim-chart .legendtext", { hasText: "Fitted (" })).toBeVisible();
   await healthy(page, monitor, "selection capped");
 
   // The raw table and the parameters are still there.

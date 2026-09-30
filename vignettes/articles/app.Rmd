@@ -348,12 +348,13 @@ with the best criterion a model you can trust?*
 * Subjects you have fitted get a warning badge in the strip when their top
   structure is not well identified, so the subject to look at stands out.
 
-Only the top structure's curve is drawn: the engine returns a fitted curve for that
-structure alone, so the other candidates are compared by their numbers. A request
-for curves of several candidates is open as
-[opnca#50](https://github.com/jprybylski/opnca/issues/50), and the app will overlay
-them once they are available. Choosing an exact structure by name is not reliable
-in the engine yet ([opnca#49](https://github.com/jprybylski/opnca/issues/49)).
+The solid curve on the plot is the engine's top structure. Every model you mark is drawn
+on the same plot as a dotted curve (above, the well-identified one-compartment model
+next to the two-compartment model that fits the peak better), and the parameter
+estimates of the marked models sit side by side with their RSE %, so you can see
+what the better-fitting model costs in precision. The curves for the best ten come
+back with the fit (`opnca_fim(top_k = 10)`); any other model you mark is fitted on
+its own when you tick it.
 
 ![The Initial estimates tab: copyable, highlighted starting values for NONMEM, Monolix, Pumas and nlmixr2.](img/fim-initial-estimates.png)
 

@@ -569,3 +569,69 @@ test_that(".opnca_route_dataset_fingerprint 404s with no dataset and hashes the 
   c2 <- .opnca_route_dataset_fingerprint(fake_request(headers = valid_host()), fake_response(), PORT, env)
   expect_false(identical(a$data$md5, c2$data$md5))
 })
+
+test_that(".opnca_route_analysis_fim returns curves for the top k candidates in profile mode, selects an exact structure, and ignores top_k elsewhere", {
+  cohort <- new.env(parent = emptyenv())
+  cohort$data <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
+  run <- function(body) {
+    .opnca_route_analysis_fim(fake_request(headers = valid_host()), fake_response(), body, PORT, cohort)
+  }
+
+  top <- run(list(mode = "profile", profile_id = "cohort-03", top_k = 3L))
+  expect_true(top$ok)
+  curves <- top$data$fitted_curves
+  expect_setequal(unique(curves$rank), 1:3)
+  expect_true(all(c("structure", "rank", "time", "concentration") %in% names(curves)))
+  expect_true(all(c("structure", "rank", "parameter", "estimate", "rse_pct") %in% names(top$data$candidate_parameters)))
+
+  # Without top_k the result is unchanged.
+  plain <- run(list(mode = "profile", profile_id = "cohort-03"))
+  expect_null(plain$data$fitted_curves)
+
+  # Any ranked structure can be fitted on its own (opnca#49).
+  pick <- plain$data$ranked_candidates$structure[6]
+  exact <- run(list(mode = "profile", profile_id = "cohort-03", target_model = pick))
+  expect_true(exact$ok)
+  expect_identical(exact$data$recommended_structure, pick)
+  expect_equal(exact$data$ranked_candidates$deviance[1], plain$data$ranked_candidates$deviance[6])
+
+  # A target that matches nothing is an error the caller is told about.
+  response <- fake_response()
+  bad <- .opnca_route_analysis_fim(
+    fake_request(headers = valid_host()), response,
+    list(mode = "profile", profile_id = "cohort-03", target_model = "nope"), PORT, cohort
+  )
+  expect_false(bad$ok)
+  expect_identical(response$status, 422L)
+
+  # top_k is a single-profile feature: cohort mode must not choke on it.
+  expect_true(run(list(mode = "cohort", top_k = 3L))$ok)
+})
+
+test_that(".opnca_route_analysis_fim leaves excluded observations out, and says so when a whole subject is excluded", {
+  cohort <- new.env(parent = emptyenv())
+  d <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
+  d$OPNCA_EXCLUDED <- d$USUBJID == "cohort-03" & d$ACTUAL_TIME == 4
+  cohort$data <- d
+  run <- function(body, response = fake_response()) {
+    .opnca_route_analysis_fim(fake_request(headers = valid_host()), response, body, PORT, cohort)
+  }
+
+  with_all <- run(list(mode = "profile", profile_id = "cohort-03"))
+  without <- run(list(mode = "profile", profile_id = "cohort-03", excluded_col = "OPNCA_EXCLUDED"))
+  expect_true(without$ok)
+  expect_equal(nrow(with_all$data$observed), 8L)
+  expect_equal(nrow(without$data$observed), 7L)
+  expect_false(4 %in% without$data$observed$time)
+  expect_false(isTRUE(all.equal(with_all$data$ranked_candidates$aic[1], without$data$ranked_candidates$aic[1])))
+
+  # Every observation of the chosen subject excluded: a clear 400, not "profile not found".
+  d$OPNCA_EXCLUDED <- d$USUBJID == "cohort-03"
+  cohort$data <- d
+  response <- fake_response()
+  none <- run(list(mode = "profile", profile_id = "cohort-03", excluded_col = "OPNCA_EXCLUDED"), response)
+  expect_false(none$ok)
+  expect_identical(response$status, 400L)
+  expect_match(none$error$message, "excluded", ignore.case = TRUE)
+  expect_false(grepl("not found", none$error$message, ignore.case = TRUE))
+})

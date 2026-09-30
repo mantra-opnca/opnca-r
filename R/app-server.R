@@ -607,7 +607,7 @@
     id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "DOSE", route = "ROUTE",
     infusion_duration = NULL, lloq = NULL, excluded_col = NULL,
     mode = "cohort", error_model = "lognormal", sigma = 0.10, sigma_add = 0.0, sigma_prop = 0.0,
-    target_model = NULL, max_iterations = 25L, tolerance = 1e-4, min_coverage = 0.80, delta_gic = 2.0,
+    target_model = NULL, top_k = 0L, max_iterations = 25L, tolerance = 1e-4, min_coverage = 0.80, delta_gic = 2.0,
     iiv_min_subjects = 6L, iiv_alpha = 0.05, iiv_min_i_squared = 25.0, iiv_min_variability = 10.0,
     export_ie = TRUE
   )
@@ -1117,6 +1117,14 @@
       return(.opnca_error_envelope("UNKNOWN_PROFILE", paste0("Profile not found: ", profile_id)))
     }
     data <- data[subset_rows, , drop = FALSE]
+  }
+
+  # `top_k` (fitted curves and parameters of the best k candidates) only exists
+  # for a single profile; leave it out everywhere else.
+  if (!identical(args$mode, "profile")) {
+    args$top_k <- NULL
+  } else if (is.na(args$top_k) || args$top_k < 0L) {
+    args$top_k <- 0L
   }
 
   result <- tryCatch(do.call(opnca_fim, c(list(data = data), args)), error = function(e) e)

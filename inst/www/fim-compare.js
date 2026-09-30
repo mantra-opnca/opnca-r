@@ -117,6 +117,9 @@ window.opncaFimCompare = (function () {
     chips.setAttribute("aria-live", "polite");
     root.appendChild(chips);
 
+    var paramHost = el("div", "table-scroll fim-params");
+    root.appendChild(paramHost);
+
     var grid = el("div", "fim-compare-grid");
     var barHost = el("div", "rs-chart fim-mini-chart");
     var scatterHost = el("div", "rs-chart fim-mini-chart");
@@ -125,7 +128,7 @@ window.opncaFimCompare = (function () {
     root.appendChild(grid);
     root.appendChild(el("p", "muted small",
       "Lower is better. Colour and the label show how well the parameters are identified; a structure can win on " +
-      "fit and still be unreliable. The fitted curve above is the engine's top structure only; the engine does not return curves for the others."));
+      "fit and still be unreliable. Marked models are drawn as dotted curves on the plot above."));
     var tableHost = el("div", "table-scroll fim-compare-table");
     root.appendChild(tableHost);
 
@@ -242,6 +245,36 @@ window.opncaFimCompare = (function () {
         var p = event && event.points && event.points[0];
         if (p && p.customdata) { select(p.customdata); }
       });
+    }
+
+    // Parameter estimates of the marked models side by side (estimate and its RSE%).
+    function renderParams() {
+      paramHost.innerHTML = "";
+      if (state.selected.length === 0 || typeof opts.parametersFor !== "function") { return; }
+      var per = state.selected.map(function (s) { return { name: s, rows: opts.parametersFor(s) }; });
+      var names = [];
+      per.forEach(function (p) { (p.rows || []).forEach(function (r) { if (names.indexOf(r.parameter) === -1) { names.push(r.parameter); } }); });
+      var table = el("table");
+      var head = el("tr");
+      head.appendChild(el("th", null, "Parameter"));
+      per.forEach(function (p) { head.appendChild(el("th", null, shortName(p.name))); });
+      var thead = el("thead");
+      thead.appendChild(head);
+      table.appendChild(thead);
+      var tbody = el("tbody");
+      names.forEach(function (name) {
+        var tr = el("tr");
+        tr.appendChild(el("td", null, name));
+        per.forEach(function (p) {
+          var hit = (p.rows || []).filter(function (r) { return r.parameter === name; })[0];
+          var text = !p.rows ? "fitting…" : hit ? fmt(num(hit.estimate), 4) + (num(hit.rse_pct) !== null ? " (" + fmt(hit.rse_pct, 3) + "%)" : "") : "—";
+          tr.appendChild(el("td", "cell-numeric", text));
+        });
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      paramHost.appendChild(el("p", "muted small", "Parameter estimates of the marked models (RSE % in brackets)."));
+      paramHost.appendChild(table);
     }
 
     function renderChips() {
@@ -382,6 +415,7 @@ window.opncaFimCompare = (function () {
       var gs = groups(rows);
       var best = rows.length ? rows[0][state.criterion] : 0;
       renderChips();
+      renderParams();
       if (gs.length) {
         drawBars(gs, best);
         drawScatter(gs);

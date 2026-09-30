@@ -20,6 +20,7 @@
 
   var profileSelector = null;
   var hasRunOnce = false;
+  var TOP_K = 10;
   var lastResult = null;
   var ranSig = null;
   // Unlike Morphometry (one call already covers every subject, so cycling
@@ -152,10 +153,14 @@
       config[key] = Number(formData.get(key));
     });
     config.export_ie = formData.get("export_ie") === "on";
-    if (config.mode === "profile" && profileSelector) {
-      var selectedProfile = profileSelector.getSelected();
-      if (selectedProfile) {
-        config.profile_id = selectedProfile;
+    if (config.mode === "profile") {
+      // Fitted curves and parameters for the ten best candidates, so Compare models can overlay them.
+      config.top_k = TOP_K;
+      if (profileSelector) {
+        var selectedProfile = profileSelector.getSelected();
+        if (selectedProfile) {
+          config.profile_id = selectedProfile;
+        }
       }
     }
     return config;
@@ -178,6 +183,7 @@
       { name: "sigma_add", value: config.sigma_add, default: DEFAULTS.sigma_add, raw: String(config.sigma_add) },
       { name: "sigma_prop", value: config.sigma_prop, default: DEFAULTS.sigma_prop, raw: String(config.sigma_prop) },
       { name: "target_model", value: config.target_model, raw: R.quote(config.target_model) },
+      { name: "top_k", value: config.top_k, default: 0, raw: config.top_k + "L" },
       { name: "max_iterations", value: config.max_iterations, default: DEFAULTS.max_iterations, raw: config.max_iterations + "L" },
       { name: "tolerance", value: config.tolerance, default: DEFAULTS.tolerance, raw: String(config.tolerance) },
       { name: "min_coverage", value: config.min_coverage, default: DEFAULTS.min_coverage, raw: String(config.min_coverage) },
@@ -189,6 +195,10 @@
       { name: "export_ie", value: !config.export_ie ? true : null, raw: "FALSE" }
     ];
     var code = R.render("fim_fit", "opnca_fim", "data", args);
+    if (config.mode === "profile" && config.profile_id && config.id) {
+      // opnca_fim() analyses the first profile in the data it is given, so restrict to the chosen subject.
+      code = "data <- data[data[[" + R.quote(config.id) + "]] == " + R.quote(config.profile_id) + ", ]\n" + code;
+    }
     if (config.excluded_col) {
       // opnca_fim() has no `excluded`/`excluded_col` argument of its own
       // (unlike opnca()/opnca_morphometry()) - this app drops excluded rows
@@ -328,9 +338,46 @@
     }));
   }
 
-  // Extra curves for the structures ticked in Compare models. The engine
-  // currently returns a fitted curve for the top structure only, so this stays
-  // idle until a result carries `candidate_curves` (rows of structure/time/concentration).
+  // Fitted curve and parameters of a structure other than the winner: from the
+  // top-k the engine returned with the result, else fitted on demand.
+  function extraCurve(result, structure) {
+    var rows = (result.fitted_curves || []).filter(function (r) { return r.structure === structure; });
+    if (rows.length) { return rows; }
+    return result._extra && result._extra[structure] ? result._extra[structure].curve : null;
+  }
+
+  function extraParameters(result, structure) {
+    if (structure === result.recommended_structure) { return result.parameter_estimates || []; }
+    var rows = (result.candidate_parameters || []).filter(function (r) { return r.structure === structure; });
+    if (rows.length) { return rows; }
+    return result._extra && result._extra[structure] ? result._extra[structure].parameters : null;
+  }
+
+  var fetching = {};
+  // Fit one named structure (exact selection, opnca#49) for the subject on screen.
+  async function fetchCandidate(result, structure) {
+    var key = (result.profile_id || "") + "|" + structure;
+    if (fetching[key] || extraCurve(result, structure) || structure === result.recommended_structure) { return; }
+    fetching[key] = true;
+    try {
+      window.opncaSetStatus("Fitting " + structure + "...");
+      var config = buildConfig();
+      config.target_model = structure;
+      config.top_k = 0;
+      var one = await window.opncaApi.postJson("/api/v1/analysis/fim", config);
+      result._extra = result._extra || {};
+      result._extra[structure] = {
+        curve: (one.fitted_curve || []).map(function (r) { return { structure: structure, time: r.time, concentration: r.concentration }; }),
+        parameters: one.parameter_estimates || []
+      };
+      window.opncaSetStatus("Fitted " + structure + ".");
+    } catch (err) {
+      window.opncaSetStatus("Could not fit " + structure + ": " + err.message, true);
+    } finally {
+      delete fetching[key];
+    }
+  }
+
   function renderProfileChart(result, picked) {
     chartCard.hidden = false;
     var c = theme.colors();
@@ -340,10 +387,12 @@
       { x: fitted.map(function (r) { return r.time; }), y: fitted.map(function (r) { return r.concentration; }),
         mode: "lines", name: "Fitted (" + (result.recommended_structure || "recommended") + ")", line: { color: c.accent, width: 2.5 } }
     ];
-    var extra = result.candidate_curves || [];
+    var overlaid = 0;
     (picked || []).forEach(function (structure, i) {
-      var mine = extra.filter(function (r) { return r.structure === structure; });
-      if (mine.length) {
+      if (structure === result.recommended_structure) { return; }
+      var mine = extraCurve(result, structure);
+      if (mine && mine.length) {
+        overlaid += 1;
         traces.push({
           x: mine.map(function (r) { return r.time; }), y: mine.map(function (r) { return r.concentration; }),
           mode: "lines", name: structure, line: { color: theme.palette[(i + 1) % theme.palette.length], width: 2, dash: "dot" }
@@ -357,11 +406,11 @@
       legend: { orientation: "h", y: -0.3 }, margin: { t: 24, r: 16, b: 90, l: 64 }
     }));
     var top = (result.ranked_candidates || [])[0];
-    chartNote.textContent = "Curve shown: the engine's top structure" +
+    chartNote.textContent = "The solid line is the engine's top structure" +
       (result.recommended_structure ? " (" + result.recommended_structure + ")" : "") +
-      ". The engine returns a fitted curve for that structure only; the other candidates are compared in the tab below." +
+      (overlaid ? "; dotted lines are the models you marked in Compare models." : ". Mark models in Compare models to overlay their fitted curves.") +
       (top && top.identifiability_status && top.identifiability_status !== "WellIdentified"
-        ? " Note: that structure is flagged " + String(top.identifiability_status).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase() + "." : "");
+        ? " Note: the top structure is flagged " + String(top.identifiability_status).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase() + "." : "");
   }
 
   function summaryStats(result) {
@@ -462,8 +511,19 @@
         {
           label: "Compare models", count: (result.ranked_candidates || []).length,
           build: function (body) {
-            window.opncaFimCompare.build(body, result, {
-              onSelectionChange: function (picked) { renderProfileChart(result, picked); }
+            var compare = window.opncaFimCompare.build(body, result, {
+              parametersFor: function (structure) { return extraParameters(result, structure); },
+              onSelectionChange: async function (picked) {
+                renderProfileChart(result, picked);
+                // Models beyond the top k are fitted when they are first marked.
+                for (var i = 0; i < picked.length; i++) {
+                  if (!extraCurve(result, picked[i]) && picked[i] !== result.recommended_structure) {
+                    await fetchCandidate(result, picked[i]);
+                    compare.redraw();
+                    renderProfileChart(result, compare.getSelected());
+                  }
+                }
+              }
             });
           }
         },

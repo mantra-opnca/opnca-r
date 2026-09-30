@@ -218,6 +218,8 @@ async function prepareFimProfile(page, state) {
     const boxes = page.locator(".fim-compare-table tbody input[type=checkbox]");
     await boxes.nth(0).check();
     await page.locator(".fim-compare-table tbody tr", { hasText: "Well identified" }).first().locator("input").check();
+    await boxes.nth(1).check();   // a weakly identified two-compartment model
+    await page.waitForFunction(() => document.querySelectorAll("#fim-chart .legendtext").length >= 4, null, { timeout: 30000 });
     await page.waitForTimeout(800);
   }
 }
