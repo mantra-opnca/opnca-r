@@ -8,7 +8,7 @@
 // FUZZ_SEED, and every action consumes its random draws whether or not it
 // turns out to be applicable, so the same seed replays the same session
 // against the same build.
-const { EDGE_FILES, good } = require("./fixtures");
+const { EDGE_FILES, good, multiDose } = require("./fixtures");
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -41,7 +41,7 @@ function makeRng(seed) {
   return rng;
 }
 
-const VIEWS = ["data", "profiles", "codegen", "results", "morphometry", "fim", "outliers"];
+const VIEWS = ["data", "profiles", "codegen", "results", "export", "morphometry", "fim", "outliers"];
 const VIEWPORTS = [[1280, 900], [1024, 768], [768, 1024], [390, 800]];
 const RULE_VALUES = {
   min_points: ["2", "3", "4", "5", "8", "20", "99", ""],
@@ -100,6 +100,11 @@ const ACTIONS = [
       await navTo(page, "data");
       await page.locator("#upload-input").setInputFiles({ name: "good-" + n + ".csv", mimeType: "text/csv", buffer: Buffer.from(good(n), "utf8") });
       return "upload good(" + n + ")";
+  } },
+  { name: "upload-multidose", weight: 1, run: async ({ page }) => {
+      await navTo(page, "data");
+      await page.locator("#upload-input").setInputFiles({ name: "multi-dose.csv", mimeType: "text/csv", buffer: Buffer.from(multiDose(), "utf8") });
+      return "upload multi-dose file";
   } },
   { name: "remap-column", weight: 5, run: async ({ page, rng }) => {
       const selects = page.locator("#mapping-form select");
@@ -232,6 +237,26 @@ const ACTIONS = [
       await page.locator("#rs-code-wrap").evaluate((d) => { d.open = true; });
       await page.locator("#rs-code .code-copy").click();
       return "copy code from the results view";
+  } },
+
+  // Export view
+  { name: "export-download", weight: 2, run: async ({ page, rng }) => {
+      await navTo(page, "export");
+      if (await page.locator("#ex-body").isHidden()) { return null; }
+      const which = rng.pick(["#ex-wide", "#ex-long", "#ex-summary", "#ex-record", "#ex-script", "#ex-fig-go"]);
+      if (which === "#ex-fig-go") {
+        await page.locator("#ex-fig").selectOption(rng.pick(["profiles", "box"]));
+        await page.locator("#ex-fig-format").selectOption(rng.pick(["png", "svg"]));
+      }
+      const [file] = await Promise.all([page.waitForEvent("download", { timeout: 15000 }), page.locator(which).click()]);
+      await file.path();
+      return "export " + which;
+  } },
+  { name: "ex-code-copy", weight: 1, run: async ({ page }) => {
+      await navTo(page, "export");
+      if (await page.locator("#ex-body").isHidden()) { return null; }
+      await page.locator("#ex-code .code-copy").click();
+      return "copy the exported script";
   } },
 
   // Analyze view

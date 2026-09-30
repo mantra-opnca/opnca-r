@@ -11,7 +11,7 @@ const { test, expect } = require("@playwright/test");
 const { startApp, stopApp } = require("../helpers/opnca-app");
 const { attachMonitor } = require("../helpers/monitor");
 const { settle, checkInvariants } = require("../helpers/invariants");
-const { EDGE_FILES, good } = require("../helpers/fixtures");
+const { EDGE_FILES, good, multiDose } = require("../helpers/fixtures");
 
 // Each test resets the dataset itself, so a failure must not skip the rest.
 let appProcess;
@@ -493,4 +493,250 @@ test("the app recovers after all of the above", async ({ page }) => {
   await page.locator("#codegen-preview").click();
   await expect(page.locator("#rs-params tbody tr").first()).toBeVisible();
   await healthy(page, monitor, "clean run after edge cases");
+});
+
+// ---- Export ---------------------------------------------------------------
+
+async function download(page, trigger) {
+  const [file] = await Promise.all([page.waitForEvent("download"), trigger()]);
+  const path = await file.path();
+  return { name: file.suggestedFilename(), text: require("fs").readFileSync(path, "utf8"), size: require("fs").statSync(path).size, path };
+}
+
+async function runStandard(page, expectedView) {
+  await nav(page, "codegen");
+  await page.locator('[data-preset="standard"]').click();
+  await page.locator("#codegen-preview").click();
+  await expect(page.locator("#rs-params tbody tr").first()).toBeVisible();
+  await nav(page, expectedView || "export");
+}
+
+test("export: nothing to export before an analysis, then tables, record and script match the run", async ({ page }) => {
+  const monitor = await open(page);
+  await nav(page, "export");
+  await expect(page.locator("#ex-empty")).toBeVisible();
+  await expect(page.locator("#ex-body")).toBeHidden();
+  await healthy(page, monitor, "export view, no results");
+
+  // Exclude one point by hand so the record has something to say about it.
+  await nav(page, "profiles");
+  await expect(page.locator("#pv-summary .stat").first()).toBeVisible();
+  await openDetails(page, "details:has(> summary:text-is('Points'))");
+  await page.locator("#pv-points tbody tr").last().getByRole("button", { name: /^Exclude/ }).click();
+  await expect(page.locator("#pv-exclusions > summary")).toHaveText("Exclusions (1)");
+  await runStandard(page);
+  await expect(page.locator("#ex-body")).toBeVisible();
+  await expect(page.locator("#ex-facts")).toContainText("1 (1 manual)");
+  await healthy(page, monitor, "export view with results");
+
+  await nav(page, "results");
+  const nProfiles = await page.locator("#rs-params tbody tr").count();
+  await nav(page, "export");
+
+  const wide = await download(page, () => page.locator("#ex-wide").click());
+  expect(wide.name).toMatch(/^opnca-parameters-wide-\d{8}\.csv$/);
+  const wideRows = wide.text.trim().split("\r\n");
+  expect(wideRows[0]).toMatch(/^profile_id,cmax \(/);
+  expect(wideRows.length - 1).toBeGreaterThan(1);
+  expect(wide.text).not.toMatch(/NaN|undefined|null/);
+  expect(wideRows.length - 1).toBe(nProfiles);
+
+  const long = await download(page, () => page.locator("#ex-long").click());
+  expect(long.text.split("\r\n")[0]).toBe("profile_id,metric,value,unit,status");
+  const summary = await download(page, () => page.locator("#ex-summary").click());
+  expect(summary.text.split("\r\n")[0]).toBe("metric,unit,n,mean,sd,cv_pct,median,min,max,geo_mean,geo_cv_pct");
+
+  const rec = await download(page, () => page.locator("#ex-record").click());
+  const json = JSON.parse(rec.text);
+  expect(json.data.md5).toMatch(/^[0-9a-f]{32}$/);
+  expect(json.opnca_version).toMatch(/^\d+\.\d+/);
+  expect(json.exclusions.count).toBe(1);
+  expect(json.exclusions.observations[0].source).toBe("manual");
+  expect(json.terminal_rules.min_points).toBe(3);
+  expect(json.settings.metrics).toContain("half_life");
+  expect(json.script).toBeUndefined();
+
+  const script = await download(page, () => page.locator("#ex-script").click());
+  expect(script.name).toMatch(/\.R$/);
+  expect(script.text).toContain("library(opnca)");
+  expect(script.text).toContain("OPNCA_EXCLUDED");
+  expect(script.text).toContain("fit <- opnca(");
+  expect(script.text).toContain(json.data.md5);
+  await expect(page.locator("#ex-code .tok-function").first()).toBeVisible();
+  await healthy(page, monitor, "after downloads");
+
+  // Changing exclusions afterwards makes the export stale, visibly.
+  await nav(page, "profiles");
+  await openDetails(page, "#pv-exclusions");
+  await page.getByRole("button", { name: "Restore all" }).click();
+  await nav(page, "export");
+  await expect(page.locator("#ex-stale")).toBeVisible();
+  await healthy(page, monitor, "stale export flagged");
+});
+
+test("export: figures download as PNG and SVG, and CSV cells are safe for spreadsheets", async ({ page }) => {
+  const monitor = await open(page);
+  await runStandard(page);
+
+  const png = await download(page, () => page.locator("#ex-fig-go").click());
+  expect(png.name).toMatch(/^opnca-profiles-\d{8}\.png$/);
+  expect(png.size).toBeGreaterThan(5000);
+
+  await page.locator("#ex-fig-format").selectOption("svg");
+  await page.locator("#ex-fig-scale").selectOption("log");
+  const svg = await download(page, () => page.locator("#ex-fig-go").click());
+  expect(svg.name).toMatch(/\.svg$/);
+  expect(svg.text).toContain("<svg");
+
+  await page.locator("#ex-fig").selectOption("box");
+  await expect(page.locator("#ex-fig-metric-wrap")).toBeVisible();
+  await expect(page.locator("#ex-fig-scale-wrap")).toBeHidden();
+  await page.locator("#ex-fig-metric").selectOption("cmax");
+  const box = await download(page, () => page.locator("#ex-fig-go").click());
+  expect(box.name).toMatch(/^opnca-box-cmax-\d{8}\.svg$/);
+  await healthy(page, monitor, "figures exported");
+
+  // A subject id that looks like a formula must not become one in Excel.
+  const csv = "USUBJID,ACTUAL_TIME,CONC,DOSE,ROUTE\n" +
+    [0, 0.5, 1, 2, 4, 8, 12].map((t, i) => "=SUM(A1),\"" + t + "\"," + [0, 5, 9, 6, 3, 1.4, 0.7][i] + ",100,ORAL").join("\n") + "\n";
+  await nav(page, "data");
+  await upload(page, "formula.csv", csv);
+  await expect(page.locator("#preview-card")).toBeVisible();
+  await settle(page);
+  await runStandard(page);
+  const wide = await download(page, () => page.locator("#ex-wide").click());
+  expect(wide.text).toContain("'=SUM(A1)");
+  await healthy(page, monitor, "formula-like id exported safely");
+});
+
+test("export: the record leaves terminal rules out when they were not an estimand", async ({ page }) => {
+  const monitor = await open(page);
+  await nav(page, "codegen");
+  await page.locator('[data-preset="none"]').click();
+  for (const metric of ["cmax", "tmax", "auclast"]) {
+    await page.locator('#codegen-form input[name="metric_' + metric + '"]').check();
+  }
+  await page.locator("#codegen-preview").click();
+  await expect(page.locator("#rs-params tbody tr").first()).toBeVisible();
+  await nav(page, "export");
+  await expect(page.locator("#ex-facts")).toContainText("not used");
+  const rec = await download(page, () => page.locator("#ex-record").click());
+  expect(JSON.parse(rec.text).terminal_rules).toBeNull();
+  const script = await download(page, () => page.locator("#ex-script").click());
+  expect(script.text).not.toContain("terminal_rules");
+  await healthy(page, monitor, "export without terminal rules");
+});
+
+// ---- Results: missing values and dose groups ------------------------------
+
+async function uploadMultiDose(page) {
+  await nav(page, "data");
+  await upload(page, "multi-dose.csv", multiDose());
+  await expect(page.locator("#dataset-label")).toContainText("88 rows");
+  await settle(page);
+}
+
+test("results: profiles without a terminal phase show dashes with a reason, and summaries count only real values", async ({ page }) => {
+  const monitor = await open(page);
+  await uploadMultiDose(page);
+  await runStandard(page, "results");
+  await expect(page.locator("#rs-params tbody tr")).toHaveCount(12);
+  await healthy(page, monitor, "multi-dose results");
+
+  // The two short profiles have no half-life / AUCinf, and the table says why.
+  const short = page.locator("#rs-params tbody tr", { hasText: "D200-3" });
+  const halfLifeCol = (await page.locator("#rs-params th", { hasText: "t½" }).evaluate((th) => th.cellIndex));
+  const cell = short.locator("td").nth(halfLifeCol);
+  await expect(cell).toHaveText("—");
+  await expect(cell).toHaveClass(/cell-na/);
+  expect(await cell.getAttribute("title")).toMatch(/not|no|terminal|identif/i);
+  await expect(page.locator("#rs-notes")).toContainText(/could not be calculated|missing|not available/i);
+
+  // Cmax is there for everyone; t½ has 10 values, not 12.
+  await page.locator("#rs-tab-summary").click();
+  const rowFor = (label) => page.locator("#rs-summary tbody tr", { hasText: label }).first();
+  await expect(rowFor("Cmax").locator("td").nth(1)).toHaveText("12");
+  await expect(rowFor("t½").locator("td").nth(1)).toHaveText("10");
+  await healthy(page, monitor, "summary with missing half-lives");
+
+  // Sorting puts the dashes last in either direction.
+  await page.locator("#rs-tab-params").click();
+  await page.locator("#rs-params th", { hasText: "t½" }).click();
+  await expect(page.locator("#rs-params tbody tr").last().locator("td").nth(halfLifeCol)).toHaveText("—");
+  await page.locator("#rs-params th", { hasText: "t½" }).click();
+  await expect(page.locator("#rs-params tbody tr").last().locator("td").nth(halfLifeCol)).toHaveText("—");
+
+  // A boxplot of a parameter nobody has must say so instead of drawing nothing.
+  await page.locator("#rs-tab-boxplots").click();
+  await healthy(page, monitor, "boxplots with missing values");
+});
+
+test("results: grouping by dose splits the table, statistics and plots, and un-grouping restores them", async ({ page }) => {
+  const monitor = await open(page);
+  // No bundled demo has more than one dose, so the selector is only offered for data that does.
+  await runStandard(page, "results");
+  await expect(page.locator("#rs-group option")).toHaveCount(1);
+
+  await uploadMultiDose(page);
+  await runStandard(page, "results");
+  await expect(page.locator("#rs-group option")).toHaveCount(2);
+  await expect(page.locator("#rs-params th", { hasText: /^Dose/ })).toHaveCount(0);
+
+  await page.locator("#rs-group").selectOption("dose");
+  await expect(page.locator("#rs-params th", { hasText: /^Dose/ })).toHaveCount(1);
+  const doses = await page.locator("#rs-params tbody tr td:nth-child(2)").allTextContents();
+  expect(new Set(doses)).toEqual(new Set(["50", "100", "200"]));
+  await healthy(page, monitor, "grouped parameters");
+
+  // Summary: one row per parameter and dose, with per-group n and dose-ordered means.
+  await page.locator("#rs-tab-summary").click();
+  const cmaxRows = page.locator("#rs-summary tbody tr", { hasText: "Cmax" });
+  await expect(cmaxRows).toHaveCount(3);
+  expect(await cmaxRows.locator("td:nth-child(2)").allTextContents()).toEqual(["50", "100", "200"]);
+  const means = (await cmaxRows.locator("td:nth-child(4)").allTextContents()).map(Number);
+  expect(means[0]).toBeLessThan(means[1]);
+  expect(means[1]).toBeLessThan(means[2]);
+  const halfRows = page.locator("#rs-summary tbody tr", { hasText: "t½" });
+  expect(await halfRows.locator("td:nth-child(3)").allTextContents()).toEqual(["4", "4", "2"]);
+  await healthy(page, monitor, "grouped summary");
+
+  // Plots: one colour per dose in the overlay, one box per dose.
+  await page.locator("#rs-tab-profiles").click();
+  await page.locator('[data-plot="overlay"]').click();
+  await expect(page.locator("#rs-profile-chart .legend .traces")).toHaveCount(3);
+  await healthy(page, monitor, "grouped overlay");
+  await page.locator('[data-plot="mean"]').click();
+  await expect(page.locator("#rs-profile-chart .legend .traces")).toHaveCount(3);
+  await healthy(page, monitor, "grouped mean plot");
+  await page.locator("#rs-tab-boxplots").click();
+  await healthy(page, monitor, "grouped boxplots");
+
+  // Back to ungrouped: everything returns to one row per parameter.
+  await page.locator("#rs-group").selectOption("");
+  await page.locator("#rs-tab-summary").click();
+  await expect(page.locator("#rs-summary tbody tr", { hasText: "Cmax" })).toHaveCount(1);
+  await healthy(page, monitor, "ungrouped again");
+});
+
+test("reloading on the Profiles view loads it, and honours sparse data without showing terminal machinery", async ({ page }) => {
+  const monitor = await open(page);
+  await nav(page, "profiles");
+  await expect(page.locator("#pv-summary .stat").first()).toBeVisible();
+  await page.reload();
+  // The first view is announced to every script, so the viewer loads by itself.
+  await expect(page.locator("#pv-summary .stat").first()).toBeVisible();
+  await expect(page.locator("#pv-rules-card")).toBeVisible();
+  await healthy(page, monitor, "profiles view after reload");
+
+  const rows = [];
+  for (let i = 1; i <= 4; i++) { [0, 1, 2].forEach((t) => rows.push("S" + i + "," + t + "," + [0, 9, 5][t] + ",100,ORAL")); }
+  await nav(page, "data");
+  await upload(page, "sparse3.csv", "USUBJID,ACTUAL_TIME,CONC,DOSE,ROUTE\n" + rows.join("\n") + "\n");
+  await expect(page.locator("#dataset-label")).toContainText("12 rows");
+  await nav(page, "profiles");
+  await expect(page.locator("#pv-rules-card")).toBeHidden();
+  await page.reload();
+  await expect(page.locator("#pv-terminal-note")).toBeVisible();
+  await expect(page.locator("#pv-rules-card")).toBeHidden();
+  await healthy(page, monitor, "sparse data, profiles view after reload");
 });

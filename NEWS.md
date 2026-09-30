@@ -4,6 +4,12 @@
 
 ## Interactive app
 
+* New Export view: parameter tables as wide, long or summary-statistics CSV,
+  a publication-size figure (profiles or a parameter boxplot, PNG or SVG,
+  always dark-on-white), and an analysis record - a JSON description of the
+  run (settings, terminal-phase rules, exclusions with their sources, package
+  version, a fingerprint of the data) plus an R script that repeats it. New
+  `GET /api/v1/dataset/fingerprint` route.
 * `opnca_app()` has a redesigned shell: a left-rail workflow navigation, a
   Data view with demo cards, drag-and-drop CSV upload, a dataset summary with
   format checks, a shared column mapping (remembered in the browser and applied

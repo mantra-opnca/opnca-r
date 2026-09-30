@@ -185,13 +185,50 @@ script.
 ![The R code panel on the Results view.](img/results-code.png)
 
 When the dataset has more than one dose level, a *Group by* selector splits
-the table, statistics and plots by dose.
+the table, statistics and plots by dose: the parameter table gains a Dose
+column, the summary gets one row per parameter and dose (with its own n), the
+profile plots colour and legend each dose, and the boxplots draw one box per
+dose. The selector is only offered when the profiles actually differ in dose.
+
+![The Summary tab grouped by dose: one row per parameter and dose. The top dose has n = 2 for the half-life-based parameters because two of its subjects were not sampled long enough for a terminal phase.](img/results-grouped-summary.png)
+
+![The mean ± SD plot grouped by dose.](img/results-grouped-profiles.png)
+
+### When a value could not be calculated
+
+![Two profiles were only sampled to 2 h, so they have no terminal phase: their half-life, λz and AUCinf cells are dashes, sorted last, and a banner counts what is missing.](img/results-missing.png)
+
+A dash means opnca could not produce the value, not that it is zero. Hover it
+for the reason. Summary statistics count only the values that exist, and the
+n column shows how many that was, so a group mean is never quietly computed
+from fewer subjects than you think.
 
 ![The Profiles tab in grid mode: every subject in its own panel with its half-life.](img/results-profiles-grid.png)
 
 ![The Boxplots tab.](img/results-boxplots.png)
 
-## 5. Screen for outliers and explore further
+## 5. Export
+
+![The Export view: table downloads, a figure download, and the analysis record with the R script that repeats the run.](img/export-view.png)
+
+The **Export** view takes a finished run away as files:
+
+* **Tables** - the parameter table wide (one row per subject, units in the
+  headings) or long (one row per subject and parameter, with unit and status),
+  and the summary statistics, as CSV. Missing values are left blank, and text
+  that a spreadsheet would read as a formula is neutralised.
+* **Figure** - the concentration-time profiles (linear or log) or a boxplot of
+  one parameter, redrawn at a fixed size as PNG or SVG. Excluded observations
+  are left out, and files are always dark-on-white whatever theme the app is in.
+* **Analysis record** - a JSON file describing the run: the column mapping,
+  engine and BLQ method, the parameters, the terminal-phase rules (or null when
+  they were not used), every exclusion with its source, the opnca version and
+  an MD5 fingerprint of the data. Alongside it, an R script that loads your
+  copy of the data, recreates the exclusions, repeats the `opnca()` call and
+  writes the wide table. If the data or exclusions change after the run, the
+  view warns that the export is out of date.
+
+## 6. Screen for outliers and explore further
 
 Under *Advanced*, three views cover the more specialised functions:
 

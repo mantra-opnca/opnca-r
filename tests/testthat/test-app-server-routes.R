@@ -545,3 +545,27 @@ test_that(".opnca_route_analysis_outliers runs screen_outliers(), reports a bad 
   expect_identical(response3$status, 422L)
   expect_identical(result3$error$code, "ANALYSIS_FAILED")
 })
+
+test_that(".opnca_route_dataset_fingerprint 404s with no dataset and hashes the loaded data stably", {
+  empty_env <- new.env(parent = emptyenv())
+  empty_env$data <- NULL
+  response <- fake_response()
+  result <- .opnca_route_dataset_fingerprint(fake_request(headers = valid_host()), response, PORT, empty_env)
+  expect_false(result$ok)
+  expect_identical(response$status, 404L)
+
+  env <- new.env(parent = emptyenv())
+  env$data <- .opnca_app_load_demo_dataset("cohort_sample.csv")
+  env$source_label <- "demo"
+  a <- .opnca_route_dataset_fingerprint(fake_request(headers = valid_host()), fake_response(), PORT, env)
+  b <- .opnca_route_dataset_fingerprint(fake_request(headers = valid_host()), fake_response(), PORT, env)
+  expect_true(a$ok)
+  expect_match(a$data$md5, "^[0-9a-f]{32}$")
+  expect_identical(a$data$md5, b$data$md5)
+  expect_identical(a$data$n_rows, nrow(env$data))
+
+  # Any change to the data (here an exclusion flag) changes the fingerprint.
+  env$data$OPNCA_EXCLUDED <- c(TRUE, rep(FALSE, nrow(env$data) - 1L))
+  c2 <- .opnca_route_dataset_fingerprint(fake_request(headers = valid_host()), fake_response(), PORT, env)
+  expect_false(identical(a$data$md5, c2$data$md5))
+})

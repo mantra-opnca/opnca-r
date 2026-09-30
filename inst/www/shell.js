@@ -77,7 +77,7 @@
     return panels.some(function (p) { return p.id === "panel-" + name; }) ? name : "data";
   }
 
-  function show(name, moveFocus) {
+  function show(name, moveFocus, quiet) {
     buttons.forEach(function (b) {
       var selected = b.getAttribute("data-tab") === name;
       b.setAttribute("aria-selected", String(selected));
@@ -105,7 +105,9 @@
         }
       }
     });
-    document.dispatchEvent(new CustomEvent("opnca:view", { detail: { view: name } }));
+    if (!quiet) {
+      document.dispatchEvent(new CustomEvent("opnca:view", { detail: { view: name } }));
+    }
     window.scrollTo(0, 0);
   }
   window.opncaShowView = function (name) {
@@ -152,5 +154,17 @@
     });
   });
 
-  show(viewFromHash(), false);
+  // The first view is shown now (so the page never flashes the wrong panel),
+  // but announced only once every script has registered its opnca:view
+  // listener - otherwise a reload or deep link to a view would leave that
+  // view believing it is hidden, and it would never load or react.
+  show(viewFromHash(), false, true);
+  function announceFirstView() {
+    document.dispatchEvent(new CustomEvent("opnca:view", { detail: { view: viewFromHash() } }));
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", announceFirstView);
+  } else {
+    announceFirstView();
+  }
 })();

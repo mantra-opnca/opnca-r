@@ -1498,3 +1498,83 @@ pre.code {
 #pv-exclusions-body h4 {
   margin: var(--space-3) 0 var(--space-2);
 }
+
+/* ---- Export view ---- */
+.ex-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.ex-grid > .card {
+  margin-bottom: 0;
+}
+
+@media (max-width: 56rem) {
+  .ex-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ex-list {
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+}
+
+.ex-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--border);
+}
+
+.ex-list li > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ex-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: var(--space-3) 0;
+}
+
+.ex-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: 0.9rem;
+}
+
+.ex-fields label[hidden] {
+  display: none;
+}
+
+.ex-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  margin: var(--space-3) 0;
+  font-size: 0.9rem;
+}
+
+.ex-facts dt {
+  color: var(--muted);
+}
+
+.ex-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ex-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}

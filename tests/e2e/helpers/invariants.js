@@ -2,7 +2,7 @@
 // workflow specs (after every step of a journey) and the pseudo-random spec
 // (after every random action). Each returns a list of human-readable
 // problems; an empty list means healthy.
-const VIEWS = ["data", "profiles", "codegen", "results", "morphometry", "fim", "outliers"];
+const VIEWS = ["data", "profiles", "codegen", "results", "export", "morphometry", "fim", "outliers"];
 
 // Wait for in-flight work to finish: no busy buttons, no loading overlay.
 // The profile viewer debounces rule edits by 350 ms, so give that a moment
@@ -68,6 +68,7 @@ async function pageState(page) {
       busy: document.querySelectorAll("button.busy").length,
       terminal: {
         mode: window.opncaIntent ? window.opncaIntent.terminalMode() : null,
+        debug: JSON.stringify({ hash: location.hash, capable: window.opncaQc && window.opncaQc.summary && window.opncaQc.summary.n_terminal_capable, busy: document.querySelectorAll(".busy").length, qcBlocking: window.opncaQc && window.opncaQc.blocking }),
         rulesVisible: !!document.getElementById("pv-rules-card") && visible(document.getElementById("pv-rules-card")),
         lineToggleVisible: visible(document.getElementById("pv-line")),
         profilesVisible: !document.getElementById("panel-profiles").hidden && !document.getElementById("pv-body").hidden,
@@ -121,7 +122,7 @@ async function checkInvariants(page, monitor, opts) {
   // Terminal-phase machinery is shown if and only if it is an estimand.
   const tp = st.terminal;
   if (tp.profilesVisible && tp.mode && tp.mode !== "on") {
-    if (tp.rulesVisible) { problems.push("terminal rules are shown although the terminal phase is '" + tp.mode + "'"); }
+    if (tp.rulesVisible) { problems.push("terminal rules are shown although the terminal phase is '" + tp.mode + "' " + tp.debug); }
     if (tp.lineToggleVisible) { problems.push("terminal line toggle is shown although the terminal phase is '" + tp.mode + "'"); }
     if (tp.regressionDrawn) { problems.push("a terminal regression is drawn although the terminal phase is '" + tp.mode + "'"); }
     if (tp.halfLifeBadges) { problems.push("half-life badges are shown although the terminal phase is '" + tp.mode + "'"); }

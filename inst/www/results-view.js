@@ -578,7 +578,7 @@
       }
     });
     if (missing.length) {
-      els.notes.appendChild(el("div", "banner banner-warn", "Some values are not available: " + missing.slice(0, 4).join("; ") +
+      els.notes.appendChild(el("div", "banner banner-warn", "Some values are not available: " + missing.slice(0, 4).join("; ").replace(/\.$/, "") +
         (missing.length > 4 ? "; and more" : "") + ". Hover a dash in the table for the reason."));
     }
     if (state.hiddenEstimands > 0) {

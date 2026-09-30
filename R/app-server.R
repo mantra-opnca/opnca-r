@@ -63,6 +63,34 @@
   )
 }
 
+# A stable fingerprint of the loaded data (row/column counts and an MD5 of its
+# canonical CSV form), recorded in the analysis record so a result can be tied
+# to the exact data it came from. The app's own OPNCA_* bookkeeping columns are
+# included: they change what the analysis sees.
+.opnca_app_fingerprint <- function(data) {
+  path <- tempfile(fileext = ".csv")
+  on.exit(unlink(path), add = TRUE)
+  utils::write.csv(data, path, row.names = FALSE, na = "")
+  list(
+    n_rows = nrow(data),
+    n_columns = ncol(data),
+    md5 = unname(as.character(tools::md5sum(path)))
+  )
+}
+
+.opnca_route_dataset_fingerprint <- function(request, response, port, dataset_env) {
+  .opnca_route_validate_host(request, port)
+  missing_dataset <- .opnca_app_require_dataset(dataset_env)
+  if (!is.null(missing_dataset)) {
+    response$status <- 404L
+    return(missing_dataset)
+  }
+  .opnca_ok_envelope(c(
+    list(source_label = dataset_env$source_label),
+    .opnca_app_fingerprint(dataset_env$data)
+  ))
+}
+
 .opnca_app_schema <- function(data) {
   # `as.list()` matters here: jsonlite drops names from a plain atomic
   # vector when serializing (producing a bare JSON array), but keeps them
@@ -1178,6 +1206,9 @@
     }) |>
     plumber2::api_get("/api/v1/dataset/qc", function(request, response) {
       .opnca_route_dataset_qc(request, response, port, dataset_env)
+    }) |>
+    plumber2::api_get("/api/v1/dataset/fingerprint", function(request, response) {
+      .opnca_route_dataset_fingerprint(request, response, port, dataset_env)
     }) |>
     plumber2::api_get("/api/v1/dataset/profiles", function(request, response) {
       .opnca_route_dataset_profiles(request, response, port, dataset_env)

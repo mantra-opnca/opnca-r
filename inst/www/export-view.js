@@ -1,0 +1,377 @@
+// Export view: takes the last analysis away as files. Tables (wide, long and
+// summary CSV), a publication-size figure (PNG or SVG) and an "analysis
+// record" - a JSON description of the run plus an R script that repeats it.
+// Everything is built in the browser from the results the engine returned, so
+// nothing new is computed here beyond arithmetic already shown on Results.
+(function () {
+  var api = window.opncaApi;
+  var stats = window.opncaStats;
+  var theme = window.opncaPlotTheme;
+  var els = {
+    empty: document.getElementById("ex-empty"),
+    body: document.getElementById("ex-body"),
+    stale: document.getElementById("ex-stale"),
+    wideInfo: document.getElementById("ex-wide-info"),
+    longInfo: document.getElementById("ex-long-info"),
+    summaryInfo: document.getElementById("ex-summary-info"),
+    fig: document.getElementById("ex-fig"),
+    figMetric: document.getElementById("ex-fig-metric"),
+    figMetricWrap: document.getElementById("ex-fig-metric-wrap"),
+    figScale: document.getElementById("ex-fig-scale"),
+    figScaleWrap: document.getElementById("ex-fig-scale-wrap"),
+    figFormat: document.getElementById("ex-fig-format"),
+    facts: document.getElementById("ex-facts"),
+    code: document.getElementById("ex-code")
+  };
+  var codeBlock = window.opncaCode.block(els.code, { label: "R script" });
+  var record = null;
+  var state = { results: null, wide: null, metrics: [], units: {}, profiles: [] };
+
+  function isNum(x) {
+    return typeof x === "number" && isFinite(x);
+  }
+
+  // RFC 4180 quoting. Text cells a spreadsheet would read as a formula
+  // (leading = + @) get a leading single quote; numbers, which can be
+  // negative, are written as they are.
+  function csvCell(value) {
+    if (value === null || value === undefined) {
+      return "";
+    }
+    var text = String(value);
+    if (typeof value === "string" && /^[=+@\t\r]/.test(text)) {
+      text = "'" + text;
+    }
+    return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+  }
+
+  function toCsv(header, rows) {
+    return [header].concat(rows).map(function (row) { return row.map(csvCell).join(","); }).join("\r\n") + "\r\n";
+  }
+
+  function download(name, text, type) {
+    var blob = new Blob([text], { type: type || "text/csv;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+  }
+
+  function stamp() {
+    var d = new Date();
+    var p = function (n) { return (n < 10 ? "0" : "") + n; };
+    return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate());
+  }
+
+  function prepare(results) {
+    var observed = (results.rows || []).filter(function (r) { return !r.estimand || r.estimand === "observed_only"; });
+    var requested = (results.config && results.config.metrics) || [];
+    var wide = {};
+    var profiles = [];
+    var seen = [];
+    var units = {};
+    observed.forEach(function (r) {
+      if (seen.indexOf(r.metric) === -1) { seen.push(r.metric); }
+      if (!wide[r.profile_id]) { wide[r.profile_id] = {}; profiles.push(r.profile_id); }
+      wide[r.profile_id][r.metric] = isNum(r.value) ? r.value : null;
+      if (r.unit && !units[r.metric]) { units[r.metric] = r.unit; }
+    });
+    var metrics = requested.filter(function (m) { return seen.indexOf(m) !== -1; });
+    seen.forEach(function (m) { if (metrics.indexOf(m) === -1) { metrics.push(m); } });
+    state = { results: results, observed: observed, wide: wide, metrics: metrics, units: units, profiles: profiles };
+  }
+
+  function wideCsv() {
+    var header = ["profile_id"].concat(state.metrics.map(function (m) {
+      return state.units[m] ? m + " (" + state.units[m] + ")" : m;
+    }));
+    var rows = state.profiles.map(function (id) {
+      return [id].concat(state.metrics.map(function (m) { return state.wide[id][m]; }));
+    });
+    return toCsv(header, rows);
+  }
+
+  function longCsv() {
+    var rows = state.observed.map(function (r) {
+      return [r.profile_id, r.metric, isNum(r.value) ? r.value : null, r.unit || "", r.status || ""];
+    });
+    return toCsv(["profile_id", "metric", "value", "unit", "status"], rows);
+  }
+
+  function summaryCsv() {
+    var rows = state.metrics.map(function (m) {
+      var s = stats.summarize(state.profiles.map(function (id) { return state.wide[id][m]; }));
+      return [m, state.units[m] || "", s.n, s.mean, s.sd, s.cv, s.median, s.min, s.max, s.geoMean, s.geoCv];
+    });
+    return toCsv(["metric", "unit", "n", "mean", "sd", "cv_pct", "median", "min", "max", "geo_mean", "geo_cv_pct"], rows);
+  }
+
+  // ---- figure -------------------------------------------------------------
+
+  async function fetchProfiles() {
+    var m = window.opncaMapping ? window.opncaMapping() : {};
+    if (!m.id || !m.time || !m.concentration) {
+      return null;
+    }
+    var params = new URLSearchParams({ id: m.id, time: m.time, concentration: m.concentration });
+    if (m.excluded) { params.set("excluded", m.excluded); }
+    var data = await api.getJson("/api/v1/dataset/profiles?" + params.toString());
+    var raw = {};
+    data.profiles.forEach(function (row) {
+      if (row.excluded === true) { return; }
+      if (!raw[row.id]) { raw[row.id] = { t: [], c: [] }; }
+      raw[row.id].t.push(row.time);
+      raw[row.id].c.push(row.concentration);
+    });
+    return raw;
+  }
+
+  function figureTraces(kind, raw, log) {
+    var c = theme.colors();
+    if (kind === "box") {
+      var metric = els.figMetric.value;
+      var ys = state.profiles.map(function (id) { return state.wide[id][metric]; }).filter(isNum);
+      if (ys.length === 0) { return null; }
+      return {
+        traces: [{ type: "box", y: ys, boxpoints: "all", jitter: 0.4, pointpos: 0, name: metric, marker: { color: c.accent } }],
+        layout: { yaxis: { title: metric + (state.units[metric] ? " (" + state.units[metric] + ")" : ""), type: log ? "log" : "linear" }, showlegend: false }
+      };
+    }
+    var ids = Object.keys(raw || {});
+    if (ids.length === 0) { return null; }
+    return {
+      traces: ids.map(function (id, i) {
+        return {
+          x: raw[id].t, y: raw[id].c, mode: "lines+markers", type: "scatter", name: id,
+          line: { color: theme.palette[i % theme.palette.length], width: 1.2 },
+          marker: { color: theme.palette[i % theme.palette.length], size: 5 }
+        };
+      }),
+      layout: { xaxis: { title: "Time" }, yaxis: { title: "Concentration", type: log ? "log" : "linear" }, showlegend: ids.length <= 12 }
+    };
+  }
+
+  async function downloadFigure() {
+    var button = document.getElementById("ex-fig-go");
+    var host = null;
+    try {
+      window.opncaSetBusy(button, true);
+      var kind = els.fig.value;
+      var raw = kind === "profiles" ? await fetchProfiles() : null;
+      var spec = figureTraces(kind, raw, els.figScale.value === "log" && kind === "profiles");
+      if (!spec) {
+        window.opncaSetStatus("There is nothing to draw for that figure - check the exclusions and the selected parameter.", true);
+        return;
+      }
+      // Drawn off-screen at a fixed size so the file does not depend on the window.
+      host = document.createElement("div");
+      host.style.cssText = "position:fixed;left:-10000px;top:0;width:1000px;height:600px";
+      document.body.appendChild(host);
+      var layout = theme.layout(Object.assign({ width: 1000, height: 600, margin: { l: 80, r: 30, t: 30, b: 70 } }, spec.layout));
+      // Files are for documents and slides: always dark-on-white, whatever the app theme.
+      layout.paper_bgcolor = "#ffffff";
+      layout.plot_bgcolor = "#ffffff";
+      layout.font = Object.assign({}, layout.font, { color: "#1b2433" });
+      ["xaxis", "yaxis"].forEach(function (axis) {
+        layout[axis] = Object.assign({}, layout[axis], { gridcolor: "#e3e8ef", linecolor: "#1b2433", zerolinecolor: "#c9d1dc", tickfont: { color: "#1b2433" }, title: Object.assign({}, typeof (layout[axis] || {}).title === "string" ? { text: layout[axis].title } : (layout[axis] || {}).title, { font: { color: "#1b2433" } }) });
+      });
+      await window.Plotly.newPlot(host, spec.traces, layout, { staticPlot: true });
+      var format = els.figFormat.value;
+      await window.Plotly.downloadImage(host, {
+        format: format, width: 1000, height: 600, scale: format === "png" ? 2 : 1,
+        filename: "opnca-" + (kind === "box" ? "box-" + els.figMetric.value : "profiles") + "-" + stamp()
+      });
+      window.opncaSetStatus("Figure downloaded.");
+    } catch (err) {
+      window.opncaSetStatus("Could not create the figure: " + err.message, true);
+    } finally {
+      if (host && host.parentNode) {
+        try { window.Plotly.purge(host); } catch (e) { /* already gone */ }
+        host.parentNode.removeChild(host);
+      }
+      window.opncaSetBusy(button, false);
+    }
+  }
+
+  // ---- analysis record ----------------------------------------------------
+
+  function terminalRules(config) {
+    var mode = window.opncaIntent ? window.opncaIntent.terminalMode() : "on";
+    return mode === "on" ? config.terminal || null : null;
+  }
+
+  function buildScript(rec, exclusionCode) {
+    var lines = [
+      "# opnca analysis script",
+      "# Generated by opnca_app() " + rec.opnca_version + " on " + rec.created,
+      "# Data fingerprint (MD5 of the app's CSV form): " + (rec.data.md5 || "unknown"),
+      "",
+      "library(opnca)",
+      "",
+      "# Replace with the path to your own copy of the data.",
+      "data <- read.csv(\"your_data.csv\")"
+    ];
+    if (exclusionCode) {
+      lines.push("", exclusionCode);
+    }
+    lines.push("", state.results.code || "# (no analysis call recorded)", "", "# Long-format results, the parameter table and a CSV copy");
+    lines.push(
+      "res <- as.data.frame(fit)",
+      "res <- res[res$estimand == \"observed_only\", ]",
+      "wide <- reshape(res[, c(\"profile_id\", \"metric\", \"value\")],",
+      "                idvar = \"profile_id\", timevar = \"metric\", direction = \"wide\")",
+      "names(wide) <- sub(\"^value\\\\.\", \"\", names(wide))",
+      "write.csv(wide, \"opnca-parameters.csv\", row.names = FALSE)"
+    );
+    return lines.join("\n") + "\n";
+  }
+
+  async function buildRecord() {
+    var results = state.results;
+    var config = results.config || {};
+    var mapping = window.opncaMapping ? window.opncaMapping() : {};
+    var fingerprint = {};
+    var exclusions = { excluded_count: 0, by_source: {}, rows: [] };
+    var version = "";
+    try {
+      fingerprint = await api.getJson("/api/v1/dataset/fingerprint");
+      var meta = await api.getJson("/api/v1/meta");
+      version = meta.package_version || "";
+      if (mapping.id && mapping.time && mapping.concentration) {
+        exclusions = await api.getJson("/api/v1/dataset/exclusions?" + new URLSearchParams({
+          id: mapping.id, time: mapping.time, concentration: mapping.concentration
+        }).toString());
+      }
+    } catch (err) {
+      window.opncaSetStatus("Could not read the dataset details for the record: " + err.message, true);
+    }
+    var rec = {
+      opnca_version: version,
+      created: new Date().toISOString(),
+      run_at: results.ranAt ? new Date(results.ranAt).toISOString() : null,
+      data: {
+        label: fingerprint.source_label || null,
+        n_rows: fingerprint.n_rows === undefined ? null : fingerprint.n_rows,
+        n_columns: fingerprint.n_columns === undefined ? null : fingerprint.n_columns,
+        md5: fingerprint.md5 || null
+      },
+      mapping: {
+        id: config.id || null, time: config.time || null, concentration: config.concentration || null,
+        dose: config.dose || null, route: config.route || null, excluded: config.excluded || null
+      },
+      settings: { engine: config.engine || null, blq_method: config.blq_method || null, metrics: config.metrics || [] },
+      terminal_rules: terminalRules(config),
+      exclusions: {
+        count: exclusions.excluded_count || 0,
+        by_source: exclusions.by_source || {},
+        observations: (exclusions.rows || []).map(function (r) {
+          return { id: r.id, time: r.time, concentration: r.concentration, source: r.source };
+        })
+      },
+      results: { n_profiles: state.profiles.length, n_metrics: state.metrics.length }
+    };
+    var code = window.opncaExclusionCode && exclusions.rows && exclusions.rows.length
+      ? window.opncaExclusionCode(mapping, exclusions) : "";
+    rec.script = buildScript(rec, code);
+    return rec;
+  }
+
+  function fact(term, value) {
+    var dt = document.createElement("dt");
+    dt.textContent = term;
+    var dd = document.createElement("dd");
+    dd.textContent = value;
+    els.facts.appendChild(dt);
+    els.facts.appendChild(dd);
+  }
+
+  function describeRules(rules) {
+    if (!rules) { return "not used (no half-life-dependent parameter, or sparse data)"; }
+    return "min " + rules.min_points + " points, adj-R² tolerance " + rules.adjusted_r2_tolerance +
+      (rules.exclude_tmax ? ", Tmax excluded" : ", Tmax allowed") + ", " + rules.compatibility;
+  }
+
+  function renderFacts() {
+    els.facts.innerHTML = "";
+    if (!record) { return; }
+    fact("opnca", record.opnca_version ? "v" + record.opnca_version : "unknown");
+    fact("Dataset", (record.data.label || "unnamed") + (record.data.n_rows !== null ? " — " + record.data.n_rows + " rows" : ""));
+    fact("Data fingerprint", record.data.md5 || "unavailable");
+    fact("Profiles", record.results.n_profiles + " profiles, " + record.results.n_metrics + " parameters");
+    fact("Engine / BLQ", (record.settings.engine || "?") + " / " + (record.settings.blq_method || "?"));
+    fact("Terminal rules", describeRules(record.terminal_rules));
+    var by = Object.keys(record.exclusions.by_source).map(function (k) { return record.exclusions.by_source[k] + " " + k; });
+    fact("Exclusions", record.exclusions.count ? record.exclusions.count + " (" + by.join(", ") + ")" : "none");
+  }
+
+  function renderStale() {
+    var stale = state.results && state.results.dataVersion !== window.opncaDataVersion;
+    els.stale.hidden = !stale;
+    els.stale.textContent = stale
+      ? "The data, column mapping or exclusions changed after this analysis ran. Re-run it on the Analyze view before exporting."
+      : "";
+  }
+
+  async function render() {
+    var results = window.opncaResults;
+    els.empty.hidden = !!results;
+    els.body.hidden = !results;
+    if (!results) { return; }
+    if (state.results !== results) {
+      prepare(results);
+      els.wideInfo.textContent = state.profiles.length + " profiles × " + state.metrics.length + " parameters";
+      els.longInfo.textContent = state.observed.length + " rows";
+      els.summaryInfo.textContent = state.metrics.length + " parameters";
+      els.figMetric.innerHTML = "";
+      state.metrics.forEach(function (m) {
+        var option = document.createElement("option");
+        option.value = m;
+        option.textContent = m + (state.units[m] ? " (" + state.units[m] + ")" : "");
+        els.figMetric.appendChild(option);
+      });
+    }
+    renderStale();
+    record = await buildRecord();
+    renderFacts();
+    codeBlock.set(record.script);
+  }
+
+  function updateFigureFields() {
+    var box = els.fig.value === "box";
+    els.figMetricWrap.hidden = !box;
+    els.figScaleWrap.hidden = box;
+  }
+
+  document.getElementById("ex-wide").addEventListener("click", function () {
+    download("opnca-parameters-wide-" + stamp() + ".csv", wideCsv());
+  });
+  document.getElementById("ex-long").addEventListener("click", function () {
+    download("opnca-parameters-long-" + stamp() + ".csv", longCsv());
+  });
+  document.getElementById("ex-summary").addEventListener("click", function () {
+    download("opnca-summary-" + stamp() + ".csv", summaryCsv());
+  });
+  document.getElementById("ex-fig-go").addEventListener("click", downloadFigure);
+  els.fig.addEventListener("change", updateFigureFields);
+  document.getElementById("ex-record").addEventListener("click", function () {
+    if (!record) { return; }
+    var copy = Object.assign({}, record);
+    delete copy.script;
+    copy.script_file = "opnca-analysis-" + stamp() + ".R";
+    download("opnca-record-" + stamp() + ".json", JSON.stringify(copy, null, 2) + "\n", "application/json");
+  });
+  document.getElementById("ex-script").addEventListener("click", function () {
+    if (record) { download("opnca-analysis-" + stamp() + ".R", record.script, "text/plain;charset=utf-8"); }
+  });
+
+  document.addEventListener("opnca:results", render);
+  document.addEventListener("opnca:dataversion", function () { if (state.results) { renderStale(); } });
+  document.addEventListener("opnca:view", function (event) {
+    if (event.detail.view === "export") { render(); }
+  });
+  updateFigureFields();
+})();

@@ -37,6 +37,26 @@ function profiles(n, opts) {
 
 const good = (n = 6) => toCsv(profiles(n));
 
+// Three dose levels (50 / 100 / 200), four subjects each, exposure
+// proportional to dose. Two subjects in the top dose group were only sampled
+// up to 2 h, so they have no terminal phase: half-life and AUCinf are missing
+// for them and the group summaries have n = 2 for those parameters.
+function multiDose() {
+  const rows = [];
+  const doses = [50, 100, 200];
+  let k = 0;
+  doses.forEach((dose) => {
+    for (let j = 0; j < 4; j++, k++) {
+      const short = dose === 200 && j >= 2;
+      const times = short ? [0, 0.5, 1, 2] : TIMES;
+      times.forEach((t) => {
+        rows.push({ USUBJID: "D" + dose + "-" + (j + 1), ACTUAL_TIME: t, CONC: Math.round(conc(t, k) * (dose / 100) * 1000) / 1000, DOSE: dose, ROUTE: "extravascular" });
+      });
+    }
+  });
+  return toCsv(rows);
+}
+
 function mutate(n, fn) {
   const rows = profiles(n);
   fn(rows);
@@ -74,4 +94,4 @@ const EDGE_FILES = [
   { name: "semicolon-delimited.csv", csv: good(3).replace(/,/g, ";") }
 ];
 
-module.exports = { good, profiles, toCsv, EDGE_FILES, TIMES };
+module.exports = { good, multiDose, profiles, toCsv, EDGE_FILES, TIMES };

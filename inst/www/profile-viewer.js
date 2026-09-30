@@ -531,13 +531,14 @@
   // R that recreates the app's exclusions in a script: the flagged
   // observations by subject and time, and the logical column `opnca()` reads
   // through its `excluded` argument (the Analyze code already passes it).
-  function exclusionCode() {
-    var m = mapping();
-    var rows = state.exclusions.rows;
+  function exclusionCode(givenMapping, givenExclusions) {
+    var m = givenMapping || mapping();
+    var exclusions = givenExclusions || state.exclusions;
+    var rows = exclusions.rows;
     var shown = rows.slice(0, 200);
     var q = function (v) { return JSON.stringify(String(v)); };
     var lines = [
-      "# Observations excluded in the app (" + sourceText(state.exclusions.by_source) + ")",
+      "# Observations excluded in the app (" + sourceText(exclusions.by_source) + ")",
       "excluded_points <- data.frame(",
       "  id     = c(" + shown.map(function (r) { return q(r.id); }).join(", ") + "),",
       "  time   = c(" + shown.map(function (r) { return String(r.time); }).join(", ") + "),",
@@ -554,6 +555,8 @@
     );
     return lines.join("\n");
   }
+
+  window.opncaExclusionCode = exclusionCode;
 
   function renderViewCode() {
     var base = document.getElementById("codegen-output").textContent;

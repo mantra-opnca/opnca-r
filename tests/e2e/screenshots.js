@@ -10,7 +10,7 @@
 const path = require("path");
 const fs = require("fs");
 const { startApp, stopApp } = require("./helpers/opnca-app");
-const { EDGE_FILES } = require("./helpers/fixtures");
+const { EDGE_FILES, multiDose } = require("./helpers/fixtures");
 
 function loadChromium() {
   try {
@@ -41,6 +41,10 @@ const SHOTS = [
   { name: "profile-exclusions", scheme: "light", width: 1280, height: 900, prepare: prepareExclusions },
   { name: "profile-no-terminal", scheme: "light", width: 1280, height: 900, prepare: prepareNoTerminal },
   { name: "profile-sparse", scheme: "light", width: 1280, height: 900, prepare: prepareSparse },
+  { name: "results-missing", scheme: "light", width: 1280, height: 900, prepare: (p) => prepareMultiDose(p, "params") },
+  { name: "results-grouped-summary", scheme: "light", width: 1280, height: 900, prepare: (p) => prepareMultiDose(p, "summary") },
+  { name: "results-grouped-profiles", scheme: "light", width: 1280, height: 900, prepare: (p) => prepareMultiDose(p, "mean") },
+  { name: "export-view", scheme: "light", width: 1280, height: 1000, prepare: prepareExport },
   { name: "results-code", scheme: "light", width: 1280, height: 900, prepare: prepareResultsCode }
 ];
 
@@ -98,6 +102,52 @@ async function prepareAnalyze(page) {
   await page.locator('.tab-button[data-tab="codegen"]').click();
   await page.locator('[data-preset="standard"]').click();
   await page.waitForTimeout(200);
+}
+
+// Three dose levels; two top-dose subjects were sampled too early for a
+// terminal phase, so their half-life cells are dashes.
+async function loadMultiDose(page) {
+  await page.locator("#upload-input").setInputFiles({ name: "multi-dose.csv", mimeType: "text/csv", buffer: Buffer.from(multiDose(), "utf8") });
+  await page.waitForFunction(() => document.getElementById("dataset-label").textContent.includes("88 rows"));
+  await page.waitForFunction(() => /Subjects\s*\d+/.test(document.getElementById("data-stats").textContent));
+  await page.locator('.tab-button[data-tab="codegen"]').click();
+  await page.locator('[data-preset="standard"]').click();
+  await page.locator("#codegen-preview").click();
+  await page.waitForSelector("#rs-params tbody tr");
+}
+
+async function prepareMultiDose(page, pane) {
+  await loadMultiDose(page);
+  if (pane !== "params") {
+    await page.locator("#rs-group").selectOption("dose");
+  }
+  if (pane === "summary") {
+    await page.locator("#rs-tab-summary").click();
+    await page.waitForSelector("#rs-summary tbody tr");
+  } else if (pane === "mean") {
+    await page.locator("#rs-tab-profiles").click();
+    await page.locator('[data-plot="mean"]').click();
+    await page.waitForSelector("#rs-profile-chart .main-svg");
+    await page.waitForTimeout(600);
+  } else {
+    await page.locator("#rs-params th", { hasText: "t½" }).click();
+    await page.locator("#rs-params th", { hasText: "t½" }).click();
+  }
+}
+
+async function prepareExport(page) {
+  await openViewer(page);
+  // One hand-excluded point so the record has an exclusion to report.
+  await page.locator("details:has(> summary:text-is('Points'))").evaluate((d) => { d.open = true; });
+  await page.locator("#pv-points tbody tr").last().getByRole("button", { name: /^Exclude/ }).click();
+  await page.waitForSelector("#pv-exclusions > summary:text-is('Exclusions (1)')");
+  await page.locator('.tab-button[data-tab="codegen"]').click();
+  await page.locator('[data-preset="standard"]').click();
+  await page.locator("#codegen-preview").click();
+  await page.waitForSelector("#rs-params tbody tr");
+  await page.locator('.tab-button[data-tab="export"]').click();
+  await page.waitForSelector("#ex-facts dd");
+  await page.waitForSelector("#ex-code .code");
 }
 
 async function prepareResults(page, pane) {

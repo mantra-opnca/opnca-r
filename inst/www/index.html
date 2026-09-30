@@ -22,6 +22,7 @@
         <button type="button" class="tab-button" data-tab="profiles" aria-selected="false"><span class="step" aria-hidden="true">2</span>Profiles</button>
         <button type="button" class="tab-button" data-tab="codegen" aria-selected="false"><span class="step" aria-hidden="true">3</span>Analyze</button>
         <button type="button" class="tab-button" data-tab="results" aria-selected="false"><span class="step" aria-hidden="true">4</span>Results</button>
+        <button type="button" class="tab-button" data-tab="export" aria-selected="false"><span class="step" aria-hidden="true">5</span>Export</button>
         <p class="rail-heading">Advanced</p>
         <button type="button" class="tab-button" data-tab="morphometry" aria-selected="false"><span class="step" aria-hidden="true">&middot;</span>Morphometry</button>
         <button type="button" class="tab-button" data-tab="fim" aria-selected="false"><span class="step" aria-hidden="true">&middot;</span>FIM</button>
@@ -391,6 +392,68 @@
     </div>
   </section>
 
+  <section id="panel-export" class="tab-panel" hidden>
+    <h2 tabindex="-1">Export</h2>
+    <div id="ex-empty" class="card">
+      <h3>Nothing to export yet</h3>
+      <p>Run an analysis first. Tables, figures and the analysis record all describe a specific run.</p>
+      <button type="button" onclick="window.opncaShowView('codegen')">Go to Analyze</button>
+    </div>
+    <div id="ex-body" hidden>
+      <p id="ex-stale" class="banner banner-warn" hidden></p>
+      <div class="ex-grid">
+        <div class="card">
+          <h3>Tables</h3>
+          <p class="muted small">CSV files that open in Excel, R, SAS or anything else. Missing values are left blank.</p>
+          <ul class="ex-list">
+            <li>
+              <div><strong>Parameters, wide</strong><span class="muted small" id="ex-wide-info"></span></div>
+              <button type="button" id="ex-wide" class="ghost">Download CSV</button>
+            </li>
+            <li>
+              <div><strong>Parameters, long</strong><span class="muted small" id="ex-long-info"></span></div>
+              <button type="button" id="ex-long" class="ghost">Download CSV</button>
+            </li>
+            <li>
+              <div><strong>Summary statistics</strong><span class="muted small" id="ex-summary-info"></span></div>
+              <button type="button" id="ex-summary" class="ghost">Download CSV</button>
+            </li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Figure</h3>
+          <p class="muted small">Redrawn at publication size from the current results, without excluded observations.</p>
+          <div class="ex-fields">
+            <label>Figure
+              <select id="ex-fig">
+                <option value="profiles">Concentration-time profiles</option>
+                <option value="box">Boxplot of one parameter</option>
+              </select>
+            </label>
+            <label id="ex-fig-metric-wrap" hidden>Parameter <select id="ex-fig-metric"></select></label>
+            <label id="ex-fig-scale-wrap">Axis
+              <select id="ex-fig-scale"><option value="linear">Linear</option><option value="log">Log</option></select>
+            </label>
+            <label>Format
+              <select id="ex-fig-format"><option value="png">PNG</option><option value="svg">SVG</option></select>
+            </label>
+          </div>
+          <button type="button" id="ex-fig-go">Download figure</button>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Analysis record</h3>
+        <p class="muted small">Everything needed to reproduce this run: the settings, the terminal-phase rules, the exclusions and a fingerprint of the data, plus an R script that repeats the analysis on your own copy of the data.</p>
+        <dl class="ex-facts" id="ex-facts"></dl>
+        <div class="ex-actions">
+          <button type="button" id="ex-record">Download record (JSON)</button>
+          <button type="button" id="ex-script" class="ghost">Download script (.R)</button>
+        </div>
+        <div id="ex-code"></div>
+      </div>
+    </div>
+  </section>
+
   <section id="panel-morphometry" class="tab-panel" hidden>
     <h2 tabindex="-1">Cohort morphometry</h2>
     <form id="morphometry-form" class="column-form">
@@ -624,6 +687,7 @@
   <script src="codegen.js"></script>
   <script src="stats.js"></script>
   <script src="results-view.js"></script>
+  <script src="export-view.js"></script>
   <script src="morphometry.js"></script>
   <script src="fim.js"></script>
   <script src="outliers.js"></script>
