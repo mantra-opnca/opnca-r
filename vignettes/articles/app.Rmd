@@ -6,13 +6,18 @@ title: "A tour of the interactive app"
 knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = FALSE)
 ```
 
-`opnca_app()` is a local, browser-based workbench for looking at concentration
-data before (and while) you run `opnca()`. It is a small
+`opnca_app()` is a local workbench for getting from a concentration-time
+dataset to trustworthy NCA results: load and check the data, look at every
+individual profile, choose and inspect the terminal-phase rules that decide
+each half-life, run `opnca()`, and take away both the results and the exact R
+code that produced them. It is a small
 [plumber2](https://plumber2.posit.co) API plus a hand-written HTML/JS front
-end - no Shiny, no build step, and everything (including the plotting library
-and font) ships inside the package, so it works without an internet
-connection. This page walks through what it looks like; see
-`vignette("a09-interactive-app")` for the launch options, the API and the
+end - no Shiny, no build step - and everything, including the plotting library
+and font, ships inside the package, so it works offline. Nothing leaves your
+machine: the server binds to localhost only.
+
+This page follows one analysis from start to finish. See
+`vignette("a09-interactive-app")` for launch options, the HTTP API and the
 security model.
 
 ```{r launch}
@@ -20,50 +25,85 @@ library(opnca)
 session <- opnca_app()   # opens your browser on a free localhost port
 ```
 
-## Layout
+## 1. Load the data and tell opnca what the columns are
 
-A left rail lists the workflow in order - **Data**, **Profiles**,
-**Analyze** - with the more specialised **Morphometry**, **FIM** and
-**Outliers** views under *Advanced*. Each view has its own link
+![The Data view: demo dataset cards, a drag-and-drop upload area, a summary of the loaded dataset, the column mapping and a preview of the first rows.](img/data-view-light.png)
+
+The **Data** view is where every session starts. Pick a bundled demo dataset
+or drop in a CSV (parsed by the local R session, capped at 5 MB). Once
+something is loaded you get:
+
+* **A format check.** The summary card reports rows, columns and subjects, and
+  runs `check_data_format()`: which column-naming convention (opnca-native,
+  ADaM PC/EX or NONMEM-style) the data looks like, and any gaps it found,
+  before you spend time on an analysis that can't run.
+* **A column mapping** for subject, time and concentration, plus optional
+  dose, route and an *excluded* flag. Columns are guessed from common names
+  (`USUBJID`, `ACTUAL_TIME`, `CONC`, `DOSE`, ...). Change any of them and the
+  choice is remembered in your browser and applied to every other view - you
+  map the data once, not once per screen.
+* **A preview** of the first rows, sortable by column, so a swapped time and
+  concentration column or a stray header row is obvious immediately.
+
+## 2. Look at the profiles
+
+The **Profiles** view plots concentration against time for the whole dataset
+or for one subject at a time. Step through subjects with Previous / Next or
+jump straight to one, switch between linear and log axes, and flip to a table
+of the underlying points. This is a passthrough of the loaded data - no
+analysis runs - so it is the quickest way to spot a profile that will cause
+trouble (a missing pre-dose sample, a second peak, a concentration that
+rises at the end) before it reaches the engine.
+
+## 3. Set up the analysis and preview the result
+
+The **Analyze** view builds a complete `opnca()` call from your choices and
+shows the R code as you edit it:
+
+* pick the metrics you want, grouped by what they describe (exposure and
+  peak, terminal phase, clearance and volume, steady state, dose-normalised);
+* choose the engine and the below-limit-of-quantification method;
+* set the **terminal-phase rules** that decide which points feed the
+  regression behind `lambda_z` and half-life - minimum points, whether to
+  exclude Tmax, the adjusted-R² tolerance, and optional thresholds for
+  adjusted R², span in half-lives and percent AUC extrapolated.
+
+*Preview results* runs `opnca()` once with exactly those settings and shows
+the real output, so you can check a rule (particularly a terminal-phase rule)
+before trusting the code. *Copy to clipboard* gives you the call for your
+script.
+
+## 4. Screen for outliers and explore further
+
+Under *Advanced*, three views cover the more specialised functions:
+
+* **Outliers** runs `screen_outliers()` with its five tiers (observation,
+  trajectory, scalar metric, leave-one-time-out and cohort-bias sensitivity),
+  marks flagged points on the profiles, and can write the exclusions back to
+  the dataset so the other views compute without them.
+* **Morphometry** reconstructs each subject's curve and the cohort's shared
+  features with `opnca_morphometry()`.
+* **FIM** ranks candidate compartmental structures and produces initial
+  estimates for NONMEM, Monolix, Pumas and nlmixr2 with `opnca_fim()`.
+
+Each has a live R-code panel, so anything you configure by clicking can be
+reproduced from a script.
+
+## Getting around
+
+A left rail lists the views in workflow order, with a link for each
 (`#/data`, `#/codegen`, ...), so the browser's Back button and bookmarks work.
 The chip in the top bar always shows which dataset the analysis screens are
 using.
 
-## Data
+The app follows your operating system's colour scheme; the *Theme* button in
+the rail cycles through automatic, light and dark. The layout collapses to a
+single column on narrow windows.
 
-![The Data view: demo dataset cards, a drag-and-drop upload area, a summary of the loaded dataset, the column mapping and a preview of the first rows.](img/data-view-light.png)
+![The Data view in the dark theme.](img/data-view-dark.png){width=70%}
 
-Start here. Pick one of the bundled demo datasets or drop in a CSV (parsed by
-the local R session, capped at 5 MB, never sent anywhere else). Once a dataset
-is loaded you get:
+![The Data view on a phone-width screen.](img/data-view-phone.png){width=240px}
 
-* **A summary** - rows, columns and number of subjects - plus the result of
-  `check_data_format()`: which column-naming convention (opnca-native, ADaM
-  PC/EX or NONMEM-style) the data looks like, and any gaps it found.
-* **A column mapping** for subject, time and concentration, with optional
-  dose, route and an *excluded* flag. Columns are guessed from common names
-  (`USUBJID`, `ACTUAL_TIME`, `CONC`, `DOSE`, ...); change any of them and the
-  choice is remembered in your browser and applied to every other view, so you
-  map the data once.
-* **A preview** of the first rows, sortable by column.
-
-## Light, dark and small screens
-
-The app follows your operating system's colour scheme by default; the
-*Theme* button in the rail cycles through automatic, light and dark. The
-layout collapses to a single column on narrow windows.
-
-![The Data view in the dark theme.](img/data-view-dark.png)
-
-![The Data view on a phone-width screen.](img/data-view-phone.png){width=320px}
-
-## Regenerating these screenshots
-
-The figures are produced by `tests/e2e/screenshots.js` in the source
-repository, which drives a real `opnca_app()` with Playwright:
-
-```sh
-cd tests/e2e
-npm ci
-node screenshots.js
-```
+The figures on this page are produced by `tests/e2e/screenshots.js` in the
+source repository, which drives a real `opnca_app()` with Playwright
+(`cd tests/e2e && npm ci && node screenshots.js`).
