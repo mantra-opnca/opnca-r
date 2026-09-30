@@ -230,31 +230,58 @@ The **Export** view takes a finished run away as files:
 
 ## 6. Screen for outliers
 
-![The Outliers view after a run: one card per tier with its count, the profiles with flagged points marked, and the detail behind each tier in tabs.](img/outliers-result.png)
+![Outliers at rest: pick the tiers, press one button. Settings and the generated R call are one click away, and the line under the button says whether anything is excluded.](img/outliers-setup.png)
+
+The three advanced tools share one deliberately quiet layout: a run bar with
+the one choice that matters and a **Run** button, a line saying whether
+observations are excluded right now, and two optional folds - **Settings**
+(columns, thresholds, the rarely changed options) and **R code** (exactly what
+runs, with a Copy button). Results appear below.
 
 **Outliers** runs `screen_outliers()` in five tiers, each of which you can
-switch on or off: single observations that break a rule (z-score, MAD, IQR,
-Dixon, Grubbs, curvature), whole profiles whose shape differs from the cohort,
-extreme parameter values, and two sensitivity analyses (how much each sample
-time, and each profile, moves the result). The settings are folded away by
-default, and the generated `screen_outliers()` call is on the right.
+switch on or off with the chips: single observations that break a rule
+(z-score, MAD, IQR, Dixon, Grubbs, curvature), whole profiles whose shape
+differs from the cohort, extreme parameter values, and two sensitivity
+analyses (how much each sample time, and each profile, moves the result).
 
-Screening only flags. The tier cards give a count first; the tabs below hold
-the detail (capped at 100 rows a tab, sortable). Nothing is excluded until you
-press the *Exclude* button on a card.
+![After a run: a card per tier with its count, then a per-profile review.](img/outliers-result.png)
 
-![After pressing "Exclude these points": the status line reports the exclusions and their source, and the plot draws them as grey crosses.](img/outliers-applied.png)
+Screening only flags. The tier cards give a count first, and the **Review by
+profile** panel is where you decide:
 
-Exclusions made here are the same ones you make by hand on the Profiles view:
-they carry their source (for example *rule: tier 1 (observation)*), are drawn
-struck out everywhere, and can be reviewed there or restored from here. If you
-switch a tier off, its card is dimmed instead of reading zero.
+![Review by profile: pick a profile from the strip (the badge counts its flagged points), tick the points to exclude, untick to keep, and apply. Here the big peak was kept on purpose and is ringed in red.](img/outliers-review.png)
 
-![The settings groups opened: point-rule thresholds and the tier choices.](img/outliers-setup.png)
+* The strip lists every profile with a badge for its flagged points (a flag
+  icon marks a whole profile flagged by tier 2 or 3).
+* The plot draws what *would* be excluded as red crosses, flagged points you
+  decided to keep as red rings, and already-excluded points as grey crosses.
+  Click a point to tick or untick it.
+* The table lists the selected profile's points with the rules that flagged
+  each one. Flagged points start ticked (the screening's proposal). Untick one
+  to keep it; tick an unflagged one to add it; untick an already-excluded
+  point to restore it. *Tick all* and *Untick all* act on the whole profile.
+* **Apply changes** sends only the difference. Flagged points that you
+  excluded keep their rule as the source, points you added by hand are
+  recorded as manual, and restores are restores.
+
+![After "Apply changes": the exclusions are listed in the run bar, struck out in the table and drawn as crosses, while the kept peak stays in.](img/outliers-applied.png)
+
+The cards' *Exclude these points* buttons remain as a shortcut for "accept all
+of this tier". Exclusions made here are the same ones you make by hand on the
+Profiles view: they carry their source, are drawn struck out everywhere, and can
+be reviewed there or restored from here.
+
+> **A known engine issue.** With the current engine, a point that is excluded
+> in the *middle* of a profile drops the area of the interval around it from
+> AUClast and AUCinf, instead of bridging across it the way a deleted row or a
+> `missing` flag does. Cmax, Tmax and the half-life are not affected. It is
+> tracked as [opnca#48](https://github.com/jprybylski/opnca/issues/48); until
+> it is resolved, prefer to check the AUC of any profile whose interior
+> points you exclude.
 
 ## 7. Reconstruct curves with morphometry
 
-![Morphometry: settings folded into groups, the code on the right, and a summary of what the cohort looks like.](img/morphometry-result.png)
+![Morphometry after a run: the summary, the subject strip, the curve, and the tables.](img/morphometry-result.png)
 
 **Morphometry** runs `opnca_morphometry()`: it reconstructs each subject's
 curve with an uncertainty band and detects the features the cohort shares.
@@ -263,14 +290,21 @@ a model. The summary counts subjects with a secondary peak, rejected spikes,
 and the largest gap between a reconstructed exposure and the one measured from
 the observed samples.
 
-![One subject selected: observed points, the reconstructed curve and its interval, with the tables following that subject.](img/morphometry-one-subject.png)
+Morphometry honours exclusions. The line under **Run** says how many
+observations are excluded (and warns if the tool's own *Excluded* column is set
+to none, in which case they would still be used); a subject whose samples were
+left out carries a badge in the strip.
 
-Pick a subject to see its observed points, reconstructed curve and interval;
-the *Exposures* and *Cohort features* tabs then list only that subject.
+![One subject whose last sample was excluded: the curve is reconstructed without it, the cross shows what was left out, and the tables list only this subject.](img/morphometry-excluded.png)
+
+Pick a subject to see its observed points, reconstructed curve and interval,
+with the excluded observation drawn as a grey cross. The *Exposures* and
+*Cohort features* tabs then list only that subject. If exclusions change after a
+run, the result stays on screen with a banner saying it is out of date.
 
 ## 8. Find a compartmental structure with FIM
 
-![FIM: choose what you want, tune the error model and candidate search in folded groups, and run.](img/fim-setup.png)
+![FIM at rest: one question, one button.](img/fim-idle.png)
 
 **FIM** runs `opnca_fim()`, which ranks candidate compartmental structures by
 the Fisher information they carry. The first choice is what you want:
@@ -282,7 +316,13 @@ the Fisher information they carry. The first choice is what you want:
 * *initial estimates* - starting values from the non-compartmental results,
   with no structure search.
 
+The error model, candidate search and cohort screening options are under
+**Settings**.
+
 ![A cohort run: the recommended structure, how many subjects and candidates were compared, and the candidates' coverage and delta-GIC.](img/fim-cohort.png)
+
+After a cohort run there is a *Switch to profile mode* button: it is the quickest
+way to look at one subject's fit.
 
 ![The Initial estimates tab: copyable, highlighted starting values for NONMEM, Monolix, Pumas and nlmixr2.](img/fim-initial-estimates.png)
 

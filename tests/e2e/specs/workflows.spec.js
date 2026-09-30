@@ -422,7 +422,7 @@ test("rule-based and manual exclusions coexist, with their sources", async ({ pa
   const haveRule = await tier1.isEnabled();
   if (haveRule) {
     await tier1.click();
-    await expect(page.locator("#outliers-apply-status")).toContainText("rule: tier 1");
+    await expect(page.locator("#outliers-exclusions")).toContainText("rule: tier 1");
   }
   await nav(page, "profiles");
   await page.locator(".pv-thumb[data-id]:not([data-id=''])").nth(1).click();
@@ -762,6 +762,7 @@ test("morphometry: settings stay out of the way, the tables follow the selected 
   await healthy(page, monitor, "morphometry before running");
 
   // Changing a setting changes the code that will run.
+  await openDetails(page, "#morphometry-form > details.tool-settings >> nth=0");
   await openDetails(page, "#morphometry-form details.an-group:has(summary:text('MCMC'))");
   await page.locator('input[name="mcmc_draws"]').fill("7");
   await expect(page.locator("#morphometry-code-output")).toContainText("mcmc_draws = 7L");
@@ -773,7 +774,7 @@ test("morphometry: settings stay out of the way, the tables follow the selected 
   const all = await page.locator("#morphometry-tables tbody tr").count();
   expect(all).toBeGreaterThan(6);
 
-  await page.locator("#morphometry-profile-selector select").selectOption({ index: 2 });
+  await page.locator("#morphometry-profile-selector .subject-chip").nth(2).click();
   const one = await page.locator("#morphometry-tables tbody tr td:first-child").allTextContents();
   expect(one.length).toBeGreaterThan(0);
   expect(one.length).toBeLessThan(all);
@@ -821,6 +822,7 @@ test("fim: each mode says what it does, results come as tabs, and initial estima
   // Cohort mode without the export option: the chart comes back, the summary
   // names the winner, and the estimates tab explains how to get the blocks.
   await page.locator("#fim-mode-select").selectOption("cohort");
+  await openDetails(page, "#fim-form > details.tool-settings >> nth=0");
   await openDetails(page, "#fim-form details.an-group:has(summary:text('Initial estimates'))");
   await page.locator('input[name="export_ie"]').uncheck();
   await runTool(page, "fim");
@@ -848,9 +850,9 @@ test("outliers: tiers report counts, exclusions can be applied and restored, and
   await healthy(page, monitor, "outliers result");
 
   // Nothing is excluded until a button is pressed.
-  await expect(page.locator("#outliers-apply-status")).toContainText("No observations are excluded");
+  await expect(page.locator("#outliers-exclusions")).toContainText("No observations are excluded");
   await page.locator("#outliers-apply-observation").click();
-  await expect(page.locator("#outliers-apply-status")).toContainText(/excluded \(.*rule: tier 1/);
+  await expect(page.locator("#outliers-exclusions")).toContainText(/excluded \(.*rule: tier 1/);
   await expect(page.locator("#outliers-result")).toBeVisible();   // the screening stays on screen
   await healthy(page, monitor, "tier 1 applied");
 
@@ -863,7 +865,7 @@ test("outliers: tiers report counts, exclusions can be applied and restored, and
 
   await nav(page, "outliers");
   await page.getByRole("button", { name: "Restore all exclusions" }).click();
-  await expect(page.locator("#outliers-apply-status")).toContainText("No observations are excluded");
+  await expect(page.locator("#outliers-exclusions")).toContainText("No observations are excluded");
 
   // Switching a tier off shows it as off rather than as a zero.
   await page.locator('input[name="run_observation"]').uncheck();
@@ -899,4 +901,150 @@ test("advanced tools survive data they cannot handle (too few profiles, one colu
     expect(done || /fail|error|need|least/i.test(status), tool + ": " + status).toBeTruthy();
     await healthy(page, monitor, tool + " with one profile");
   }
+});
+
+// ---- Review by profile, exclusions in Morphometry, startup race -----------
+
+test("a demo clicked while the page is still starting up is the dataset that is shown", async ({ page }) => {
+  for (let i = 0; i < 5; i++) {
+    await page.request.post(baseUrl.replace(/\/$/, "") + "/api/v1/datasets/demo/theoph_sample.csv", { data: {} });
+    await page.goto(baseUrl, { waitUntil: "commit" });
+    await page.locator('[data-demo="cohort_sample.csv"]').click();
+    await expect(page.locator("#dataset-chip")).toContainText("cohort_sample.csv (48 rows)");
+    await page.waitForTimeout(1500);   // a late startup response must not overwrite it
+    await expect(page.locator("#dataset-chip")).toContainText("cohort_sample.csv (48 rows)");
+  }
+});
+
+test("outliers: review by profile - flagged points are proposed, ticks and unticks stage changes, apply commits only the difference", async ({ page }) => {
+  const monitor = await open(page);
+  await runTool(page, "outliers");
+  const chip = (name) => page.locator("#outliers-profile-selector .subject-chip", { hasText: name });
+  await expect(page.locator("#outliers-profile-selector .subject-chip")).toHaveCount(7);   // all + 6 profiles
+  await expect(chip("cohort-03").locator(".subject-badge")).toBeVisible();
+  await healthy(page, monitor, "review, all profiles");
+
+  // All profiles: the list holds just the flagged points, all proposed.
+  const ruleHits = Number(await page.locator("#ol-count-1").textContent());
+  const proposed = Number(/^(\d+) to exclude/.exec(await page.locator("#ol-pending").textContent())[1]);
+  expect(proposed).toBeGreaterThan(0);
+  expect(proposed).toBeLessThanOrEqual(ruleHits);   // several rules can flag the same point
+  await expect(page.locator("#ol-apply-selection")).toBeEnabled();
+
+  // One profile: every point is listed; the flagged ones are ticked.
+  await chip("cohort-03").click();
+  await expect(page.locator("#ol-points tbody tr")).toHaveCount(8);
+  const ticked = page.locator("#ol-points tbody input:checked");
+  const nFlagged = await ticked.count();
+  expect(nFlagged).toBeGreaterThanOrEqual(2);
+  await expect(page.locator("#ol-profile-flags")).toContainText("extreme");
+
+  // Keep the big peak (untick it), and add one point nobody flagged (tick it).
+  const peakRow = page.locator("#ol-points tbody tr", { hasText: "265.056" });
+  await peakRow.locator("input").uncheck();
+  const plain = page.locator("#ol-points tbody tr:not(.row-flagged)").first();
+  await plain.locator("input").check();
+  await healthy(page, monitor, "review, edited selection");
+  await expect(page.locator("#ol-reset-selection")).toBeEnabled();
+  await page.locator("#ol-reset-selection").click();
+  await expect(page.locator("#ol-reset-selection")).toBeDisabled();
+  await expect(peakRow.locator("input")).toBeChecked();   // back to the screening's proposal
+  await peakRow.locator("input").uncheck();
+  await plain.locator("input").check();
+
+  await page.locator("#ol-apply-selection").click();
+  await expect(page.locator("#outliers-exclusions")).toContainText(/excluded/, { timeout: 15000 });
+  await expect(page.locator("#outliers-exclusions")).toContainText("manual");
+  await expect(page.locator("#outliers-exclusions")).toContainText("rule: tier 1");
+  // The peak was kept on purpose: still not excluded, still unticked.
+  await expect(peakRow.locator("input")).not.toBeChecked();
+  await expect(peakRow).not.toHaveClass(/row-excluded/);
+  await healthy(page, monitor, "review, applied");
+
+  // The Profiles view agrees, and restoring from here removes one exclusion again.
+  await nav(page, "profiles");
+  await expect(page.locator("#pv-summary .stat").first()).toBeVisible();
+  await openDetails(page, "#pv-exclusions");
+  await expect(page.locator("#pv-exclusions-body")).toContainText("manual");
+  await nav(page, "outliers");
+  const excludedRows = page.locator("#ol-points tbody tr.row-excluded");
+  const nBefore = await excludedRows.count();
+  expect(nBefore).toBeGreaterThan(0);
+  await excludedRows.first().locator("input").uncheck();
+  await expect(page.locator("#ol-pending")).toContainText("1 to restore");
+  await page.locator("#ol-apply-selection").click();
+  await expect(page.locator("#ol-points tbody tr.row-excluded")).toHaveCount(nBefore - 1);
+
+  // Whole-profile buttons stage every point of the profile.
+  await page.getByRole("button", { name: "Tick all points", exact: true }).click();
+  await expect(page.locator("#ol-points tbody input:checked")).toHaveCount(8);
+  await page.getByRole("button", { name: "Untick all points", exact: true }).click();
+  await expect(page.locator("#ol-points tbody input:checked")).toHaveCount(0);
+  await healthy(page, monitor, "review, whole-profile buttons");
+});
+
+test("outliers: clicking a point on the review chart ticks and unticks it", async ({ page }) => {
+  const monitor = await open(page);
+  await runTool(page, "outliers");
+  await page.locator("#outliers-profile-selector .subject-chip", { hasText: "cohort-03" }).click();
+  await expect(page.locator("#ol-points tbody tr")).toHaveCount(8);
+  const peak = page.locator("#ol-points tbody tr", { hasText: "265.056" }).locator("input");
+  await expect(peak).toBeChecked();
+  // Plotly's click event, fired on the trace point that carries this row's key.
+  const clickPeak = () => page.evaluate(() => {
+    const gd = document.getElementById("outliers-chart");
+    for (const trace of gd.data) {
+      const at = (trace.customdata || []).findIndex((k) => /\|4\.000000$/.test(k));
+      if (at >= 0) {
+        gd.emit("plotly_click", { points: [{ customdata: trace.customdata[at], curveNumber: 0, pointNumber: at }] });
+        return true;
+      }
+    }
+    return false;
+  });
+  expect(await clickPeak()).toBe(true);
+  await expect(peak).not.toBeChecked();
+  expect(await clickPeak()).toBe(true);
+  await expect(peak).toBeChecked();
+  await healthy(page, monitor, "click-to-tick on the review chart");
+});
+
+test("morphometry: excluded observations are left out of the reconstruction, shown as such, and changes mark the run stale", async ({ page }) => {
+  const monitor = await open(page);
+  // Exclude cohort-03's peak through the outliers review, by hand.
+  await runTool(page, "outliers");
+  await page.locator("#outliers-profile-selector .subject-chip", { hasText: "cohort-03" }).click();
+  await page.locator("#ol-points tbody tr", { hasText: "265.056" }).locator("input").check();
+  await page.locator("#ol-apply-selection").click();
+  await expect(page.locator("#outliers-exclusions")).toContainText("excluded");
+
+  await nav(page, "morphometry");
+  await expect(page.locator("#morphometry-exclusions")).toContainText("left out of this analysis");
+  await expect(page.locator("#morphometry-exclusions")).not.toHaveClass(/exclusion-note-warn/);
+  await runTool(page, "morphometry");
+  await expect(page.locator("#morphometry-chart-note")).toContainText("left out of the reconstruction");
+  await expect(page.locator("#morphometry-profile-selector .subject-chip", { hasText: "cohort-03" }).locator(".subject-badge")).toBeVisible();
+  await page.locator("#morphometry-profile-selector .subject-chip", { hasText: "cohort-03" }).click();
+  await expect(page.locator("#morphometry-chart")).toContainText("Excluded (not used)");
+  const cmax = page.locator("#morphometry-tables tbody tr", { hasText: "Cmax" }).first();
+  const observed = Number((await cmax.locator("td").nth(2).textContent()).replace(/,/g, ""));
+  expect(observed).toBeLessThan(200);   // the 265 peak is not what was reconstructed
+  await healthy(page, monitor, "morphometry with an exclusion");
+
+  // Not using the flag column while observations are excluded is called out.
+  await openDetails(page, "#morphometry-form > details.tool-settings >> nth=0");
+  await openDetails(page, "#morphometry-form details.an-columns");
+  await page.locator('#morphometry-form select[name="excluded"]').selectOption("");
+  await expect(page.locator("#morphometry-exclusions")).toHaveClass(/exclusion-note-warn/);
+  await expect(page.locator("#morphometry-exclusions")).toContainText("still used");
+  await page.locator('#morphometry-form select[name="excluded"]').selectOption("OPNCA_EXCLUDED");
+
+  // Changing exclusions afterwards makes the run stale, without losing it.
+  await nav(page, "outliers");
+  await page.getByRole("button", { name: "Restore all exclusions" }).click();
+  await expect(page.locator("#outliers-exclusions")).toContainText("No observations are excluded");
+  await nav(page, "morphometry");
+  await expect(page.locator("#morphometry-result")).toBeVisible();
+  await expect(page.locator("#morphometry-stale")).toBeVisible();
+  await healthy(page, monitor, "morphometry run marked stale");
 });

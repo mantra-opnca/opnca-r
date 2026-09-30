@@ -4,14 +4,26 @@
 
 ## Interactive app
 
-* Outliers, Morphometry and FIM share the new layout: settings folded into
-  labelled groups, the generated R call and Run button in a side panel, and
-  results as summary cards, themed charts and tabs. Outliers shows one card
-  per tier with its count and the Exclude action, caps long tables, and draws
-  already-excluded points as crosses; Morphometry's tables follow the selected
-  subject; FIM offers cohort / profile / initial-estimates as a plain choice
-  and shows NONMEM, Monolix, Pumas and nlmixr2 blocks as highlighted, copyable
-  tabs. A dataset change returns each tool to its empty state.
+* Outliers gains a per-profile review: a strip of profiles with flagged-point
+  badges, a plot where clicking a point ticks or unticks it, and a table of the
+  profile's points with the rules that flagged them. Flagged points are
+  proposed, you tick or untick, and "Apply changes" sends only the difference
+  (excluding with the rule or "manual" as the source, and restoring).
+  Morphometry and FIM show whether observations are excluded before you run,
+  Morphometry draws excluded observations as crosses and badges the subjects
+  that have any, and a result made before an exclusion changed is marked out
+  of date instead of disappearing.
+* Fixed a startup race in which clicking a demo dataset before the first load
+  finished could show the previous dataset in the page while the server held
+  the new one.
+* Outliers, Morphometry and FIM share a quiet layout: a run bar with the one
+  choice that matters, the Run button and a line saying whether observations
+  are excluded; settings and the generated R call are optional folds; results
+  come as summary cards, themed charts and tabs (long tables are capped).
+  Morphometry's tables follow the selected subject; FIM offers cohort / profile
+  / initial estimates as a plain choice and shows NONMEM, Monolix, Pumas and
+  nlmixr2 blocks as highlighted, copyable tabs. A dataset change returns each
+  tool to its empty state.
 * New Export view: parameter tables as wide, long or summary-statistics CSV,
   a publication-size figure (profiles or a parameter boxplot, PNG or SVG,
   always dark-on-white), and an analysis record - a JSON description of the

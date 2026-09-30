@@ -395,6 +395,7 @@
   }
 
   function drawGrid() {
+    if (!state.raw) { renderProfiles(); return; }
     var ids = state.profiles.filter(function (id) { return state.raw[id]; });
     var pages = Math.max(1, Math.ceil(ids.length / GRID_PER_PAGE));
     state.gridPage = Math.min(state.gridPage, pages - 1);
@@ -667,8 +668,9 @@
     els.log.setAttribute("aria-pressed", String(state.log));
     renderProfiles();
   });
-  els.prev.addEventListener("click", function () { state.gridPage -= 1; drawGrid(); });
-  els.next.addEventListener("click", function () { state.gridPage += 1; drawGrid(); });
+  // Through renderProfiles, which also handles "the points are not there (any more)".
+  els.prev.addEventListener("click", function () { state.gridPage -= 1; renderProfiles(); });
+  els.next.addEventListener("click", function () { state.gridPage += 1; renderProfiles(); });
 
   document.addEventListener("opnca:results", function (event) { setResults(event.detail); });
   // Exclusions, mapping or data moved: refresh the plotted points and say so.

@@ -139,6 +139,7 @@ test("runs cohort morphometry on the multi-subject demo dataset", async ({ page 
   await expect(page.locator("#dataset-label")).toHaveText(/cohort_sample\.csv/);
 
   await page.locator('.tab-button[data-tab="morphometry"]').click();
+  await page.locator("#morphometry-form > details.tool-settings").first().evaluate((d) => { d.open = true; });
   await page.locator("#morphometry-form details.an-group", { hasText: "MCMC" }).evaluate((d) => { d.open = true; });
   await page.locator('input[name="mcmc_draws"]').fill("5");
   await page.locator('input[name="dense_points"]').fill("10");
@@ -150,7 +151,7 @@ test("runs cohort morphometry on the multi-subject demo dataset", async ({ page 
   await expect(page.locator("#morphometry-chart svg").first()).toBeVisible();
   // One subject: observed points, the reconstruction and its interval, and
   // the tables follow that subject.
-  await page.locator("#morphometry-profile-selector select").selectOption("cohort-03");
+  await page.locator("#morphometry-profile-selector .subject-chip", { hasText: "cohort-03" }).click();
   await expect(page.locator("#morphometry-chart").getByText("Observed").first()).toBeVisible();
   await expect(page.locator("#morphometry-chart").getByText("Interval").first()).toBeVisible();
   const subjects = await page.locator("#morphometry-tables tbody tr td:first-child").allTextContents();
@@ -252,14 +253,14 @@ test("applying Tier 1 exclusions from Outliers makes the new column available on
   const applyButton = page.getByRole("button", { name: "Exclude these points" });
   await expect(applyButton).toBeEnabled();
   await applyButton.click();
-  await expect(page.locator("#outliers-apply-status")).toContainText(/\d+ observations? (is|are) excluded \(.*rule: tier 1/);
+  await expect(page.locator("#outliers-exclusions")).toContainText(/\d+ observations? (is|are) excluded \(.*rule: tier 1/);
 
   await page.locator('.tab-button[data-tab="codegen"]').click();
   await expect(page.locator('#codegen-form select[name="excluded"]')).toHaveValue("OPNCA_EXCLUDED");
 
   await page.locator('.tab-button[data-tab="outliers"]').click();
   await page.getByRole("button", { name: "Restore all exclusions" }).click();
-  await expect(page.locator("#outliers-apply-status")).toContainText("No observations are excluded.");
+  await expect(page.locator("#outliers-exclusions")).toContainText("No observations are excluded.");
 });
 
 test("rejects a request whose Host header does not match the loopback authority", async ({ page, request }) => {

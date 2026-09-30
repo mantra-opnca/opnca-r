@@ -21,6 +21,15 @@
   var resultDiv = document.getElementById("morphometry-result");
   var summaryDiv = document.getElementById("morphometry-summary");
   var theme = window.opncaPlotTheme;
+  var staleBanner = document.getElementById("morphometry-stale");
+  var chartNote = document.getElementById("morphometry-chart-note");
+  var excludedBySubject = {};
+  var ranVersion = null;
+  var ranSig = null;
+  var exclusionNote = window.opncaExclusionNote.mount(document.getElementById("morphometry-exclusions"), {
+    view: "morphometry",
+    column: function () { return form.elements.excluded ? form.elements.excluded.value : ""; }
+  });
 
   var lastBySubject = null;
   var selector = null;
@@ -84,6 +93,14 @@
         marker: { color: color, size: selectedSubject ? 8 : 5, line: { color: c.surface || "#fff", width: 1 } },
         showlegend: !!selectedSubject
       });
+      var gone = excludedBySubject[subject];
+      if (gone && gone.t.length) {
+        traces.push({
+          x: gone.t, y: gone.c, mode: "markers", name: selectedSubject ? "Excluded (not used)" : subject + " (excluded)",
+          marker: { color: c.muted, size: selectedSubject ? 10 : 7, symbol: "x-thin", line: { width: 2, color: c.muted } },
+          showlegend: !!selectedSubject
+        });
+      }
     });
     theme.draw(chartDiv, traces, theme.layout({ xaxis: { title: "Time" }, yaxis: { title: "Concentration" }, showlegend: true, legend: { orientation: "h", y: -0.25 }, margin: { t: 24, r: 16, b: 90, l: 64 } }));
   }
@@ -150,6 +167,42 @@
     ], { label: "Morphometry tables" + (subject ? " for " + subject : ""), selected: which < 0 ? 0 : which });
   }
 
+  // Which observations the reconstruction left out, for the chart and the badges.
+  async function loadExcluded(config) {
+    excludedBySubject = {};
+    var total = 0;
+    if (config.excluded) {
+      try {
+        var params = new URLSearchParams({ id: config.id, time: config.time, concentration: config.concentration, excluded: config.excluded });
+        var data = await window.opncaApi.getJson("/api/v1/dataset/profiles?" + params.toString());
+        data.profiles.forEach(function (row) {
+          if (row.excluded === true) {
+            var g = excludedBySubject[row.id] || (excludedBySubject[row.id] = { t: [], c: [] });
+            g.t.push(row.time);
+            g.c.push(row.concentration);
+            total += 1;
+          }
+        });
+      } catch (err) {
+        excludedBySubject = {};
+      }
+    }
+    chartNote.textContent = total
+      ? total + " excluded observation" + (total === 1 ? " is" : "s are") + " left out of the reconstruction (grey crosses)."
+      : config.excluded ? "No observations are excluded." : "The Excluded column is (none), so every observation was used.";
+    ranVersion = window.opncaDataVersion;
+    ranSig = window.opncaSchemaSig;
+    staleBanner.hidden = true;
+  }
+
+  function checkStale() {
+    if (lastBySubject && ranVersion !== null && ranVersion !== window.opncaDataVersion) {
+      staleBanner.hidden = false;
+      staleBanner.textContent = "The data, column mapping or exclusions changed after this run. Run morphometry again to update it.";
+    }
+  }
+  document.addEventListener("opnca:dataversion", checkStale);
+
   function buildConfig() {
     var formData = new FormData(form);
     var config = {};
@@ -189,7 +242,9 @@
   }
 
   document.addEventListener("opnca:schema", function () {
-    // New data: the old curves no longer describe it.
+    // New data: the old curves no longer describe it. (An exclusion change
+    // keeps the signature and only marks the run stale.)
+    if (window.opncaSchemaSig === ranSig) { return; }
     lastBySubject = null;
     resultDiv.hidden = true;
     emptyCard.hidden = false;
@@ -199,7 +254,8 @@
       renderChart(selector ? selector.getSelected() : null);
     }
   });
-  form.addEventListener("input", renderCode);
+  form.addEventListener("input", function () { renderCode(); exclusionNote.refresh(); });
+  exclusionNote.refresh();
   document.addEventListener("opnca:schema", renderCode);
   renderCode();
 
@@ -225,11 +281,16 @@
 
       var subjects = Object.keys(lastBySubject);
       selectorContainer.hidden = false;
+      await loadExcluded(body);
       if (!selector) {
-        selector = window.opncaProfileSelector.mount(selectorContainer, {
+        selector = window.opncaSubjectStrip.mount(selectorContainer, {
           ids: subjects,
-          includeAll: true,
           allLabel: "All subjects",
+          label: "Subjects",
+          badge: function (id) {
+            var n = excludedBySubject[id] ? excludedBySubject[id].t.length : 0;
+            return n ? { text: "✕" + n, tone: "gone", label: n + " excluded" } : null;
+          },
           onChange: function (selected) {
             renderChart(selected);
             renderTables();

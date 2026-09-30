@@ -318,9 +318,17 @@
     }
   }
 
+  // Every load (startup refresh, demo click, upload, refresh after exclusions)
+  // takes a ticket; only the newest one may draw. Otherwise a slow startup
+  // request could land after a demo click and show the old dataset while the
+  // server already holds the new one.
+  var loadSeq = 0;
+
   async function refreshSchema() {
+    var ticket = ++loadSeq;
     try {
       var meta = await api.getJson("/api/v1/meta");
+      if (ticket !== loadSeq) { return; }
       if (meta.package_version) {
         els.version.textContent = "v" + meta.package_version;
       }
@@ -328,7 +336,9 @@
         els.label.textContent = "No dataset loaded.";
         return;
       }
-      renderPayload(await api.getJson("/api/v1/dataset/preview"));
+      var preview = await api.getJson("/api/v1/dataset/preview");
+      if (ticket !== loadSeq) { return; }
+      renderPayload(preview);
     } catch (err) {
       window.opncaSetStatus("Could not load dataset: " + err.message, true);
     }
@@ -338,8 +348,11 @@
   async function loadDemo(name, button) {
     window.opncaSetStatus("Loading " + name + "...");
     window.opncaSetBusy(button, true);
+    var ticket = ++loadSeq;
     try {
-      renderPayload(await api.postJson("/api/v1/datasets/demo/" + encodeURIComponent(name), {}));
+      var payload = await api.postJson("/api/v1/datasets/demo/" + encodeURIComponent(name), {});
+      if (ticket !== loadSeq) { return; }
+      renderPayload(payload);
       window.opncaSetStatus("Loaded " + name + ".");
     } catch (err) {
       window.opncaSetStatus("Could not load demo dataset: " + err.message, true);
@@ -371,9 +384,11 @@
       return;
     }
     window.opncaSetStatus("Uploading " + file.name + "...");
+    var ticket = ++loadSeq;
     try {
       var text = await file.text();
       var payload = await api.postText("/api/v1/datasets/upload", text);
+      if (ticket !== loadSeq) { return; }
       renderPayload(payload);
       window.opncaSetStatus("Uploaded " + file.name + ".");
     } catch (err) {

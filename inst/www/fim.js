@@ -21,6 +21,7 @@
   var profileSelector = null;
   var hasRunOnce = false;
   var lastResult = null;
+  var ranSig = null;
   // Unlike Morphometry (one call already covers every subject, so cycling
   // is a pure client-side filter of data already in hand), opnca_fim(mode
   // = "profile") only ever fits one profile per call - there is no "fit
@@ -112,7 +113,13 @@
     // now refer to entirely different observations, or not exist at all.
     invalidateProfileCache();
     hasRunOnce = false;
-    resetResults();
+    if (window.opncaSchemaSig !== ranSig) {
+      resetResults();
+    } else if (lastResult) {
+      // Same dataset, different exclusions: keep what is on screen but say so.
+      staleBanner.hidden = false;
+      staleBanner.textContent = "Exclusions changed after this run. Run FIM again to update it.";
+    }
     if (modeSelect.value === "profile") {
       refreshProfileIds();
     }
@@ -213,6 +220,13 @@
   var chartCard = document.getElementById("fim-chart-card");
   var runButton = document.getElementById("fim-run");
   var modeHelp = document.getElementById("fim-mode-help");
+  var staleBanner = document.getElementById("fim-stale");
+  var exclusionNote = window.opncaExclusionNote.mount(document.getElementById("fim-exclusions"), {
+    view: "fim",
+    column: function () { return form.elements.excluded_col ? form.elements.excluded_col.value : ""; }
+  });
+  form.addEventListener("input", function () { exclusionNote.refresh(); });
+  exclusionNote.refresh();
   var MODE_HELP = {
     cohort: "Fits every candidate structure to every subject, then recommends one structure for the whole study and says which parameters need between-subject variability.",
     profile: "Ranks the candidate structures for the single subject chosen below. Useful for looking at one odd profile.",
@@ -339,11 +353,30 @@
       ];
     }
     R.stats(card, pairs);
+    if (result.mode === "cohort") {
+      var hint = document.createElement("p");
+      hint.className = "muted small";
+      hint.appendChild(document.createTextNode("Want to see one subject's fit? "));
+      var go = document.createElement("button");
+      go.type = "button";
+      go.className = "ghost small-button";
+      go.textContent = "Switch to profile mode";
+      go.addEventListener("click", function () {
+        modeSelect.value = "profile";
+        modeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+        modeSelect.scrollIntoView({ block: "center" });
+        modeSelect.focus();
+      });
+      hint.appendChild(go);
+      card.appendChild(hint);
+    }
     summaryDiv.appendChild(card);
   }
 
   function renderFimResult(result) {
     lastResult = result;
+    ranSig = window.opncaSchemaSig;
+    staleBanner.hidden = true;
     tablesDiv.innerHTML = "";
     chartDiv.innerHTML = "";
     emptyCard.hidden = true;

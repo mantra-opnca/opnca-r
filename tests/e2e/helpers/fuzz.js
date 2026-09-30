@@ -402,11 +402,26 @@ const ACTIONS = [
   } },
   { name: "morphometry-subject", weight: 1, run: async ({ page, rng }) => {
       await navTo(page, "morphometry");
-      const sel = page.locator("#morphometry-profile-selector select");
-      if (!(await sel.isVisible())) { return null; }
-      const n = await sel.locator("option").count();
-      await sel.selectOption({ index: Math.floor(rng.float() * n) });
+      const chips = page.locator("#morphometry-profile-selector .subject-chip:visible");
+      const n = await chips.count();
+      if (n === 0) { return null; }
+      await chips.nth(Math.floor(rng.float() * n)).click();
       return "morphometry subject";
+  } },
+  { name: "outliers-review", weight: 3, run: async ({ page, rng }) => {
+      await navTo(page, "outliers");
+      if (await page.locator("#outliers-result").isHidden()) { return null; }
+      const chips = page.locator("#outliers-profile-selector .subject-chip:visible");
+      const n = await chips.count();
+      if (n === 0) { return null; }
+      await chips.nth(Math.floor(rng.float() * n)).click();
+      const boxes = page.locator("#ol-points tbody input[type=checkbox]:visible");
+      const m = await boxes.count();
+      const r = rng.float();
+      if (m > 0 && r < 0.6) { await boxes.nth(Math.floor(rng.float() * m)).click(); return "review: toggled a point"; }
+      const which = rng.pick(["#ol-apply-selection", "#ol-reset-selection"]);
+      if (await enabledVisible(page.locator(which))) { await page.locator(which).click(); return "review: " + which; }
+      return "review: picked a profile";
   } },
   { name: "fim-mode-run", weight: 1, run: async ({ page, rng }) => {
       await navTo(page, "fim");

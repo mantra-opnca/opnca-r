@@ -456,11 +456,14 @@
 
   <section id="panel-morphometry" class="tab-panel" hidden>
     <h2 tabindex="-1">Morphometry</h2>
-    <p class="lede">Reconstructs every subject's concentration curve with an uncertainty band, and finds the
-      features the cohort shares (a second peak, a shoulder, a spike). Use it to see what the profiles have in
-      common before, or instead of, fitting a model. The defaults suit most data.</p>
-    <div class="an-layout">
-      <form id="morphometry-form" class="column-form an-form">
+    <p class="lede">Reconstructs each subject's curve with an uncertainty band and finds what the cohort shares.</p>
+    <form id="morphometry-form" class="column-form tool-form">
+      <div class="card runbar">
+        <button type="submit" id="morphometry-run">Run morphometry</button>
+        <p id="morphometry-exclusions" class="exclusion-note" aria-live="polite"></p>
+      </div>
+    <details class="tool-settings">
+      <summary>Settings <span class="muted small">- the defaults are usually fine</span></summary>
         <details class="an-columns">
           <summary>Columns <span class="muted small">- mapped on the Data view</span></summary>
       <fieldset>
@@ -505,31 +508,22 @@
         <label>Dense points <input type="number" step="1" min="2" name="dense_points" value="100" /></label>
       </fieldset>
         </details>
-      </form>
-      <aside class="an-side">
-        <div class="card">
-          <h3>Run</h3>
-          <button type="submit" form="morphometry-form" id="morphometry-run">Run morphometry</button>
-          <p class="muted small">Calls <code>opnca_morphometry()</code> once. It can take a few seconds.</p>
-        </div>
-        <div class="card">
-          <div class="card-head">
-            <h3>R code</h3>
-            <button type="button" id="morphometry-code-copy" class="ghost">Copy</button>
-          </div>
-          <pre id="morphometry-code-output" aria-live="polite"></pre>
-        </div>
-      </aside>
-    </div>
-    <div id="morphometry-empty" class="card empty-hint">
-      <h3>No curves yet</h3>
-      <p>Run morphometry to see each subject's reconstructed curve, the cohort features and every subject's exposure.</p>
-    </div>
+    </details>
+    <details class="tool-settings tool-code">
+      <summary>R code <span class="muted small">- exactly what runs</span></summary>
+      <div class="card-head"><span class="muted small">Copy it into a script to repeat this run.</span>
+        <button type="button" id="morphometry-code-copy" class="ghost">Copy</button></div>
+      <pre id="morphometry-code-output" aria-live="polite"></pre>
+    </details>
+    </form>
+    <p id="morphometry-empty" class="muted empty-line">Run morphometry to see each subject's reconstructed curve and the cohort features.</p>
     <div id="morphometry-result" hidden>
+      <div id="morphometry-stale" class="banner banner-warn" hidden></div>
       <div id="morphometry-summary"></div>
       <div class="card">
         <div id="morphometry-profile-selector" class="profile-selector-mount" hidden></div>
         <div id="morphometry-chart" class="rs-chart"></div>
+        <p id="morphometry-chart-note" class="muted small"></p>
       </div>
       <div id="morphometry-tables" class="card"></div>
     </div>
@@ -537,21 +531,24 @@
 
   <section id="panel-fim" class="tab-panel" hidden>
     <h2 tabindex="-1">FIM</h2>
-    <p class="lede">Ranks candidate compartmental structures for your data by the Fisher information they carry, and
-      turns the winner into starting values for NONMEM, Monolix, Pumas or nlmixr2. Choose what to look at,
-      then run.</p>
-    <div class="an-layout">
-      <form id="fim-form" class="column-form an-form">
-        <div class="card fim-mode">
+    <p class="lede">Ranks candidate compartmental structures and turns the winner into starting values for NONMEM, Monolix, Pumas or nlmixr2.</p>
+    <form id="fim-form" class="column-form tool-form">
+      <div class="card runbar">
+        <div class="runbar-choice">
           <label for="fim-mode-select"><strong>What do you want?</strong></label>
           <select name="mode" id="fim-mode-select">
-            <option value="cohort">cohort - a structure for the whole study</option>
+            <option value="cohort">cohort - one structure for the whole study</option>
             <option value="profile">profile - rank structures for one subject</option>
-            <option value="initial_estimates">initial_estimates - starting values from NCA</option>
+            <option value="initial_estimates">initial estimates - starting values from NCA</option>
           </select>
-          <p id="fim-mode-help" class="muted small"></p>
-          <div id="fim-profile-selector" class="profile-selector-mount" hidden></div>
         </div>
+        <button type="submit" id="fim-run">Run FIM analysis</button>
+        <p id="fim-mode-help" class="muted small runbar-help"></p>
+        <div id="fim-profile-selector" class="profile-selector-mount" hidden></div>
+        <p id="fim-exclusions" class="exclusion-note" aria-live="polite"></p>
+      </div>
+    <details class="tool-settings">
+      <summary>Settings <span class="muted small">- the defaults are usually fine</span></summary>
         <details class="an-columns">
           <summary>Columns <span class="muted small">- mapped on the Data view</span></summary>
       <fieldset>
@@ -610,27 +607,17 @@
         <label><input type="checkbox" name="export_ie" checked /> Export NONMEM/Monolix/Pumas/nlmixr2 blocks</label>
       </fieldset>
         </details>
-      </form>
-      <aside class="an-side">
-        <div class="card">
-          <h3>Run</h3>
-          <button type="submit" form="fim-form" id="fim-run">Run FIM analysis</button>
-          <p class="muted small">Calls <code>opnca_fim()</code> once with these options.</p>
-        </div>
-        <div class="card">
-          <div class="card-head">
-            <h3>R code</h3>
-            <button type="button" id="fim-code-copy" class="ghost">Copy</button>
-          </div>
-          <pre id="fim-code-output" aria-live="polite"></pre>
-        </div>
-      </aside>
-    </div>
-    <div id="fim-empty" class="card empty-hint">
-      <h3>No analysis yet</h3>
-      <p>Run FIM to see which compartmental structures your data supports and to get starting values for a population model.</p>
-    </div>
+    </details>
+    <details class="tool-settings tool-code">
+      <summary>R code <span class="muted small">- exactly what runs</span></summary>
+      <div class="card-head"><span class="muted small">Copy it into a script to repeat this run.</span>
+        <button type="button" id="fim-code-copy" class="ghost">Copy</button></div>
+      <pre id="fim-code-output" aria-live="polite"></pre>
+    </details>
+    </form>
+    <p id="fim-empty" class="muted empty-line">Run FIM to see which structures your data supports.</p>
     <div id="fim-result" hidden>
+      <div id="fim-stale" class="banner banner-warn" hidden></div>
       <div id="fim-summary"></div>
       <div class="card" id="fim-chart-card"><div id="fim-chart" class="rs-chart"></div></div>
       <div id="fim-tables" class="card"></div>
@@ -639,13 +626,25 @@
 
   <section id="panel-outliers" class="tab-panel" hidden>
     <h2 tabindex="-1">Outliers</h2>
-    <p class="lede">Looks for observations, whole profiles and parameter values that stand apart from the rest of
-      the cohort, in five tiers that you can switch on and off. <strong>Screening only flags.</strong> Nothing is
-      excluded until you press an <em>Exclude</em> button below. Exclusions, whether from here or made by hand on
-      the Profiles view, are drawn struck out, left out of lines and fits, and passed to the analysis with their
-      source so you can review and restore them.</p>
-    <div class="an-layout">
-      <form id="outliers-form" class="column-form an-form">
+    <p class="lede">Looks for observations, profiles and values that stand apart from the cohort.
+      Screening only flags: nothing is excluded until you choose to.</p>
+    <form id="outliers-form" class="column-form tool-form">
+      <div class="card runbar">
+        <div class="runbar-choice">
+          <span class="runbar-label" id="ol-tiers-label"><strong>Tiers to run</strong></span>
+          <div class="chip-row" role="group" aria-labelledby="ol-tiers-label">
+          <label class="chip-toggle" title="Single observations that break a rule (z-score, MAD, IQR, Dixon, Grubbs, curvature)"><input type="checkbox" name="run_observation" checked /> <span>1 Points</span></label>
+          <label class="chip-toggle" title="Whole profiles whose shape differs from the cohort (needs 3 or more profiles)"><input type="checkbox" name="run_trajectory" checked /> <span>2 Profiles</span></label>
+          <label class="chip-toggle" title="Extreme scalar values such as Cmax or AUClast"><input type="checkbox" name="run_metric" checked /> <span>3 Parameters</span></label>
+          <label class="chip-toggle" title="How much each sample point moves the result"><input type="checkbox" name="loto_sensitivity" checked /> <span>4 Leave one time out</span></label>
+          <label class="chip-toggle" title="How much each profile moves the cohort mean"><input type="checkbox" name="bias_sensitivity" checked /> <span>5 Cohort bias</span></label>
+          </div>
+        </div>
+        <button type="submit" id="outliers-run">Screen for outliers</button>
+        <p id="outliers-exclusions" class="exclusion-note" aria-live="polite"></p>
+      </div>
+    <details class="tool-settings">
+      <summary>Settings <span class="muted small">- the defaults are usually fine</span></summary>
         <details class="an-columns">
           <summary>Columns <span class="muted small">- mapped on the Data view</span></summary>
       <fieldset>
@@ -662,14 +661,6 @@
         <label>Excluded <select name="excluded_col" data-role="excluded"><option value="">(none)</option></select></label>
       </fieldset>
         </details>
-        <div class="card ol-tiers-pick">
-          <h3>Tiers to run</h3>
-          <label><input type="checkbox" name="run_observation" checked /> <span><strong>1 · Points</strong> <span class="muted small">single observations that break a rule (z-score, MAD, IQR, Dixon, Grubbs, curvature)</span></span></label>
-          <label><input type="checkbox" name="run_trajectory" checked /> <span><strong>2 · Profiles</strong> <span class="muted small">whole profiles whose shape differs from the cohort (needs 3 or more profiles)</span></span></label>
-          <label><input type="checkbox" name="run_metric" checked /> <span><strong>3 · Parameters</strong> <span class="muted small">scalar values such as Cmax or AUClast that are extreme</span></span></label>
-          <label><input type="checkbox" name="loto_sensitivity" checked /> <span><strong>4 · Leave one time out</strong> <span class="muted small">how much each sample point moves the result</span></span></label>
-          <label><input type="checkbox" name="bias_sensitivity" checked /> <span><strong>5 · Cohort bias</strong> <span class="muted small">how much each profile moves the cohort mean</span></span></label>
-        </div>
         <details class="an-group">
           <summary>Point-rule thresholds (Tiers 1 &amp; 3) <span class="muted small">- which rules flag a point</span></summary>
       <fieldset>
@@ -710,26 +701,15 @@
         </label>
       </fieldset>
         </details>
-      </form>
-      <aside class="an-side">
-        <div class="card">
-          <h3>Run</h3>
-          <button type="submit" form="outliers-form" id="outliers-run">Screen for outliers</button>
-          <p class="muted small">Calls <code>screen_outliers()</code> once. Nothing in the data changes.</p>
-        </div>
-        <div class="card">
-          <div class="card-head">
-            <h3>R code</h3>
-            <button type="button" id="outliers-code-copy" class="ghost">Copy</button>
-          </div>
-          <pre id="outliers-code-output" aria-live="polite"></pre>
-        </div>
-      </aside>
-    </div>
-    <div id="outliers-empty" class="card empty-hint">
-      <h3>Nothing screened yet</h3>
-      <p>Run the screening to see what stands out. The five tiers give you counts first, then the detail behind each one.</p>
-    </div>
+    </details>
+    <details class="tool-settings tool-code">
+      <summary>R code <span class="muted small">- exactly what runs</span></summary>
+      <div class="card-head"><span class="muted small">Copy it into a script to repeat this run.</span>
+        <button type="button" id="outliers-code-copy" class="ghost">Copy</button></div>
+      <pre id="outliers-code-output" aria-live="polite"></pre>
+    </details>
+    </form>
+    <p id="outliers-empty" class="muted empty-line">Run the screening to see what stands out.</p>
     <div id="outliers-result" hidden>
       <div class="ol-tiers">
         <div class="card ol-tier" id="ol-tier-1">
@@ -750,22 +730,36 @@
         <div class="card ol-tier" id="ol-tier-4">
           <h3>4 · Leave one time out</h3>
           <p class="ol-count"><strong id="ol-count-4">0</strong> <span>influence rows</span></p>
-          <p class="muted small">Informational: no exclusion is suggested.</p>
+          <p class="muted small">Informational.</p>
         </div>
         <div class="card ol-tier" id="ol-tier-5">
           <h3>5 · Cohort bias</h3>
           <p class="ol-count"><strong id="ol-count-5">0</strong> <span>sensitivity rows</span></p>
-          <p class="muted small">Informational: no exclusion is suggested.</p>
+          <p class="muted small">Informational.</p>
         </div>
       </div>
-      <div id="outliers-apply-section" class="card ol-apply">
-        <div id="outliers-apply-status" aria-live="polite"></div>
-        <button type="button" id="outliers-clear-exclusions" class="ghost">Restore all exclusions</button>
-      </div>
-      <div class="card">
-        <div id="outliers-profile-selector" class="profile-selector-mount" hidden></div>
-        <div id="outliers-chart" class="rs-chart"></div>
-        <p class="muted small">Red crosses are Tier 1 triggers. Grey crosses are observations already excluded.</p>
+      <div class="card ol-review" id="ol-review">
+        <div class="card-head">
+          <h3>Review by profile</h3>
+          <span class="muted small">Tick the points to exclude, untick to keep or restore, then apply.</span>
+          <button type="button" id="outliers-clear-exclusions" class="ghost small-button">Restore all exclusions</button>
+        </div>
+        <div id="outliers-profile-selector" class="profile-selector-mount"></div>
+        <div class="ol-review-grid">
+          <div>
+            <div id="outliers-chart" class="rs-chart"></div>
+            <p class="muted small">Red crosses are flagged points. Grey crosses are excluded. Click a point to tick or untick it.</p>
+          </div>
+          <div>
+            <div id="ol-profile-flags" class="ol-profile-flags"></div>
+            <div id="ol-points" class="table-scroll"></div>
+            <div class="ol-review-actions">
+              <span id="ol-pending" class="muted small" aria-live="polite"></span>
+              <button type="button" id="ol-apply-selection">Apply changes</button>
+              <button type="button" id="ol-reset-selection" class="ghost">Reset</button>
+            </div>
+          </div>
+        </div>
       </div>
       <div id="outliers-tables" class="card"></div>
     </div>
@@ -790,6 +784,8 @@
   <script src="stats.js"></script>
   <script src="results-view.js"></script>
   <script src="export-view.js"></script>
+  <script src="subject-strip.js"></script>
+  <script src="exclusion-note.js"></script>
   <script src="morphometry.js"></script>
   <script src="fim.js"></script>
   <script src="outliers.js"></script>

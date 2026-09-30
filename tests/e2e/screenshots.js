@@ -53,7 +53,10 @@ const SHOTS = [
   { name: "fim-initial-estimates", scheme: "light", width: 1280, height: 1000, prepare: (p) => prepareAdvanced(p, "fim", "estimates") },
   { name: "outliers-setup", scheme: "light", width: 1280, height: 1100, prepare: (p) => prepareAdvanced(p, "outliers", "setup") },
   { name: "outliers-result", scheme: "light", width: 1280, height: 1200, prepare: (p) => prepareAdvanced(p, "outliers", "run") },
+  { name: "outliers-review", scheme: "light", width: 1280, height: 1200, prepare: (p) => prepareAdvanced(p, "outliers", "review") },
   { name: "outliers-applied", scheme: "light", width: 1280, height: 1200, prepare: (p) => prepareAdvanced(p, "outliers", "applied") },
+  { name: "fim-idle", scheme: "light", width: 1280, height: 640, prepare: (p) => prepareAdvanced(p, "fim", "idle") },
+  { name: "morphometry-excluded", scheme: "light", width: 1280, height: 1000, prepare: (p) => prepareAdvanced(p, "morphometry", "excluded") },
   { name: "results-code", scheme: "light", width: 1280, height: 900, prepare: prepareResultsCode }
 ];
 
@@ -151,26 +154,44 @@ async function prepareAdvanced(page, tool, state) {
   await page.locator('.tab-button[data-tab="' + tool + '"]').click();
   await page.waitForTimeout(500);
   const panel = "#panel-" + tool;
+  if (state === "idle") { return; }
   if (state === "setup") {
-    await page.locator(panel + " details.an-group").evaluateAll((ds, n) => ds.slice(0, n).forEach((d) => { d.open = true; }), tool === "outliers" ? 1 : 1);
+    await page.locator(panel + " details.tool-settings").first().evaluate((d) => { d.open = true; });
+    await page.locator(panel + " details.an-group").first().evaluate((d) => { d.open = true; });
     await page.waitForTimeout(300);
     return;
+  }
+  if (state === "excluded") {
+    // Exclude cohort-03's last sample, as a hand-picked exclusion, then reconstruct.
+    await page.evaluate(async () => {
+      await fetch("/api/v1/dataset/exclude", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "USUBJID", time: "ACTUAL_TIME", point_ids: ["cohort-03"], point_times: [24], source: "manual" }) });
+      await window.opncaRefreshSchema();
+    });
+    await page.waitForTimeout(800);
   }
   await page.locator(panel + " button[type=submit]").click();
   await page.waitForSelector(panel + " [id$='-result']:not([hidden]) .js-plotly-plot, " + panel + " [id$='-result']:not([hidden]) .tab-strip", { timeout: 90000 });
   await page.waitForFunction((sel) => !document.querySelector(sel + " button.busy"), panel, { timeout: 90000 });
   await page.waitForTimeout(800);
-  if (tool === "morphometry" && state === "subject") {
-    await page.locator("#morphometry-profile-selector select").selectOption({ index: 3 });
+  if (tool === "morphometry" && (state === "subject" || state === "excluded")) {
+    await page.locator("#morphometry-profile-selector .subject-chip", { hasText: state === "excluded" ? "cohort-03" : "cohort-03" }).click();
     await page.waitForTimeout(800);
+  }
+  if (tool === "outliers" && (state === "review" || state === "applied")) {
+    await page.locator("#outliers-profile-selector .subject-chip", { hasText: "cohort-03" }).click();
+    await page.waitForTimeout(800);
+    // Keep the big peak on purpose.
+    await page.locator("#ol-points tbody tr", { hasText: "265.056" }).locator("input").uncheck();
+    await page.waitForTimeout(400);
   }
   if (tool === "fim" && state === "estimates") {
     await page.locator("#fim-tables [role=tab]", { hasText: "Initial estimates" }).click();
     await page.waitForTimeout(500);
   }
   if (tool === "outliers" && state === "applied") {
-    await page.locator("#outliers-apply-observation").click();
-    await page.waitForFunction(() => /excluded/.test(document.getElementById("outliers-apply-status").textContent) && !/No observations/.test(document.getElementById("outliers-apply-status").textContent));
+    await page.locator("#ol-apply-selection").click();
+    await page.waitForFunction(() => /excluded/.test(document.getElementById("outliers-exclusions").textContent) && !/No observations/.test(document.getElementById("outliers-exclusions").textContent));
     await page.waitForTimeout(800);
   }
 }
