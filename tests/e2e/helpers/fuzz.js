@@ -430,6 +430,40 @@ const ACTIONS = [
       if (rng.float() < 0.7) { await page.locator("#fim-run").click(); return "run FIM (initial estimates)"; }
       return "FIM mode initial_estimates";
   } },
+  { name: "fim-profile-run", weight: 1, run: async ({ page, rng }) => {
+      await navTo(page, "fim");
+      await page.locator("#fim-mode-select").selectOption("profile");
+      const chips = page.locator("#fim-profile-selector .subject-chip:visible");
+      const n = await chips.count();
+      if (n === 0) { return null; }
+      await chips.nth(Math.floor(rng.float() * n)).click();
+      await page.locator("#fim-run").click();
+      return "run FIM in profile mode";
+  } },
+  { name: "fim-compare", weight: 3, run: async ({ page, rng }) => {
+      await navTo(page, "fim");
+      if ((await page.locator(".fim-compare").count()) === 0 || !(await page.locator(".fim-compare").first().isVisible())) { return null; }
+      const r = rng.float();
+      if (r < 0.25) {
+        await page.locator(".fim-controls select").selectOption(rng.pick(["aic", "bic", "gic", "deviance"]));
+        return "compare: criterion";
+      }
+      if (r < 0.55) {
+        const toggles = page.locator(".fim-controls input[type=checkbox]");
+        await toggles.nth(Math.floor(rng.float() * await toggles.count())).click();
+        return "compare: filter toggle";
+      }
+      if (r < 0.85) {
+        const boxes = page.locator(".fim-compare-table tbody input[type=checkbox]:visible");
+        const m = await boxes.count();
+        if (m === 0) { return null; }
+        await boxes.nth(Math.floor(rng.float() * m)).click();
+        return "compare: tick a model";
+      }
+      const more = page.getByRole("button", { name: /^Show (all \d+|fewer)$/ });
+      if (await enabledVisible(more)) { await more.first().click(); return "compare: show all / fewer"; }
+      return null;
+  } },
   { name: "fim-tab", weight: 1, run: async ({ page, rng }) => {
       await navTo(page, "fim");
       const tabs = page.locator("#fim-tables > [role=tablist] [role=tab]:visible, #fim-tables > .tab-strip [role=tab]:visible");

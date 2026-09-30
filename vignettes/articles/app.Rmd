@@ -320,7 +320,40 @@ The error model, candidate search and cohort screening options are under
 ![A cohort run: the recommended structure, how many subjects and candidates were compared, and the candidates' coverage and delta-GIC.](img/fim-cohort.png)
 
 After a cohort run there is a *Switch to profile mode* button: it is the quickest
-way to look at one subject's fit.
+way to look at one subject's fit. A cohort run also summarises which structure
+won for how many subjects.
+
+### Compare models for one subject
+
+![Profile mode: the strip marks subjects whose top structure is not well identified, and the Compare models tab lays the candidates side by side.](img/fim-profile-compare.png)
+
+In *profile* mode, pick a subject from the strip and run. The plot shows the
+observed points with the engine's top structure fitted to them, and the
+**Compare models** tab answers the question the raw ranking hides: *is the model
+with the best criterion a model you can trust?*
+
+* A sentence at the top says it in words. Here the lowest-AIC structure is flagged
+  *overparameterized* (a condition number of 4.5e7 and a largest RSE of 43%), and
+  the best well-identified structure is 61 AIC units worse.
+* Choose the criterion (AIC, BIC, GIC or deviance), and filter to converged
+  candidates or to well-identified ones. Structures that fit identically are
+  grouped (`×2`), with their names one click away.
+* The bars show how far each of the best ten is from the best, coloured and
+  labelled by how well identified it is. The scatter shows fit against
+  identifiability (condition number, with marker size for the largest RSE) so the
+  trade-off is visible at a glance.
+* Tick up to four models, in the table or by clicking a bar or a point, to mark
+  them in both charts. The table has every criterion, sortable, and the raw ranking
+  remains in *All candidates*.
+* Subjects you have fitted get a warning badge in the strip when their top
+  structure is not well identified, so the subject to look at stands out.
+
+Only the top structure's curve is drawn: the engine returns a fitted curve for that
+structure alone, so the other candidates are compared by their numbers. A request
+for curves of several candidates is open as
+[opnca#50](https://github.com/jprybylski/opnca/issues/50), and the app will overlay
+them once they are available. Choosing an exact structure by name is not reliable
+in the engine yet ([opnca#49](https://github.com/jprybylski/opnca/issues/49)).
 
 ![The Initial estimates tab: copyable, highlighted starting values for NONMEM, Monolix, Pumas and nlmixr2.](img/fim-initial-estimates.png)
 

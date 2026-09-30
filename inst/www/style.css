@@ -1938,3 +1938,73 @@ pre.code {
 .ol-review-actions .muted {
   flex: 1 1 10rem;
 }
+
+/* ---- FIM: compare models ---- */
+.fim-insight {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-left: 4px solid var(--accent);
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
+}
+
+.fim-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.fim-controls > label:first-child {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 0.9rem;
+}
+
+.fim-selected {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  min-height: 1.6rem;
+}
+
+.selected-chip {
+  cursor: default;
+}
+
+.fim-compare-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+.fim-mini-chart {
+  min-height: 340px;
+}
+
+.fim-compare-table table {
+  width: 100%;
+}
+
+.fim-compare-table td,
+.fim-compare-table th {
+  white-space: nowrap;
+}
+
+.fim-compare-table tr.row-picked td {
+  background: var(--accent-soft);
+}
+
+.fim-compare-table tr.row-muted td {
+  color: var(--muted);
+}
+
+.fim-equivalents {
+  margin: var(--space-1) 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}

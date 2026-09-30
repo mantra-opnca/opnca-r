@@ -182,16 +182,16 @@ test("FIM's profile mode reveals a profile selector and plots a fitted-curve-vs-
 
   await page.locator("#fim-mode-select").selectOption("profile");
   await expect(profileSelector).toBeVisible();
-  const profileSelect = profileSelector.locator("select");
-  await profileSelect.selectOption("cohort-03");
+  const chip = (name) => profileSelector.locator(".subject-chip", { hasText: name });
+  await chip("cohort-03").click();
 
   await page.getByRole("button", { name: "Run FIM analysis" }).click();
   await expect(page.locator("#status")).toHaveText(/FIM analysis complete\./, { timeout: 60000 });
-  await expect(page.locator("#fim-tables")).toContainText("Ranked candidates");
+  await expect(page.locator("#fim-tables")).toContainText("Compare models");
   await expect(page.locator("#fim-chart svg").first()).toBeVisible();
 
   // Results are tabs; the first is selected and the others are one click away.
-  await expect(page.locator("#fim-tables [role=tab][aria-selected=true]")).toHaveText(/Ranked candidates/);
+  await expect(page.locator("#fim-tables [role=tab][aria-selected=true]")).toHaveText(/Compare models/);
   await page.locator("#fim-tables [role=tab]", { hasText: "Parameter estimates" }).click();
   await expect(page.locator("#fim-tables [role=tabpanel]:visible")).toBeVisible();
 
@@ -205,7 +205,7 @@ test("FIM's profile mode reveals a profile selector and plots a fitted-curve-vs-
     (response) => response.url().includes("/api/v1/analysis/fim") && response.request().method() === "POST",
     { timeout: 60000 }
   );
-  await profileSelect.selectOption("cohort-04");
+  await chip("cohort-04").click();
   const response = await secondFimCall;
   const body = await response.json();
   expect(body.data.profile_id).toBe("cohort-04");
@@ -222,7 +222,7 @@ test("FIM's profile mode reveals a profile selector and plots a fitted-curve-vs-
       fimRequestCount++;
     }
   });
-  await profileSelect.selectOption("cohort-03");
+  await chip("cohort-03").click();
   await expect(page.locator("#status")).toContainText("already-computed FIM result for cohort-03");
   expect(fimRequestCount).toBe(0);
 });

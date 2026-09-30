@@ -64,15 +64,26 @@
       var data = await window.opncaApi.getJson("/api/v1/dataset/profiles?" + params.toString());
       var ids = Array.from(new Set(data.profiles.map(function (row) { return row.id; })));
       if (!profileSelector) {
-        profileSelector = window.opncaProfileSelector.mount(selectorContainer, {
+        profileSelector = window.opncaSubjectStrip.mount(selectorContainer, {
           ids: ids,
           includeAll: false,
+          label: "Subjects",
+          // A warning badge where the top-ranked structure is not well identified,
+          // once that subject has been fitted.
+          badge: function (id) {
+            var cached = profileResultCache[id];
+            var top = cached && cached.ranked_candidates && cached.ranked_candidates[0];
+            if (top && top.identifiability_status && top.identifiability_status !== "WellIdentified") {
+              return { text: "!", tone: "warn", label: "top structure is " + String(top.identifiability_status).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase() };
+            }
+            return null;
+          },
           // Cycling through profiles re-runs the analysis for whichever one
           // is newly selected, once the user has already run it at least
           // once - unless that profile's result (under the current
           // settings) is already cached, in which case it's rendered
           // instantly with no network call. The very first selection
-          // (right after the dropdown is populated) must not auto-run -
+          // (right after the list is populated) must not auto-run -
           // that would fire a fit before the user has even seen/confirmed
           // the rest of the form.
           onChange: function (selected) {
@@ -219,6 +230,7 @@
   var summaryDiv = document.getElementById("fim-summary");
   var chartCard = document.getElementById("fim-chart-card");
   var runButton = document.getElementById("fim-run");
+  var chartNote = document.getElementById("fim-chart-note");
   var modeHelp = document.getElementById("fim-mode-help");
   var staleBanner = document.getElementById("fim-stale");
   var exclusionNote = window.opncaExclusionNote.mount(document.getElementById("fim-exclusions"), {
@@ -293,6 +305,7 @@
   function renderCohortChart(result) {
     var rows = result.candidate_support || [];
     chartCard.hidden = rows.length === 0;
+    chartNote.textContent = "";
     if (rows.length === 0) {
       return;
     }
@@ -315,17 +328,40 @@
     }));
   }
 
-  function renderProfileChart(result) {
+  // Extra curves for the structures ticked in Compare models. The engine
+  // currently returns a fitted curve for the top structure only, so this stays
+  // idle until a result carries `candidate_curves` (rows of structure/time/concentration).
+  function renderProfileChart(result, picked) {
     chartCard.hidden = false;
     var c = theme.colors();
     var observed = result.observed || [];
     var fitted = result.fitted_curve || [];
-    theme.draw(chartDiv, [
+    var traces = [
       { x: fitted.map(function (r) { return r.time; }), y: fitted.map(function (r) { return r.concentration; }),
-        mode: "lines", name: "Fitted (" + (result.recommended_structure || "recommended") + ")", line: { color: c.accent, width: 2.5 } },
-      { x: observed.map(function (r) { return r.time; }), y: observed.map(function (r) { return r.concentration; }),
-        mode: "markers", name: "Observed", marker: { color: c.fg, size: 8 } }
-    ], theme.layout({ xaxis: { title: "Time" }, yaxis: { title: "Concentration" } }));
+        mode: "lines", name: "Fitted (" + (result.recommended_structure || "recommended") + ")", line: { color: c.accent, width: 2.5 } }
+    ];
+    var extra = result.candidate_curves || [];
+    (picked || []).forEach(function (structure, i) {
+      var mine = extra.filter(function (r) { return r.structure === structure; });
+      if (mine.length) {
+        traces.push({
+          x: mine.map(function (r) { return r.time; }), y: mine.map(function (r) { return r.concentration; }),
+          mode: "lines", name: structure, line: { color: theme.palette[(i + 1) % theme.palette.length], width: 2, dash: "dot" }
+        });
+      }
+    });
+    traces.push({ x: observed.map(function (r) { return r.time; }), y: observed.map(function (r) { return r.concentration; }),
+      mode: "markers", name: "Observed", marker: { color: c.fg, size: 8 } });
+    theme.draw(chartDiv, traces, theme.layout({
+      xaxis: { title: "Time" }, yaxis: { title: "Concentration" },
+      legend: { orientation: "h", y: -0.3 }, margin: { t: 24, r: 16, b: 90, l: 64 }
+    }));
+    var top = (result.ranked_candidates || [])[0];
+    chartNote.textContent = "Curve shown: the engine's top structure" +
+      (result.recommended_structure ? " (" + result.recommended_structure + ")" : "") +
+      ". The engine returns a fitted curve for that structure only; the other candidates are compared in the tab below." +
+      (top && top.identifiability_status && top.identifiability_status !== "WellIdentified"
+        ? " Note: that structure is flagged " + String(top.identifiability_status).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase() + "." : "");
   }
 
   function summaryStats(result) {
@@ -378,6 +414,8 @@
     ranSig = window.opncaSchemaSig;
     staleBanner.hidden = true;
     tablesDiv.innerHTML = "";
+    // purge, not just emptying the div: Plotly.react would otherwise believe the old figure is still drawn.
+    if (window.Plotly && chartDiv.data) { window.Plotly.purge(chartDiv); }
     chartDiv.innerHTML = "";
     emptyCard.hidden = true;
     resultDiv.hidden = false;
@@ -393,15 +431,46 @@
             tableTab(result.cohort_parameters, "No parameters.")(body);
           }
         },
-        { label: "Subject winners", count: (result.subject_winners || []).length, build: tableTab(result.subject_winners, "No subjects.") }
+        {
+          label: "Subject winners", count: (result.subject_winners || []).length,
+          build: function (body) {
+            var winners = result.subject_winners || [];
+            if (winners.length) {
+              var counts = {};
+              winners.forEach(function (w) { counts[w.recommended_model] = (counts[w.recommended_model] || 0) + 1; });
+              var names = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; });
+              var host = document.createElement("div");
+              host.className = "rs-chart fim-mini-chart";
+              body.appendChild(host);
+              var c = theme.colors();
+              theme.draw(host, [{
+                type: "bar", orientation: "h", y: names, x: names.map(function (n) { return counts[n]; }),
+                marker: { color: c.accent }, hovertemplate: "%{y}<br>%{x} subject(s)<extra></extra>"
+              }], theme.layout({
+                title: { text: "Subjects whose best structure is...", font: { size: 13 } },
+                xaxis: { title: "Subjects", dtick: 1 }, yaxis: { title: { text: "" }, autorange: "reversed", automargin: true },
+                margin: { t: 40, r: 16, b: 50, l: 16 }, showlegend: false, height: Math.max(200, 60 + names.length * 38)
+              }));
+            }
+            tableTab(result.subject_winners, "No subjects.")(body);
+          }
+        }
       ];
       renderCohortChart(result);
     } else if (result.mode === "profile") {
       items = [
-        { label: "Ranked candidates", count: (result.ranked_candidates || []).length, build: tableTab(result.ranked_candidates, "No candidates.") },
+        {
+          label: "Compare models", count: (result.ranked_candidates || []).length,
+          build: function (body) {
+            window.opncaFimCompare.build(body, result, {
+              onSelectionChange: function (picked) { renderProfileChart(result, picked); }
+            });
+          }
+        },
+        { label: "All candidates", build: tableTab(result.ranked_candidates, "No candidates.") },
         { label: "Parameter estimates", count: (result.parameter_estimates || []).length, build: tableTab(result.parameter_estimates, "No parameters.") }
       ];
-      renderProfileChart(result);
+      renderProfileChart(result, []);
     } else {
       chartCard.hidden = true;
       items = [
@@ -423,6 +492,7 @@
       renderFimResult(result);
       if (result.mode === "profile" && result.profile_id) {
         profileResultCache[result.profile_id] = result;
+        if (profileSelector) { profileSelector.refreshBadges(); }
       }
       hasRunOnce = true;
       window.opncaSetStatus("FIM analysis complete.");

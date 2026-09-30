@@ -1083,3 +1083,93 @@ test("an excluded interior point is bridged: the Results AUClast equals the dele
   expect(observed).toBeCloseTo(636.5, 0);   // measured from the remaining points, interval bridged (325.5 before)
   await healthy(page, monitor, "morphometry with an interior exclusion");
 });
+
+// ---- FIM: compare models -------------------------------------------------
+
+test("fim profile mode: Compare models explains the ranking, filters and groups it, and caps the selection", async ({ page }) => {
+  test.setTimeout(180000);
+  const monitor = await open(page);
+  await nav(page, "fim");
+  await page.locator("#fim-mode-select").selectOption("profile");
+  const strip = page.locator("#fim-profile-selector .subject-chip");
+  await expect(strip).toHaveCount(6);
+  await strip.filter({ hasText: "cohort-03" }).click();
+  await page.locator("#fim-run").click();
+  await expect(page.locator("#fim-result .fim-insight")).toBeVisible({ timeout: 90000 });
+  await settle(page);
+
+  // The first tab is the comparison, and it says what matters: the winner is unreliable.
+  await expect(page.locator("#fim-tables [role=tab][aria-selected=true]")).toHaveText(/Compare models/);
+  const insight = page.locator("#fim-result .fim-insight");
+  await expect(insight).toContainText("overparameterized");
+  await expect(insight).toContainText(/best well-identified structure is .* \(rank \d+\)/);
+  await expect(insight).toContainText("higher on AIC");
+  await expect(page.locator("#fim-chart-note")).toContainText("top structure");
+  // A subject whose top structure is not well identified is marked in the strip.
+  await expect(strip.filter({ hasText: "cohort-03" }).locator(".subject-badge")).toBeVisible();
+  await healthy(page, monitor, "compare models, first view");
+
+  const rows = page.locator(".fim-compare-table tbody tr");
+  const shown = await rows.count();
+  expect(shown).toBeLessThanOrEqual(15);
+  const showAll = page.getByRole("button", { name: /^Show all \d+$/ });
+  const groupedTotal = Number(/\d+/.exec(await showAll.textContent())[0]);
+
+  // Equivalent structures are grouped, and ungrouping shows more rows.
+  await expect(page.locator(".fim-compare-table button", { hasText: /^×\d+$/ }).first()).toBeVisible();
+  await page.getByLabel("Group equivalent fits").uncheck();
+  const ungroupedTotal = Number(/\d+/.exec(await showAll.textContent())[0]);
+  expect(ungroupedTotal).toBeGreaterThan(groupedTotal);
+  await page.getByLabel("Group equivalent fits").check();
+
+  // "Well identified only" keeps only well-identified rows.
+  await page.getByLabel("Well identified only").check();
+  await expect(page.locator(".fim-compare-table tbody tr").first()).toBeVisible();
+  const statuses = await page.locator(".fim-compare-table tbody tr td .badge").allTextContents();
+  expect(statuses.length).toBeGreaterThan(0);
+  expect(new Set(statuses)).toEqual(new Set(["Well identified"]));
+  await healthy(page, monitor, "well identified only");
+  await page.getByLabel("Well identified only").uncheck();
+
+  // Another criterion re-ranks and is named in the sentence.
+  await page.getByLabel("Compare by").selectOption("bic");
+  await expect(insight).toContainText("BIC");
+  await expect(page.locator(".fim-compare-table tbody tr").first().locator("td").nth(3)).toHaveText("0");
+
+  // At most four models can be marked; the fifth is refused with a message.
+  const boxes = page.locator(".fim-compare-table tbody input[type=checkbox]");
+  for (let i = 0; i < 4; i++) { await boxes.nth(i).check(); }
+  await expect(page.locator(".fim-selected .selected-chip")).toHaveCount(4);
+  await boxes.nth(4).check();
+  await expect(page.locator("#status")).toContainText("up to 4 models");
+  await expect(page.locator(".fim-selected .selected-chip")).toHaveCount(4);
+  await page.locator(".fim-selected .selected-chip button").first().click();
+  await expect(page.locator(".fim-selected .selected-chip")).toHaveCount(3);
+  await healthy(page, monitor, "selection capped");
+
+  // The raw table and the parameters are still there.
+  await page.locator("#fim-tables [role=tab]", { hasText: "All candidates" }).click();
+  await expect(page.locator("#fim-tables [role=tabpanel]:visible tbody tr").first()).toBeVisible();
+
+  // Revisiting a fitted subject does not run the engine again.
+  let posts = 0;
+  page.on("request", (r) => { if (r.url().includes("/api/v1/analysis/fim") && r.method() === "POST") { posts += 1; } });
+  await strip.filter({ hasText: "cohort-04" }).click();
+  await expect(page.locator("#fim-result .fim-insight")).toBeVisible({ timeout: 90000 });
+  await expect(page.locator("#panel-fim button.busy")).toHaveCount(0, { timeout: 90000 });
+  expect(posts).toBe(1);
+  await strip.filter({ hasText: "cohort-03" }).click();
+  await expect(page.locator("#status")).toContainText("already-computed");
+  expect(posts).toBe(1);
+  await healthy(page, monitor, "revisit from cache");
+});
+
+test("fim cohort mode: subject winners are summarised by structure", async ({ page }) => {
+  test.setTimeout(240000);
+  const monitor = await open(page);
+  await runTool(page, "fim");   // cohort is the default mode
+  await page.locator("#fim-tables [role=tab]", { hasText: "Subject winners" }).click();
+  await expect(page.locator("#fim-tables .js-plotly-plot:visible")).toHaveCount(1);
+  await expect(page.locator("#fim-tables [role=tabpanel]:visible tbody tr").first()).toBeVisible();
+  await healthy(page, monitor, "subject winners");
+});

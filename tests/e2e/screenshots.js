@@ -56,6 +56,7 @@ const SHOTS = [
   { name: "outliers-review", scheme: "light", width: 1280, height: 1200, prepare: (p) => prepareAdvanced(p, "outliers", "review") },
   { name: "outliers-applied", scheme: "light", width: 1280, height: 1200, prepare: (p) => prepareAdvanced(p, "outliers", "applied") },
   { name: "fim-idle", scheme: "light", width: 1280, height: 640, prepare: (p) => prepareAdvanced(p, "fim", "idle") },
+  { name: "fim-profile-compare", scheme: "light", width: 1280, height: 1500, prepare: (p) => prepareFimProfile(p, "compare") },
   { name: "morphometry-excluded", scheme: "light", width: 1280, height: 1000, prepare: (p) => prepareAdvanced(p, "morphometry", "excluded") },
   { name: "results-code", scheme: "light", width: 1280, height: 900, prepare: prepareResultsCode }
 ];
@@ -192,6 +193,31 @@ async function prepareAdvanced(page, tool, state) {
   if (tool === "outliers" && state === "applied") {
     await page.locator("#ol-apply-selection").click();
     await page.waitForFunction(() => /excluded/.test(document.getElementById("outliers-exclusions").textContent) && !/No observations/.test(document.getElementById("outliers-exclusions").textContent));
+    await page.waitForTimeout(800);
+  }
+}
+
+// FIM in profile mode: fit a few subjects so the strip carries its warning badges,
+// then open the model comparison for the most interesting one.
+async function prepareFimProfile(page, state) {
+  await prepareData(page);
+  await page.locator('.tab-button[data-tab="fim"]').click();
+  await page.locator("#fim-mode-select").selectOption("profile");
+  // Fit a few subjects first so the strip carries its warning badges in the picture.
+  const subjects = ["cohort-01", "cohort-02", "cohort-03"];
+  for (const name of subjects) {
+    await page.locator("#fim-profile-selector .subject-chip", { hasText: name }).click();
+    if (name === subjects[0]) { await page.locator("#fim-run").click(); }
+    await page.waitForSelector("#fim-result:not([hidden]) .fim-insight, #fim-result:not([hidden]) .tab-strip", { timeout: 90000 });
+    await page.waitForFunction(() => !document.querySelector("#panel-fim button.busy"), null, { timeout: 90000 });
+    await page.waitForTimeout(600);
+  }
+  if (state === "compare") {
+    await page.waitForSelector("#fim-tables .fim-insight");
+    // Mark the overparameterized winner and the best well-identified alternative.
+    const boxes = page.locator(".fim-compare-table tbody input[type=checkbox]");
+    await boxes.nth(0).check();
+    await page.locator(".fim-compare-table tbody tr", { hasText: "Well identified" }).first().locator("input").check();
     await page.waitForTimeout(800);
   }
 }
