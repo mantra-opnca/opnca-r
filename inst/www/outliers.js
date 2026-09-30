@@ -26,11 +26,17 @@
   var applyMetricButton = document.getElementById("outliers-apply-metric");
   var clearExclusionsButton = document.getElementById("outliers-clear-exclusions");
   var applyStatusDiv = document.getElementById("outliers-apply-status");
+  var runButton = document.getElementById("outliers-run");
+  var emptyCard = document.getElementById("outliers-empty");
+  var resultDiv = document.getElementById("outliers-result");
+  var theme = window.opncaPlotTheme;
 
   var lastProfiles = null;
   var lastTriggerKeys = null;
   var lastResult = null;
   var selector = null;
+  var lastProfileQuery = null;
+  var ownSchemaChange = false;
 
   var RULE_DEFAULTS = { zscore: 3.0, mad: 3.0, iqr: 1.5, dixon_alpha: 0.05, grubbs_alpha: 0.05, max_curvature: 50.0 };
 
@@ -42,8 +48,9 @@
     var byId = {};
     profiles.forEach(function (row) {
       if (!byId[row.id]) {
-        byId[row.id] = { x: [], y: [] };
+        byId[row.id] = { x: [], y: [], excluded: [] };
       }
+      byId[row.id].excluded.push(row.excluded === true);
       byId[row.id].x.push(row.time);
       byId[row.id].y.push(row.concentration);
     });
@@ -54,38 +61,49 @@
     if (!lastProfiles) {
       return;
     }
+    var c = theme.colors();
     var byId = groupById(lastProfiles);
     var ids = selectedId ? [selectedId] : Object.keys(byId);
     var traces = [];
-    ids.forEach(function (id) {
+    ids.forEach(function (id, i) {
       var series = byId[id];
       if (!series) {
         return;
       }
-      var normalX = [], normalY = [], flagX = [], flagY = [];
-      for (var i = 0; i < series.x.length; i++) {
-        if (lastTriggerKeys.has(triggerKey(id, series.x[i]))) {
-          flagX.push(series.x[i]);
-          flagY.push(series.y[i]);
+      var color = theme.palette[i % theme.palette.length];
+      var normalX = [], normalY = [], flagX = [], flagY = [], goneX = [], goneY = [];
+      for (var k = 0; k < series.x.length; k++) {
+        if (series.excluded && series.excluded[k]) {
+          goneX.push(series.x[k]);
+          goneY.push(series.y[k]);
+        } else if (lastTriggerKeys.has(triggerKey(id, series.x[k]))) {
+          flagX.push(series.x[k]);
+          flagY.push(series.y[k]);
+          normalX.push(series.x[k]);
+          normalY.push(series.y[k]);
         } else {
-          normalX.push(series.x[i]);
-          normalY.push(series.y[i]);
+          normalX.push(series.x[k]);
+          normalY.push(series.y[k]);
         }
       }
-      traces.push({ x: normalX, y: normalY, mode: "lines+markers", name: id, type: "scatter" });
+      traces.push({
+        x: normalX, y: normalY, mode: "lines+markers", name: id, type: "scatter",
+        line: { color: color, width: 1.4 }, marker: { color: color, size: 5 }, showlegend: ids.length <= 12
+      });
       if (flagX.length > 0) {
         traces.push({
-          x: flagX, y: flagY, mode: "markers", name: id + " (flagged)",
-          marker: { color: "#c0392b", size: 11, symbol: "x" }, type: "scatter"
+          x: flagX, y: flagY, mode: "markers", name: id + " (flagged)", showlegend: false,
+          marker: { color: c.danger, size: 12, symbol: "x", line: { width: 2, color: c.danger } }, type: "scatter"
+        });
+      }
+      if (goneX.length > 0) {
+        traces.push({
+          x: goneX, y: goneY, mode: "markers", name: id + " (excluded)", showlegend: false,
+          marker: { color: c.muted, size: 9, symbol: "x-thin", line: { width: 2, color: c.muted } }, type: "scatter"
         });
       }
     });
-    Plotly.newPlot(
-      chartDiv,
-      traces,
-      { xaxis: { title: "Time" }, yaxis: { title: "Concentration" }, margin: { t: 20 } },
-      { responsive: true }
-    );
+    theme.draw(chartDiv, traces, theme.layout({ xaxis: { title: "Time" }, yaxis: { title: "Concentration" }, legend: { orientation: "h", y: -0.25 }, margin: { t: 24, r: 16, b: 90, l: 64 } }));
   }
 
   function selectedMetrics() {
@@ -199,6 +217,38 @@
     renderCode();
   });
   document.addEventListener("opnca:schema", renderCode);
+  // Data changed under a finished screening (for example after applying
+  // exclusions): redraw the chart from the new data so excluded points show as
+  // excluded; if the data no longer fits, drop the stale result.
+  document.addEventListener("opnca:schema", async function () {
+    if (!lastResult || !lastProfileQuery) { return; }
+    if (!ownSchemaChange) {
+      // A different dataset: the old flags say nothing about it.
+      lastResult = null;
+      resultDiv.hidden = true;
+      emptyCard.hidden = false;
+      return;
+    }
+    try {
+      // The exclusion column may not have existed when the screening ran.
+      var query = new URLSearchParams(lastProfileQuery);
+      var mapped = window.opncaMapping ? window.opncaMapping() : {};
+      if (mapped.excluded) { query.set("excluded", mapped.excluded); } else { query.delete("excluded"); }
+      lastProfileQuery = query.toString();
+      var refreshed = await window.opncaApi.getJson("/api/v1/dataset/profiles?" + lastProfileQuery);
+      lastProfiles = refreshed.profiles;
+      renderChart(selector ? selector.getSelected() : null);
+    } catch (err) {
+      lastResult = null;
+      resultDiv.hidden = true;
+      emptyCard.hidden = false;
+    }
+  });
+  document.addEventListener("opnca:theme", function () {
+    if (lastResult && !document.getElementById("panel-outliers").hidden) {
+      renderChart(selector ? selector.getSelected() : null);
+    }
+  });
   updateTierEnabledState();
   renderCode();
 
@@ -229,7 +279,7 @@
       body[key] = config.rules[key] === null ? "" : config.rules[key];
     });
 
-    var submitButton = form.querySelector('button[type="submit"]');
+    var submitButton = runButton;
     try {
       window.opncaSetBusy(submitButton, true);
       window.opncaSetStatus("Screening for outliers...");
@@ -240,7 +290,11 @@
           profileParams.set(key, body[key]);
         }
       });
-      var profilesResponse = await window.opncaApi.getJson("/api/v1/dataset/profiles?" + profileParams.toString());
+      if (body.excluded_col) {
+        profileParams.set("excluded", body.excluded_col);
+      }
+      lastProfileQuery = profileParams.toString();
+      var profilesResponse = await window.opncaApi.getJson("/api/v1/dataset/profiles?" + lastProfileQuery);
       lastProfiles = profilesResponse.profiles;
 
       var result = await window.opncaApi.postJson("/api/v1/analysis/outliers", body);
@@ -272,35 +326,49 @@
       var flaggedTrajectories = (result.trajectory_outliers || []).filter(function (row) {
         return row.flagged_trajectory;
       });
-      summaryDiv.textContent =
-        "Observation triggers: " + (result.observation_outliers || []).length +
-        " | Flagged trajectories: " + flaggedTrajectories.length + " of " + (result.trajectory_outliers || []).length +
-        " | Metric outliers: " + (result.metric_outliers || []).length;
-
-      var html = "";
-      html += '<h3>Observation-level triggers</h3><div class="table-scroll"></div>';
-      html += '<h3>Flagged trajectories</h3><div class="table-scroll"></div>';
-      html += '<h3>Scalar metric outliers</h3><div class="table-scroll"></div>';
-      html += '<h3>LOTO sensitivity/leverage</h3><div class="table-scroll"></div>';
-      html += '<h3>Cohort mean bias sensitivity</h3><div class="table-scroll"></div>';
-      tablesDiv.innerHTML = html;
-      var scrolls = tablesDiv.querySelectorAll(".table-scroll");
-      window.opncaTableRender.render(scrolls[0], result.observation_outliers, { emptyMessage: "No observation-level triggers (or Tier 1 is off)." });
-      window.opncaTableRender.render(scrolls[1], flaggedTrajectories, { emptyMessage: "No flagged trajectories (or Tier 2 is off)." });
-      window.opncaTableRender.render(scrolls[2], result.metric_outliers, { emptyMessage: "No scalar metric outliers (or Tier 3 is off)." });
-      window.opncaTableRender.render(scrolls[3], result.sensitivity_leverage, { emptyMessage: "LOTO sensitivity not requested or unavailable." });
-      window.opncaTableRender.render(scrolls[4], result.bias_sensitivity, { emptyMessage: "Bias sensitivity not requested or unavailable (needs >= 2 profiles)." });
-
-      applySection.hidden = false;
-      applyObservationButton.textContent = "Exclude Tier 1 triggers (" + (result.observation_outliers || []).length + " points)";
-      applyObservationButton.disabled = (result.observation_outliers || []).length === 0;
-      applyTrajectoryButton.textContent = "Exclude Tier 2 flagged profiles (" + flaggedTrajectories.length + ")";
-      applyTrajectoryButton.disabled = flaggedTrajectories.length === 0;
       var flaggedMetricProfiles = Array.from(new Set((result.metric_outliers || []).map(function (row) { return row.profile_id; })));
-      applyMetricButton.textContent = "Exclude Tier 3 flagged profiles (" + flaggedMetricProfiles.length + ")";
+      var observation = result.observation_outliers || [];
+      var loto = result.sensitivity_leverage || [];
+      var bias = result.bias_sensitivity || [];
+      emptyCard.hidden = true;
+      resultDiv.hidden = false;
+      renderChart(selector.getSelected());
+
+      function tier(n, count, tone) {
+        document.getElementById("ol-count-" + n).textContent = String(count);
+        var card = document.getElementById("ol-tier-" + n);
+        card.classList.toggle("ol-hit", tone === "hit" && count > 0);
+        card.classList.toggle("ol-off", tone === "off");
+      }
+      tier(1, observation.length, config.run_observation ? "hit" : "off");
+      tier(2, flaggedTrajectories.length, config.run_trajectory ? "hit" : "off");
+      tier(3, flaggedMetricProfiles.length, config.run_metric ? "hit" : "off");
+      tier(4, loto.length, config.loto_sensitivity ? "info" : "off");
+      tier(5, bias.length, config.bias_sensitivity ? "info" : "off");
+
+      applyObservationButton.disabled = observation.length === 0;
+      applyTrajectoryButton.disabled = flaggedTrajectories.length === 0;
       applyMetricButton.disabled = flaggedMetricProfiles.length === 0;
       lastResult.flaggedTrajectoryProfiles = flaggedTrajectories.map(function (row) { return row.profile_id; });
       lastResult.flaggedMetricProfiles = flaggedMetricProfiles;
+
+      tablesDiv.innerHTML = "";
+      function tableTab(rows, empty) {
+        return function (body) {
+          var wrapper = document.createElement("div");
+          wrapper.className = "table-scroll";
+          body.appendChild(wrapper);
+          window.opncaTableRender.render(wrapper, rows, { emptyMessage: empty, maxRows: 100 });
+        };
+      }
+      window.opncaTableRender.tabs(tablesDiv, [
+        { label: "Points", count: observation.length, build: tableTab(observation, config.run_observation ? "No observation-level triggers." : "Tier 1 was switched off.") },
+        { label: "Profiles", count: flaggedTrajectories.length, build: tableTab(flaggedTrajectories, config.run_trajectory ? "No flagged profiles." : "Tier 2 was switched off.") },
+        { label: "Parameters", count: (result.metric_outliers || []).length, build: tableTab(result.metric_outliers, config.run_metric ? "No scalar metric outliers." : "Tier 3 was switched off.") },
+        { label: "Leave one time out", count: loto.length, build: tableTab(loto, "Not requested or unavailable.") },
+        { label: "Cohort bias", count: bias.length, build: tableTab(bias, "Not requested, or unavailable (needs 2 or more profiles).") }
+      ], { label: "Screening details" });
+      refreshExclusionState();
 
       window.opncaSetStatus("Outlier screening complete.");
     } catch (err) {
@@ -356,7 +424,8 @@
       // The synthetic column may be new (or newly created) - refresh the
       // shared schema so every tab's "Excluded" column selector, which
       // already auto-guesses this exact column name, actually offers it.
-      await window.opncaRefreshSchema();
+      ownSchemaChange = true;
+      try { await window.opncaRefreshSchema(); } finally { ownSchemaChange = false; }
       window.opncaSetStatus("Exclusions applied.");
     } catch (err) {
       window.opncaSetStatus("Could not apply exclusions: " + err.message, true);

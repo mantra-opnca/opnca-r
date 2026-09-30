@@ -139,16 +139,23 @@ test("runs cohort morphometry on the multi-subject demo dataset", async ({ page 
   await expect(page.locator("#dataset-label")).toHaveText(/cohort_sample\.csv/);
 
   await page.locator('.tab-button[data-tab="morphometry"]').click();
+  await page.locator("#morphometry-form details.an-group", { hasText: "MCMC" }).evaluate((d) => { d.open = true; });
   await page.locator('input[name="mcmc_draws"]').fill("5");
   await page.locator('input[name="dense_points"]').fill("10");
   await page.getByRole("button", { name: "Run morphometry" }).click();
 
   await expect(page.locator("#status")).toHaveText(/Morphometry complete\./, { timeout: 30000 });
   await expect(page.locator("#morphometry-tables")).toContainText("Exposures");
+  await expect(page.locator("#morphometry-summary")).toContainText("Subjects");
   await expect(page.locator("#morphometry-chart svg").first()).toBeVisible();
-  // The reconstructed curve is plotted alongside the actual observed
-  // points, not just the mean/interval lines.
-  await expect(page.locator("#morphometry-chart").getByText(/\(observed\)/).first()).toBeVisible();
+  // One subject: observed points, the reconstruction and its interval, and
+  // the tables follow that subject.
+  await page.locator("#morphometry-profile-selector select").selectOption("cohort-03");
+  await expect(page.locator("#morphometry-chart").getByText("Observed").first()).toBeVisible();
+  await expect(page.locator("#morphometry-chart").getByText("Interval").first()).toBeVisible();
+  const subjects = await page.locator("#morphometry-tables tbody tr td:first-child").allTextContents();
+  expect(subjects.length).toBeGreaterThan(0);
+  expect(new Set(subjects)).toEqual(new Set(["cohort-03"]));
 });
 
 test("runs a cohort-mode FIM analysis on the multi-subject demo dataset", async ({ page }) => {
@@ -182,12 +189,10 @@ test("FIM's profile mode reveals a profile selector and plots a fitted-curve-vs-
   await expect(page.locator("#fim-tables")).toContainText("Ranked candidates");
   await expect(page.locator("#fim-chart svg").first()).toBeVisible();
 
-  // Results are collapsed by default, matching Morphometry's own
-  // "several sections at once, keep them scannable" convention.
-  const rankedCandidates = page.locator("#fim-tables details", { hasText: "Ranked candidates" });
-  await expect(rankedCandidates).not.toHaveAttribute("open", "");
-  await rankedCandidates.locator("summary").click();
-  await expect(rankedCandidates).toHaveAttribute("open", "");
+  // Results are tabs; the first is selected and the others are one click away.
+  await expect(page.locator("#fim-tables [role=tab][aria-selected=true]")).toHaveText(/Ranked candidates/);
+  await page.locator("#fim-tables [role=tab]", { hasText: "Parameter estimates" }).click();
+  await expect(page.locator("#fim-tables [role=tabpanel]:visible")).toBeVisible();
 
   // Cycling to a different profile (like Morphometry's own selector)
   // re-runs the analysis automatically - no need to click "Run FIM
@@ -230,9 +235,9 @@ test("screens for outliers on the multi-subject demo dataset and marks flagged p
   await page.getByRole("button", { name: "Screen for outliers" }).click();
 
   await expect(page.locator("#status")).toHaveText(/Outlier screening complete\./, { timeout: 30000 });
-  await expect(page.locator("#outliers-summary")).toContainText("Observation triggers:");
+  await expect(page.locator("#ol-count-1")).not.toHaveText("0");
   await expect(page.locator("#outliers-chart svg").first()).toBeVisible();
-  await expect(page.locator("#outliers-tables")).toContainText("Observation-level triggers");
+  await expect(page.locator("#outliers-tables [role=tab]", { hasText: "Points" })).toBeVisible();
 });
 
 test("applying Tier 1 exclusions from Outliers makes the new column available on the NCA tab", async ({ page }) => {
@@ -244,7 +249,7 @@ test("applying Tier 1 exclusions from Outliers makes the new column available on
   await page.getByRole("button", { name: "Screen for outliers" }).click();
   await expect(page.locator("#status")).toHaveText(/Outlier screening complete\./, { timeout: 30000 });
 
-  const applyButton = page.getByRole("button", { name: /Exclude Tier 1 triggers/ });
+  const applyButton = page.getByRole("button", { name: "Exclude these points" });
   await expect(applyButton).toBeEnabled();
   await applyButton.click();
   await expect(page.locator("#outliers-apply-status")).toContainText(/\d+ observations? (is|are) excluded \(.*rule: tier 1/);
@@ -253,7 +258,7 @@ test("applying Tier 1 exclusions from Outliers makes the new column available on
   await expect(page.locator('#codegen-form select[name="excluded"]')).toHaveValue("OPNCA_EXCLUDED");
 
   await page.locator('.tab-button[data-tab="outliers"]').click();
-  await page.getByRole("button", { name: "Restore all exclusions (rule-based and manual)" }).click();
+  await page.getByRole("button", { name: "Restore all exclusions" }).click();
   await expect(page.locator("#outliers-apply-status")).toContainText("No observations are excluded.");
 });
 

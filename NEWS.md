@@ -4,6 +4,14 @@
 
 ## Interactive app
 
+* Outliers, Morphometry and FIM share the new layout: settings folded into
+  labelled groups, the generated R call and Run button in a side panel, and
+  results as summary cards, themed charts and tabs. Outliers shows one card
+  per tier with its count and the Exclude action, caps long tables, and draws
+  already-excluded points as crosses; Morphometry's tables follow the selected
+  subject; FIM offers cohort / profile / initial-estimates as a plain choice
+  and shows NONMEM, Monolix, Pumas and nlmixr2 blocks as highlighted, copyable
+  tabs. A dataset change returns each tool to its empty state.
 * New Export view: parameter tables as wide, long or summary-statistics CSV,
   a publication-size figure (profiles or a parameter boxplot, PNG or SVG,
   always dark-on-white), and an analysis record - a JSON description of the

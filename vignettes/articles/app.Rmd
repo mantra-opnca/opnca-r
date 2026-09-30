@@ -228,21 +228,66 @@ The **Export** view takes a finished run away as files:
   writes the wide table. If the data or exclusions change after the run, the
   view warns that the export is out of date.
 
-## 6. Screen for outliers and explore further
+## 6. Screen for outliers
 
-Under *Advanced*, three views cover the more specialised functions:
+![The Outliers view after a run: one card per tier with its count, the profiles with flagged points marked, and the detail behind each tier in tabs.](img/outliers-result.png)
 
-* **Outliers** runs `screen_outliers()` with its five tiers (observation,
-  trajectory, scalar metric, leave-one-time-out and cohort-bias sensitivity),
-  marks flagged points on the profiles, and can write the exclusions back to
-  the dataset so the other views compute without them.
-* **Morphometry** reconstructs each subject's curve and the cohort's shared
-  features with `opnca_morphometry()`.
-* **FIM** ranks candidate compartmental structures and produces initial
-  estimates for NONMEM, Monolix, Pumas and nlmixr2 with `opnca_fim()`.
+**Outliers** runs `screen_outliers()` in five tiers, each of which you can
+switch on or off: single observations that break a rule (z-score, MAD, IQR,
+Dixon, Grubbs, curvature), whole profiles whose shape differs from the cohort,
+extreme parameter values, and two sensitivity analyses (how much each sample
+time, and each profile, moves the result). The settings are folded away by
+default, and the generated `screen_outliers()` call is on the right.
 
-Each has a live R-code panel, so anything you configure by clicking can be
-reproduced from a script.
+Screening only flags. The tier cards give a count first; the tabs below hold
+the detail (capped at 100 rows a tab, sortable). Nothing is excluded until you
+press the *Exclude* button on a card.
+
+![After pressing "Exclude these points": the status line reports the exclusions and their source, and the plot draws them as grey crosses.](img/outliers-applied.png)
+
+Exclusions made here are the same ones you make by hand on the Profiles view:
+they carry their source (for example *rule: tier 1 (observation)*), are drawn
+struck out everywhere, and can be reviewed there or restored from here. If you
+switch a tier off, its card is dimmed instead of reading zero.
+
+![The settings groups opened: point-rule thresholds and the tier choices.](img/outliers-setup.png)
+
+## 7. Reconstruct curves with morphometry
+
+![Morphometry: settings folded into groups, the code on the right, and a summary of what the cohort looks like.](img/morphometry-result.png)
+
+**Morphometry** runs `opnca_morphometry()`: it reconstructs each subject's
+curve with an uncertainty band and detects the features the cohort shares.
+Use it to see what the profiles have in common before (or instead of) fitting
+a model. The summary counts subjects with a secondary peak, rejected spikes,
+and the largest gap between a reconstructed exposure and the one measured from
+the observed samples.
+
+![One subject selected: observed points, the reconstructed curve and its interval, with the tables following that subject.](img/morphometry-one-subject.png)
+
+Pick a subject to see its observed points, reconstructed curve and interval;
+the *Exposures* and *Cohort features* tabs then list only that subject.
+
+## 8. Find a compartmental structure with FIM
+
+![FIM: choose what you want, tune the error model and candidate search in folded groups, and run.](img/fim-setup.png)
+
+**FIM** runs `opnca_fim()`, which ranks candidate compartmental structures by
+the Fisher information they carry. The first choice is what you want:
+
+* *cohort* - one structure for the whole study, with recommendations for which
+  parameters need between-subject variability;
+* *profile* - the ranking for one subject (pick it from the selector; fits are
+  cached so revisiting a subject is instant);
+* *initial estimates* - starting values from the non-compartmental results,
+  with no structure search.
+
+![A cohort run: the recommended structure, how many subjects and candidates were compared, and the candidates' coverage and delta-GIC.](img/fim-cohort.png)
+
+![The Initial estimates tab: copyable, highlighted starting values for NONMEM, Monolix, Pumas and nlmixr2.](img/fim-initial-estimates.png)
+
+The results come as tabs. *Initial estimates* holds one highlighted code block
+per tool, each with a Copy button, ready to paste into a control file or script.
 
 ## Getting around
 

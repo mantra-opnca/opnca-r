@@ -418,7 +418,7 @@ test("rule-based and manual exclusions coexist, with their sources", async ({ pa
   await expect(page.locator("#panel-outliers")).toContainText("Screening only flags");
   await page.getByRole("button", { name: "Screen for outliers" }).click();
   await expect(page.locator("#status")).toHaveText(/Outlier screening complete\./, { timeout: 30000 });
-  const tier1 = page.getByRole("button", { name: /Exclude Tier 1 triggers/ });
+  const tier1 = page.getByRole("button", { name: "Exclude these points" });
   const haveRule = await tier1.isEnabled();
   if (haveRule) {
     await tier1.click();
@@ -739,4 +739,164 @@ test("reloading on the Profiles view loads it, and honours sparse data without s
   await expect(page.locator("#pv-terminal-note")).toBeVisible();
   await expect(page.locator("#pv-rules-card")).toBeHidden();
   await healthy(page, monitor, "sparse data, profiles view after reload");
+});
+
+// ---- Advanced tools: Morphometry, FIM, Outliers ---------------------------
+
+async function runTool(page, tool, done) {
+  await nav(page, tool);
+  await page.locator("#panel-" + tool + " button[type=submit]").click();
+  await expect(page.locator("#panel-" + tool + " [id$='-result']")).toBeVisible({ timeout: 120000 });
+  await expect(page.locator("#panel-" + tool + " button.busy")).toHaveCount(0, { timeout: 120000 });
+  await settle(page);
+}
+
+test("morphometry: settings stay out of the way, the tables follow the selected subject, new data resets the view", async ({ page }) => {
+  const monitor = await open(page);
+  await nav(page, "morphometry");
+  await expect(page.locator("#morphometry-empty")).toBeVisible();
+  await expect(page.locator("#morphometry-result")).toBeHidden();
+  // Only the summary lines of the settings are visible until asked for.
+  await expect(page.locator("#panel-morphometry details.an-group[open]")).toHaveCount(0);
+  await expect(page.locator('#panel-morphometry input[name="mcmc_draws"]')).toBeHidden();
+  await healthy(page, monitor, "morphometry before running");
+
+  // Changing a setting changes the code that will run.
+  await openDetails(page, "#morphometry-form details.an-group:has(summary:text('MCMC'))");
+  await page.locator('input[name="mcmc_draws"]').fill("7");
+  await expect(page.locator("#morphometry-code-output")).toContainText("mcmc_draws = 7L");
+
+  await runTool(page, "morphometry");
+  await expect(page.locator("#morphometry-summary .stat")).toHaveCount(4);
+  await expect(page.locator("#morphometry-empty")).toBeHidden();
+  await healthy(page, monitor, "morphometry result");
+  const all = await page.locator("#morphometry-tables tbody tr").count();
+  expect(all).toBeGreaterThan(6);
+
+  await page.locator("#morphometry-profile-selector select").selectOption({ index: 2 });
+  const one = await page.locator("#morphometry-tables tbody tr td:first-child").allTextContents();
+  expect(one.length).toBeGreaterThan(0);
+  expect(one.length).toBeLessThan(all);
+  expect(new Set(one).size).toBe(1);
+  await page.locator("#morphometry-tables [role=tab]", { hasText: "Cohort features" }).click();
+  await expect(page.locator("#morphometry-tables [role=tabpanel]:visible tbody tr")).toHaveCount(1);
+  await healthy(page, monitor, "morphometry, one subject");
+
+  // A different dataset makes the old curves meaningless.
+  await nav(page, "data");
+  await upload(page, "other.csv", good(3));
+  await expect(page.locator("#dataset-label")).toContainText("24 rows");
+  await nav(page, "morphometry");
+  await expect(page.locator("#morphometry-empty")).toBeVisible();
+  await expect(page.locator("#morphometry-result")).toBeHidden();
+  await healthy(page, monitor, "morphometry after new data");
+});
+
+test("fim: each mode says what it does, results come as tabs, and initial estimates are copyable code", async ({ page }) => {
+  test.setTimeout(240000);
+  const monitor = await open(page);
+  await nav(page, "fim");
+  await expect(page.locator("#fim-empty")).toBeVisible();
+  const help = page.locator("#fim-mode-help");
+  const cohortHelp = await help.textContent();
+  await page.locator("#fim-mode-select").selectOption("profile");
+  await expect(help).not.toHaveText(cohortHelp);
+  await expect(page.locator("#fim-profile-selector")).toBeVisible();
+  await page.locator("#fim-mode-select").selectOption("initial_estimates");
+  await expect(page.locator("#fim-profile-selector")).toBeHidden();
+  await healthy(page, monitor, "fim modes");
+
+  // Starting values from NCA: no structure search, so no chart.
+  await runTool(page, "fim");
+  await expect(page.locator("#fim-chart-card")).toBeHidden();
+  await expect(page.locator("#fim-summary")).toContainText("Refined parameters");
+  await page.locator("#fim-tables [role=tab]", { hasText: "Initial estimates" }).click();
+  await expect(page.locator("#fim-tables .code-block")).toBeVisible();
+  await expect(page.locator("#fim-tables .code-block pre")).toContainText("$THETA");
+  await page.locator("#fim-tables [role=tab]", { hasText: "nlmixr2" }).click();
+  await expect(page.locator("#fim-tables .code-block pre:visible")).not.toContainText("$THETA");
+  await page.locator("#fim-tables .code-copy:visible").click();
+  await healthy(page, monitor, "fim initial estimates");
+
+  // Cohort mode without the export option: the chart comes back, the summary
+  // names the winner, and the estimates tab explains how to get the blocks.
+  await page.locator("#fim-mode-select").selectOption("cohort");
+  await openDetails(page, "#fim-form details.an-group:has(summary:text('Initial estimates'))");
+  await page.locator('input[name="export_ie"]').uncheck();
+  await runTool(page, "fim");
+  await expect(page.locator("#fim-chart-card")).toBeVisible();
+  await expect(page.locator("#fim-summary")).toContainText("Recommended structure");
+  await page.locator("#fim-tables [role=tab]", { hasText: "Initial estimates" }).click();
+  await expect(page.locator("#fim-tables")).toContainText("were not requested");
+  await healthy(page, monitor, "fim cohort result");
+});
+
+test("outliers: tiers report counts, exclusions can be applied and restored, and the views agree", async ({ page }) => {
+  const monitor = await open(page);
+  await nav(page, "outliers");
+  await expect(page.locator("#outliers-empty")).toBeVisible();
+  await expect(page.locator("#panel-outliers details.an-group[open]")).toHaveCount(0);
+  await healthy(page, monitor, "outliers before running");
+
+  await runTool(page, "outliers");
+  for (const n of [1, 2, 3, 4, 5]) {
+    await expect(page.locator("#ol-count-" + n)).toHaveText(/^\d+$/);
+  }
+  const flagged = Number(await page.locator("#ol-count-1").textContent());
+  expect(flagged).toBeGreaterThan(0);
+  await expect(page.locator("#outliers-tables [role=tab]", { hasText: "Points" }).locator(".tab-count")).toHaveText(String(flagged));
+  await healthy(page, monitor, "outliers result");
+
+  // Nothing is excluded until a button is pressed.
+  await expect(page.locator("#outliers-apply-status")).toContainText("No observations are excluded");
+  await page.locator("#outliers-apply-observation").click();
+  await expect(page.locator("#outliers-apply-status")).toContainText(/excluded \(.*rule: tier 1/);
+  await expect(page.locator("#outliers-result")).toBeVisible();   // the screening stays on screen
+  await healthy(page, monitor, "tier 1 applied");
+
+  // The Profiles view shows the same exclusions, with their source.
+  await nav(page, "profiles");
+  await expect(page.locator("#pv-summary .stat").first()).toBeVisible();
+  await openDetails(page, "#pv-exclusions");
+  await expect(page.locator("#pv-exclusions-body")).toContainText("rule: tier 1");
+  await healthy(page, monitor, "profiles agree with outliers");
+
+  await nav(page, "outliers");
+  await page.getByRole("button", { name: "Restore all exclusions" }).click();
+  await expect(page.locator("#outliers-apply-status")).toContainText("No observations are excluded");
+
+  // Switching a tier off shows it as off rather than as a zero.
+  await page.locator('input[name="run_observation"]').uncheck();
+  await runTool(page, "outliers");
+  await expect(page.locator("#ol-tier-1")).toHaveClass(/ol-off/);
+  await expect(page.locator("#outliers-apply-observation")).toBeDisabled();
+  await page.locator("#outliers-tables [role=tab]", { hasText: "Points" }).click();
+  await expect(page.locator("#outliers-tables [role=tabpanel]:visible")).toContainText("switched off");
+  await healthy(page, monitor, "tier 1 off");
+
+  // A new dataset invalidates the screening.
+  await nav(page, "data");
+  await upload(page, "other.csv", good(4));
+  await expect(page.locator("#dataset-label")).toContainText("32 rows");
+  await nav(page, "outliers");
+  await expect(page.locator("#outliers-empty")).toBeVisible();
+  await healthy(page, monitor, "outliers after new data");
+});
+
+test("advanced tools survive data they cannot handle (too few profiles, one column of nothing)", async ({ page }) => {
+  test.setTimeout(180000);
+  const monitor = await open(page);
+  await nav(page, "data");
+  await upload(page, "one-subject.csv", good(1));
+  await expect(page.locator("#dataset-label")).toContainText("8 rows");
+  for (const tool of ["outliers", "morphometry"]) {
+    await nav(page, tool);
+    await page.locator("#panel-" + tool + " button[type=submit]").click();
+    // Either it works or it explains itself; it never hangs busy or shows a blank result.
+    await expect(page.locator("#panel-" + tool + " button.busy")).toHaveCount(0, { timeout: 60000 });
+    const done = await page.locator("#panel-" + tool + " [id$='-result']").isVisible();
+    const status = (await page.locator("#status").textContent()) || "";
+    expect(done || /fail|error|need|least/i.test(status), tool + ": " + status).toBeTruthy();
+    await healthy(page, monitor, tool + " with one profile");
+  }
 });

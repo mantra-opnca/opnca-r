@@ -45,6 +45,15 @@ const SHOTS = [
   { name: "results-grouped-summary", scheme: "light", width: 1280, height: 900, prepare: (p) => prepareMultiDose(p, "summary") },
   { name: "results-grouped-profiles", scheme: "light", width: 1280, height: 900, prepare: (p) => prepareMultiDose(p, "mean") },
   { name: "export-view", scheme: "light", width: 1280, height: 1000, prepare: prepareExport },
+  { name: "morphometry-setup", scheme: "light", width: 1280, height: 900, prepare: (p) => prepareAdvanced(p, "morphometry", "setup") },
+  { name: "morphometry-result", scheme: "light", width: 1280, height: 1000, prepare: (p) => prepareAdvanced(p, "morphometry", "run") },
+  { name: "morphometry-one-subject", scheme: "light", width: 1280, height: 1000, prepare: (p) => prepareAdvanced(p, "morphometry", "subject") },
+  { name: "fim-setup", scheme: "light", width: 1280, height: 900, prepare: (p) => prepareAdvanced(p, "fim", "setup") },
+  { name: "fim-cohort", scheme: "light", width: 1280, height: 1000, prepare: (p) => prepareAdvanced(p, "fim", "run") },
+  { name: "fim-initial-estimates", scheme: "light", width: 1280, height: 1000, prepare: (p) => prepareAdvanced(p, "fim", "estimates") },
+  { name: "outliers-setup", scheme: "light", width: 1280, height: 1100, prepare: (p) => prepareAdvanced(p, "outliers", "setup") },
+  { name: "outliers-result", scheme: "light", width: 1280, height: 1200, prepare: (p) => prepareAdvanced(p, "outliers", "run") },
+  { name: "outliers-applied", scheme: "light", width: 1280, height: 1200, prepare: (p) => prepareAdvanced(p, "outliers", "applied") },
   { name: "results-code", scheme: "light", width: 1280, height: 900, prepare: prepareResultsCode }
 ];
 
@@ -132,6 +141,37 @@ async function prepareMultiDose(page, pane) {
   } else {
     await page.locator("#rs-params th", { hasText: "t½" }).click();
     await page.locator("#rs-params th", { hasText: "t½" }).click();
+  }
+}
+
+// The advanced tools, in three states: settings (groups opened), a finished
+// run, and a run with follow-up interaction.
+async function prepareAdvanced(page, tool, state) {
+  await prepareData(page);
+  await page.locator('.tab-button[data-tab="' + tool + '"]').click();
+  await page.waitForTimeout(500);
+  const panel = "#panel-" + tool;
+  if (state === "setup") {
+    await page.locator(panel + " details.an-group").evaluateAll((ds, n) => ds.slice(0, n).forEach((d) => { d.open = true; }), tool === "outliers" ? 1 : 1);
+    await page.waitForTimeout(300);
+    return;
+  }
+  await page.locator(panel + " button[type=submit]").click();
+  await page.waitForSelector(panel + " [id$='-result']:not([hidden]) .js-plotly-plot, " + panel + " [id$='-result']:not([hidden]) .tab-strip", { timeout: 90000 });
+  await page.waitForFunction((sel) => !document.querySelector(sel + " button.busy"), panel, { timeout: 90000 });
+  await page.waitForTimeout(800);
+  if (tool === "morphometry" && state === "subject") {
+    await page.locator("#morphometry-profile-selector select").selectOption({ index: 3 });
+    await page.waitForTimeout(800);
+  }
+  if (tool === "fim" && state === "estimates") {
+    await page.locator("#fim-tables [role=tab]", { hasText: "Initial estimates" }).click();
+    await page.waitForTimeout(500);
+  }
+  if (tool === "outliers" && state === "applied") {
+    await page.locator("#outliers-apply-observation").click();
+    await page.waitForFunction(() => /excluded/.test(document.getElementById("outliers-apply-status").textContent) && !/No observations/.test(document.getElementById("outliers-apply-status").textContent));
+    await page.waitForTimeout(800);
   }
 }
 

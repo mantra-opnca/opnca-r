@@ -20,6 +20,7 @@
 
   var profileSelector = null;
   var hasRunOnce = false;
+  var lastResult = null;
   // Unlike Morphometry (one call already covers every subject, so cycling
   // is a pure client-side filter of data already in hand), opnca_fim(mode
   // = "profile") only ever fits one profile per call - there is no "fit
@@ -111,6 +112,7 @@
     // now refer to entirely different observations, or not exist at all.
     invalidateProfileCache();
     hasRunOnce = false;
+    resetResults();
     if (modeSelect.value === "profile") {
       refreshProfileIds();
     }
@@ -203,134 +205,184 @@
     }
   });
 
-  // Every results section is a collapsed-by-default <details>, via the
-  // shared table-render.js helper (also used by Morphometry) - a FIM
-  // cohort-mode run alone can produce seven sections at once, and
-  // collapsing them keeps the page scannable without hiding anything.
-  var appendSection = window.opncaTableRender.renderSection;
-  var appendTableSection = window.opncaTableRender.renderTableSection;
+  var R = window.opncaTableRender;
+  var theme = window.opncaPlotTheme;
+  var emptyCard = document.getElementById("fim-empty");
+  var resultDiv = document.getElementById("fim-result");
+  var summaryDiv = document.getElementById("fim-summary");
+  var chartCard = document.getElementById("fim-chart-card");
+  var runButton = document.getElementById("fim-run");
+  var modeHelp = document.getElementById("fim-mode-help");
+  var MODE_HELP = {
+    cohort: "Fits every candidate structure to every subject, then recommends one structure for the whole study and says which parameters need between-subject variability.",
+    profile: "Ranks the candidate structures for the single subject chosen below. Useful for looking at one odd profile.",
+    initial_estimates: "Skips the structure search: takes the non-compartmental results as anchors and refines them into starting values."
+  };
+  function updateModeHelp() {
+    modeHelp.textContent = MODE_HELP[modeSelect.value] || "";
+  }
+  modeSelect.addEventListener("change", updateModeHelp);
+  updateModeHelp();
 
-  function renderNamedValues(container, obj, emptyMessage) {
-    var rows = obj ? Object.keys(obj).map(function (key) { return { parameter: key, value: obj[key] }; }) : [];
-    var wrapper = document.createElement("div");
-    wrapper.className = "table-scroll";
-    container.appendChild(wrapper);
-    window.opncaTableRender.render(wrapper, rows, { emptyMessage: emptyMessage });
+  // A different dataset makes the last result meaningless: go back to the empty state.
+  function resetResults() {
+    lastResult = null;
+    resultDiv.hidden = true;
+    emptyCard.hidden = false;
   }
 
-  function appendCodeSection(container, title, text) {
-    if (!text) {
-      return;
-    }
-    appendSection(container, title, function (body) {
-      var pre = document.createElement("pre");
-      pre.textContent = text;
-      body.appendChild(pre);
-    });
+  function tableTab(rows, empty) {
+    return function (body) {
+      var wrapper = document.createElement("div");
+      wrapper.className = "table-scroll";
+      body.appendChild(wrapper);
+      R.render(wrapper, rows, { emptyMessage: empty, maxRows: 200 });
+    };
   }
 
-  function appendNote(container, text) {
-    var note = document.createElement("p");
-    note.className = "muted fieldset-note";
-    note.textContent = text;
-    container.appendChild(note);
+  function namedValues(obj) {
+    return obj ? Object.keys(obj).map(function (key) { return { parameter: key, value: obj[key] }; }) : [];
+  }
+
+  function noteCard(text) {
+    var p = document.createElement("p");
+    p.className = "muted small";
+    p.textContent = text;
+    return p;
+  }
+
+  function codeBlocks(result) {
+    var ie = result.initial_estimates || {};
+    return [
+      { label: "NONMEM", text: ie.nonmem || result.nonmem_theta_block },
+      { label: "Monolix", text: ie.monolix || result.monolix_block },
+      { label: "Pumas", text: ie.pumas || result.pumas_block },
+      { label: "nlmixr2", text: ie.nlmixr2 || result.nlmixr2_block }
+    ];
+  }
+
+  function initialEstimatesTab(result) {
+    var blocks = codeBlocks(result);
+    return {
+      label: "Initial estimates",
+      build: function (body) {
+        if (!blocks.some(function (b) { return b.text; })) {
+          body.appendChild(noteCard("Initial-estimate blocks were not requested. Tick \u201cExport NONMEM/Monolix/Pumas/nlmixr2 blocks\u201d under Initial estimates and run again."));
+          return;
+        }
+        body.appendChild(noteCard("Starting values for a population model in the tool of your choice. Copy the block and paste it into your control file or script."));
+        R.codeTabs(body, blocks, { label: "Target software" });
+      }
+    };
   }
 
   function renderCohortChart(result) {
     var rows = result.candidate_support || [];
+    chartCard.hidden = rows.length === 0;
     if (rows.length === 0) {
-      chartDiv.innerHTML = "";
       return;
     }
-    var top = rows.slice(0, 10);
-    Plotly.newPlot(
-      chartDiv,
-      [
-        { x: top.map(function (r) { return r.structure; }), y: top.map(function (r) { return r.coverage; }), type: "bar", name: "Coverage" },
-        {
-          x: top.map(function (r) { return r.structure; }), y: top.map(function (r) { return r.mean_delta_gic; }),
-          type: "scatter", mode: "lines+markers", name: "Mean delta-GIC", yaxis: "y2",
-          line: { color: "#c0392b" }, marker: { color: "#c0392b" }
-        }
-      ],
+    var c = theme.colors();
+    var top = rows.slice(0, 8);
+    var names = top.map(function (r) { return r.structure; });
+    theme.draw(chartDiv, [
+      { x: names, y: top.map(function (r) { return r.coverage; }), type: "bar", name: "Coverage", marker: { color: c.accent } },
       {
-        xaxis: { title: "Candidate structure" },
-        yaxis: { title: "Coverage", range: [0, 1] },
-        yaxis2: { title: "Mean delta-GIC", overlaying: "y", side: "right" },
-        margin: { t: 20, b: 130 },
-        legend: { orientation: "h", y: 1.15 }
-      },
-      { responsive: true }
-    );
+        x: names, y: top.map(function (r) { return r.mean_delta_gic; }),
+        type: "scatter", mode: "lines+markers", name: "Mean delta-GIC", yaxis: "y2",
+        line: { color: c.danger }, marker: { color: c.danger }
+      }
+    ], theme.layout({
+      xaxis: { title: "Candidate structure" },
+      yaxis: { title: "Coverage", range: [0, 1.05] },
+      yaxis2: { title: "Mean delta-GIC", overlaying: "y", side: "right", showgrid: false },
+      margin: { t: 50, r: 70, b: 170, l: 64 },
+      legend: { orientation: "h", x: 0, y: 1.14 }
+    }));
   }
 
   function renderProfileChart(result) {
+    chartCard.hidden = false;
+    var c = theme.colors();
     var observed = result.observed || [];
     var fitted = result.fitted_curve || [];
-    Plotly.newPlot(
-      chartDiv,
-      [
-        {
-          x: observed.map(function (r) { return r.time; }),
-          y: observed.map(function (r) { return r.concentration; }),
-          mode: "markers", name: "Observed", marker: { size: 9 }
-        },
-        {
-          x: fitted.map(function (r) { return r.time; }),
-          y: fitted.map(function (r) { return r.concentration; }),
-          mode: "lines", name: "Fitted (" + (result.recommended_structure || "recommended") + ")"
-        }
-      ],
-      { xaxis: { title: "Time" }, yaxis: { title: "Concentration" }, margin: { t: 20 } },
-      { responsive: true }
-    );
+    theme.draw(chartDiv, [
+      { x: fitted.map(function (r) { return r.time; }), y: fitted.map(function (r) { return r.concentration; }),
+        mode: "lines", name: "Fitted (" + (result.recommended_structure || "recommended") + ")", line: { color: c.accent, width: 2.5 } },
+      { x: observed.map(function (r) { return r.time; }), y: observed.map(function (r) { return r.concentration; }),
+        mode: "markers", name: "Observed", marker: { color: c.fg, size: 8 } }
+    ], theme.layout({ xaxis: { title: "Time" }, yaxis: { title: "Concentration" } }));
+  }
+
+  function summaryStats(result) {
+    summaryDiv.innerHTML = "";
+    var card = document.createElement("div");
+    card.className = "card";
+    var pairs;
+    if (result.mode === "cohort") {
+      var winners = result.subject_winners || [];
+      pairs = [
+        { label: "Recommended structure", value: String(result.recommended_structure || "none") },
+        { label: "Subjects", value: String(winners.length) },
+        { label: "Candidates compared", value: String((result.candidate_support || []).length) }
+      ];
+    } else if (result.mode === "profile") {
+      pairs = [
+        { label: "Subject", value: String(result.profile_id || "") },
+        { label: "Best structure", value: String(result.recommended_structure || "none") },
+        { label: "Candidates ranked", value: String((result.ranked_candidates || []).length) }
+      ];
+    } else {
+      pairs = [
+        { label: "Anchors", value: String(Object.keys(result.nca_anchors || {}).length) },
+        { label: "Refined parameters", value: String((result.refined_parameters || []).length) }
+      ];
+    }
+    R.stats(card, pairs);
+    summaryDiv.appendChild(card);
   }
 
   function renderFimResult(result) {
+    lastResult = result;
     tablesDiv.innerHTML = "";
     chartDiv.innerHTML = "";
-
+    emptyCard.hidden = true;
+    resultDiv.hidden = false;
+    summaryStats(result);
+    var items;
     if (result.mode === "cohort") {
+      items = [
+        { label: "Candidate support", count: (result.candidate_support || []).length, build: tableTab(result.candidate_support, "No candidates.") },
+        {
+          label: "Cohort parameters", count: (result.cohort_parameters || []).length,
+          build: function (body) {
+            body.appendChild(noteCard("Typical values and between-subject-variability recommendations for the recommended structure: " + result.recommended_structure));
+            tableTab(result.cohort_parameters, "No parameters.")(body);
+          }
+        },
+        { label: "Subject winners", count: (result.subject_winners || []).length, build: tableTab(result.subject_winners, "No subjects.") }
+      ];
       renderCohortChart(result);
-      appendTableSection(tablesDiv, "Candidate support", result.candidate_support, "No candidates.");
-      appendSection(tablesDiv, "Cohort parameters", function (body) {
-        appendNote(body, "Typical values and IIV recommendations for the recommended cohort structure: " + result.recommended_structure);
-        var wrapper = document.createElement("div");
-        wrapper.className = "table-scroll";
-        body.appendChild(wrapper);
-        window.opncaTableRender.render(wrapper, result.cohort_parameters, { emptyMessage: "No parameters." });
-      });
-      appendTableSection(tablesDiv, "Subject winners", result.subject_winners, "No subjects.");
-      if (result.initial_estimates) {
-        appendCodeSection(tablesDiv, "NONMEM", result.initial_estimates.nonmem);
-        appendCodeSection(tablesDiv, "Monolix", result.initial_estimates.monolix);
-        appendCodeSection(tablesDiv, "Pumas", result.initial_estimates.pumas);
-        appendCodeSection(tablesDiv, "nlmixr2", result.initial_estimates.nlmixr2);
-      }
     } else if (result.mode === "profile") {
+      items = [
+        { label: "Ranked candidates", count: (result.ranked_candidates || []).length, build: tableTab(result.ranked_candidates, "No candidates.") },
+        { label: "Parameter estimates", count: (result.parameter_estimates || []).length, build: tableTab(result.parameter_estimates, "No parameters.") }
+      ];
       renderProfileChart(result);
-      appendTableSection(tablesDiv, "Ranked candidates", result.ranked_candidates, "No candidates.");
-      appendTableSection(tablesDiv, "Parameter estimates", result.parameter_estimates, "No parameters.");
     } else {
-      appendSection(tablesDiv, "NCA anchors", function (body) {
-        renderNamedValues(body, result.nca_anchors, "No anchors.");
-      });
-      appendTableSection(tablesDiv, "Refined parameters", result.refined_parameters, "No parameters.");
-      appendCodeSection(tablesDiv, "NONMEM", result.nonmem_theta_block);
-      appendCodeSection(tablesDiv, "Monolix", result.monolix_block);
-      appendCodeSection(tablesDiv, "Pumas", result.pumas_block);
-      appendCodeSection(tablesDiv, "nlmixr2", result.nlmixr2_block);
+      chartCard.hidden = true;
+      items = [
+        { label: "NCA anchors", build: tableTab(namedValues(result.nca_anchors), "No anchors.") },
+        { label: "Refined parameters", count: (result.refined_parameters || []).length, build: tableTab(result.refined_parameters, "No parameters.") }
+      ];
     }
-
-    if (tablesDiv.children.length === 0 && !chartDiv.hasChildNodes()) {
-      tablesDiv.innerHTML = '<p class="muted">No results to show.</p>';
-    }
+    items.push(initialEstimatesTab(result));
+    R.tabs(tablesDiv, items, { label: "FIM results" });
   }
 
   async function runFimAnalysis(busyTarget) {
     var config = buildConfig();
-    var submitButton = form.querySelector('button[type="submit"]');
-    var busyButton = busyTarget || submitButton;
+    var busyButton = busyTarget || runButton;
     try {
       window.opncaSetBusy(busyButton, true);
       window.opncaSetStatus("Running FIM analysis...");
@@ -347,6 +399,13 @@
       window.opncaSetBusy(busyButton, false);
     }
   }
+
+  document.addEventListener("opnca:theme", function () {
+    if (!resultDiv.hidden && chartDiv.data && !document.getElementById("panel-fim").hidden) {
+      // Redraw with the new colours by re-rendering the last result.
+      if (lastResult) { renderFimResult(lastResult); }
+    }
+  });
 
   form.addEventListener("submit", function (event) {
     event.preventDefault();

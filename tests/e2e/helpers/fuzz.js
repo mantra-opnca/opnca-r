@@ -370,8 +370,58 @@ const ACTIONS = [
   // Advanced views (only the fast one runs by default)
   { name: "outliers-run", weight: 1, run: async ({ page }) => {
       await navTo(page, "outliers");
-      await page.locator('#outliers-form button[type="submit"]').click();
+      await page.locator("#outliers-run").click();
       return "run outlier screen";
+  } },
+  { name: "outliers-tier", weight: 2, run: async ({ page, rng }) => {
+      await navTo(page, "outliers");
+      const name = rng.pick(["run_observation", "run_trajectory", "run_metric", "loto_sensitivity", "bias_sensitivity"]);
+      await page.locator('#outliers-form input[name="' + name + '"]').evaluate((el) => el.click());
+      return "toggle outlier tier " + name;
+  } },
+  { name: "outliers-apply", weight: 2, run: async ({ page, rng }) => {
+      await navTo(page, "outliers");
+      if (await page.locator("#outliers-result").isHidden()) { return null; }
+      const id = rng.pick(["#outliers-apply-observation", "#outliers-apply-trajectory", "#outliers-apply-metric", "#outliers-clear-exclusions"]);
+      if (!(await enabledVisible(page.locator(id)))) { return null; }
+      await page.locator(id).click();
+      return "outliers: " + id;
+  } },
+  { name: "outliers-tab", weight: 1, run: async ({ page, rng }) => {
+      await navTo(page, "outliers");
+      const tabs = page.locator("#outliers-tables [role=tab]:visible");
+      const n = await tabs.count();
+      if (n === 0) { return null; }
+      await tabs.nth(Math.floor(rng.float() * n)).click();
+      return "outliers tab";
+  } },
+  { name: "morphometry-run", weight: 1, run: async ({ page }) => {
+      await navTo(page, "morphometry");
+      await page.locator("#morphometry-run").click();
+      return "run morphometry";
+  } },
+  { name: "morphometry-subject", weight: 1, run: async ({ page, rng }) => {
+      await navTo(page, "morphometry");
+      const sel = page.locator("#morphometry-profile-selector select");
+      if (!(await sel.isVisible())) { return null; }
+      const n = await sel.locator("option").count();
+      await sel.selectOption({ index: Math.floor(rng.float() * n) });
+      return "morphometry subject";
+  } },
+  { name: "fim-mode-run", weight: 1, run: async ({ page, rng }) => {
+      await navTo(page, "fim");
+      // Starting values are quick; the structure search is left to the workflow spec.
+      await page.locator("#fim-mode-select").selectOption("initial_estimates");
+      if (rng.float() < 0.7) { await page.locator("#fim-run").click(); return "run FIM (initial estimates)"; }
+      return "FIM mode initial_estimates";
+  } },
+  { name: "fim-tab", weight: 1, run: async ({ page, rng }) => {
+      await navTo(page, "fim");
+      const tabs = page.locator("#fim-tables > [role=tablist] [role=tab]:visible, #fim-tables > .tab-strip [role=tab]:visible");
+      const n = await tabs.count();
+      if (n === 0) { return null; }
+      await tabs.nth(Math.floor(rng.float() * n)).click();
+      return "fim tab";
   } }
 ];
 

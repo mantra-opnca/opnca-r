@@ -56,7 +56,8 @@ window.opncaTableRender = (function () {
             escapeHtml(c) + '">' + escapeHtml(c) + indicator + "</th>";
         })
         .join("");
-      var body = data
+      var shown = opts.maxRows && data.length > opts.maxRows ? data.slice(0, opts.maxRows) : data;
+      var body = shown
         .map(function (row) {
           return "<tr>" + columns.map(function (c) {
             var cls = isNumeric(row[c]) ? ' class="cell-numeric"' : "";
@@ -64,7 +65,11 @@ window.opncaTableRender = (function () {
           }).join("") + "</tr>";
         })
         .join("");
-      container.innerHTML = "<table><thead><tr>" + head + "</tr></thead><tbody>" + body + "</tbody></table>";
+      container.innerHTML = "<table><thead><tr>" + head + "</tr></thead><tbody>" + body + "</tbody></table>" +
+        (shown.length < data.length
+          ? '<p class="muted small table-cap">Showing the first ' + shown.length + " of " + data.length +
+            " rows (sort a column to bring others up).</p>"
+          : "");
 
       container.querySelectorAll("th[data-column]").forEach(function (th) {
         function toggleSort() {
@@ -117,5 +122,96 @@ window.opncaTableRender = (function () {
     });
   }
 
-  return { render: render, escapeHtml: escapeHtml, renderSection: renderSection, renderTableSection: renderTableSection };
+  // An accessible tab set: [{label, count?, build(body)}]. Panels are built
+  // lazily on first view so a long table is not laid out until it is wanted.
+  var tabSeq = 0;
+  function tabs(container, items, options) {
+    var opts = options || {};
+    var id = "tabs" + (tabSeq += 1);
+    var bar = document.createElement("div");
+    bar.className = "tab-strip";
+    bar.setAttribute("role", "tablist");
+    if (opts.label) { bar.setAttribute("aria-label", opts.label); }
+    var panels = [];
+    var buttons = [];
+    function select(index, focus) {
+      buttons.forEach(function (b, i) {
+        b.setAttribute("aria-selected", String(i === index));
+        b.tabIndex = i === index ? 0 : -1;
+        panels[i].hidden = i !== index;
+      });
+      if (!panels[index].built) {
+        panels[index].built = true;
+        items[index].build(panels[index]);
+      }
+      if (focus) { buttons[index].focus(); }
+    }
+    items.forEach(function (item, i) {
+      var button = document.createElement("button");
+      button.type = "button";
+      button.setAttribute("role", "tab");
+      button.id = id + "-tab-" + i;
+      button.setAttribute("aria-controls", id + "-panel-" + i);
+      button.textContent = item.label;
+      if (item.count !== undefined && item.count !== null) {
+        var badge = document.createElement("span");
+        badge.className = "tab-count";
+        badge.textContent = String(item.count);
+        button.appendChild(badge);
+      }
+      button.addEventListener("click", function () { select(i, false); });
+      button.addEventListener("keydown", function (event) {
+        var next = event.key === "ArrowRight" ? (i + 1) % items.length : event.key === "ArrowLeft" ? (i + items.length - 1) % items.length : -1;
+        if (next >= 0) { event.preventDefault(); select(next, true); }
+      });
+      bar.appendChild(button);
+      buttons.push(button);
+      var panel = document.createElement("div");
+      panel.setAttribute("role", "tabpanel");
+      panel.id = id + "-panel-" + i;
+      panel.setAttribute("aria-labelledby", button.id);
+      panel.className = "tab-body";
+      panel.hidden = true;
+      panels.push(panel);
+    });
+    container.appendChild(bar);
+    panels.forEach(function (p) { container.appendChild(p); });
+    if (items.length) { select(Math.min(opts.selected || 0, items.length - 1), false); }
+    return { select: select };
+  }
+
+  // A row of small labelled figures ("Subjects 6", "Flagged 2").
+  function stats(container, pairs) {
+    var dl = document.createElement("dl");
+    dl.className = "stats";
+    pairs.forEach(function (pair) {
+      var wrap = document.createElement("div");
+      wrap.className = "stat" + (pair.tone ? " stat-" + pair.tone : "");
+      var dt = document.createElement("dt");
+      dt.textContent = pair.label;
+      var dd = document.createElement("dd");
+      dd.textContent = pair.value;
+      wrap.appendChild(dt);
+      wrap.appendChild(dd);
+      dl.appendChild(wrap);
+    });
+    container.appendChild(dl);
+    return dl;
+  }
+
+  // Code shown as tabs (NONMEM / Monolix / ...), each highlighted with a Copy button.
+  function codeTabs(container, blocks, options) {
+    var present = blocks.filter(function (b) { return b.text; });
+    if (present.length === 0) { return null; }
+    return tabs(container, present.map(function (b) {
+      return {
+        label: b.label,
+        build: function (body) {
+          window.opncaCode.block(body, { label: b.language || b.label }).set(b.text);
+        }
+      };
+    }), options);
+  }
+
+  return { tabs: tabs, stats: stats, codeTabs: codeTabs, render: render, escapeHtml: escapeHtml, renderSection: renderSection, renderTableSection: renderTableSection };
 })();

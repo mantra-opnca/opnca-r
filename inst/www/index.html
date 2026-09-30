@@ -455,10 +455,15 @@
   </section>
 
   <section id="panel-morphometry" class="tab-panel" hidden>
-    <h2 tabindex="-1">Cohort morphometry</h2>
-    <form id="morphometry-form" class="column-form">
+    <h2 tabindex="-1">Morphometry</h2>
+    <p class="lede">Reconstructs every subject's concentration curve with an uncertainty band, and finds the
+      features the cohort shares (a second peak, a shoulder, a spike). Use it to see what the profiles have in
+      common before, or instead of, fitting a model. The defaults suit most data.</p>
+    <div class="an-layout">
+      <form id="morphometry-form" class="column-form an-form">
+        <details class="an-columns">
+          <summary>Columns <span class="muted small">- mapped on the Data view</span></summary>
       <fieldset>
-        <legend>Columns</legend>
         <label>Subject ID <select name="id" data-role="id"></select></label>
         <label>Time <select name="time" data-role="time"></select></label>
         <label>Concentration <select name="concentration" data-role="concentration"></select></label>
@@ -466,7 +471,6 @@
         <label>Route <select name="route" data-role="route"></select></label>
       </fieldset>
       <fieldset>
-        <legend>Optional columns</legend>
         <label>Nominal time <select name="nominal_time" data-role="nominal_time"><option value="">(none)</option></select></label>
         <label>Infusion duration <select name="infusion_duration" data-role="infusion_duration"><option value="">(none)</option></select></label>
         <label>LLOQ <select name="lloq" data-role="lloq"><option value="">(none)</option></select></label>
@@ -474,40 +478,83 @@
         <label>Missing <select name="missing" data-role="missing"><option value="">(none)</option></select></label>
         <label>Excluded <select name="excluded" data-role="excluded"><option value="">(none)</option></select></label>
       </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>Assay &amp; smoothing prior <span class="muted small">- how much to trust the assay versus the smoothness prior</span></summary>
       <fieldset>
-        <legend>Assay &amp; smoothing prior</legend>
         <label>Assay CV <input type="number" step="any" min="0" name="assay_cv" value="0.10" /></label>
         <label>Base smoothing penalty <input type="number" step="any" min="0" name="base_smoothing_penalty" value="16.0" /></label>
         <label>Prior smoothing scale <input type="number" step="any" min="0" name="prior_smoothing_scale" value="0.10" /></label>
         <label>Correlation length scale <input type="number" step="any" min="0" name="correlation_length_scale" value="0.20" /></label>
         <label>BLQ penalty weight <input type="number" step="any" min="0" name="blq_penalty_weight" value="1.0" /></label>
       </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>Cohort feature detection <span class="muted small">- when a bump or spike counts as shared by the cohort</span></summary>
       <fieldset>
-        <legend>Cohort feature detection</legend>
         <label>Cohort feature relaxation <input type="number" step="any" min="0" max="1" name="cohort_feature_relaxation" value="0.85" /></label>
         <label>Cohort evidence threshold <input type="number" step="any" min="0" name="cohort_evidence_threshold" value="0.20" /></label>
         <label>Spike Z-score threshold <input type="number" step="any" min="0" name="spike_z_threshold" value="3.5" /></label>
       </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>MCMC &amp; output <span class="muted small">- sampling of the posterior and of the output curve</span></summary>
       <fieldset>
-        <legend>MCMC &amp; output</legend>
         <label>MCMC step size <input type="number" step="any" min="0" name="mcmc_step_size" value="0.12" /></label>
         <label>MCMC draws <input type="number" step="1" min="1" name="mcmc_draws" value="20" /></label>
         <label>Dense points <input type="number" step="1" min="2" name="dense_points" value="100" /></label>
       </fieldset>
-      <pre id="morphometry-code-output" aria-live="polite"></pre>
-      <button type="button" id="morphometry-code-copy">Copy to clipboard</button>
-      <button type="submit">Run morphometry</button>
-    </form>
-    <div id="morphometry-profile-selector" class="profile-selector-mount" hidden></div>
-    <div id="morphometry-chart"></div>
-    <div id="morphometry-tables"></div>
+        </details>
+      </form>
+      <aside class="an-side">
+        <div class="card">
+          <h3>Run</h3>
+          <button type="submit" form="morphometry-form" id="morphometry-run">Run morphometry</button>
+          <p class="muted small">Calls <code>opnca_morphometry()</code> once. It can take a few seconds.</p>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h3>R code</h3>
+            <button type="button" id="morphometry-code-copy" class="ghost">Copy</button>
+          </div>
+          <pre id="morphometry-code-output" aria-live="polite"></pre>
+        </div>
+      </aside>
+    </div>
+    <div id="morphometry-empty" class="card empty-hint">
+      <h3>No curves yet</h3>
+      <p>Run morphometry to see each subject's reconstructed curve, the cohort features and every subject's exposure.</p>
+    </div>
+    <div id="morphometry-result" hidden>
+      <div id="morphometry-summary"></div>
+      <div class="card">
+        <div id="morphometry-profile-selector" class="profile-selector-mount" hidden></div>
+        <div id="morphometry-chart" class="rs-chart"></div>
+      </div>
+      <div id="morphometry-tables" class="card"></div>
+    </div>
   </section>
 
   <section id="panel-fim" class="tab-panel" hidden>
-    <h2 tabindex="-1">FIM compartmental analysis</h2>
-    <form id="fim-form" class="column-form">
+    <h2 tabindex="-1">FIM</h2>
+    <p class="lede">Ranks candidate compartmental structures for your data by the Fisher information they carry, and
+      turns the winner into starting values for NONMEM, Monolix, Pumas or nlmixr2. Choose what to look at,
+      then run.</p>
+    <div class="an-layout">
+      <form id="fim-form" class="column-form an-form">
+        <div class="card fim-mode">
+          <label for="fim-mode-select"><strong>What do you want?</strong></label>
+          <select name="mode" id="fim-mode-select">
+            <option value="cohort">cohort - a structure for the whole study</option>
+            <option value="profile">profile - rank structures for one subject</option>
+            <option value="initial_estimates">initial_estimates - starting values from NCA</option>
+          </select>
+          <p id="fim-mode-help" class="muted small"></p>
+          <div id="fim-profile-selector" class="profile-selector-mount" hidden></div>
+        </div>
+        <details class="an-columns">
+          <summary>Columns <span class="muted small">- mapped on the Data view</span></summary>
       <fieldset>
-        <legend>Columns</legend>
         <label>Subject ID <select name="id" data-role="id"></select></label>
         <label>Time <select name="time" data-role="time"></select></label>
         <label>Concentration <select name="concentration" data-role="concentration"></select></label>
@@ -515,14 +562,15 @@
         <label>Route <select name="route" data-role="route"></select></label>
       </fieldset>
       <fieldset>
-        <legend>Optional columns</legend>
         <label>Infusion duration <select name="infusion_duration" data-role="infusion_duration"><option value="">(none)</option></select></label>
         <label>LLOQ <select name="lloq" data-role="lloq"><option value="">(none)</option></select></label>
         <label>Excluded <select name="excluded_col" data-role="excluded"><option value="">(none)</option></select></label>
         <p class="muted fieldset-note">opnca_fim() has no native excluded-observation concept; when set, excluded rows are dropped from the data before fitting.</p>
       </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>Residual error model <span class="muted small">- how residual scatter is modelled</span></summary>
       <fieldset>
-        <legend>Residual error model</legend>
         <label>Error model
           <select name="error_model">
             <option value="lognormal">lognormal</option>
@@ -536,14 +584,18 @@
         <label>Sigma, proportional <input type="number" step="any" min="0" name="sigma_prop" value="0.0" /></label>
         <p class="muted fieldset-note">Sigma applies under <code>lognormal</code>; the additive/proportional sigmas apply under <code>additive</code>/<code>proportional</code>/<code>combined</code>.</p>
       </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>Candidate search <span class="muted small">- limit the candidates or the optimiser</span></summary>
       <fieldset>
-        <legend>Candidate search</legend>
         <label>Target model (optional) <input type="text" name="target_model" placeholder="(search all candidates)" /></label>
         <label>Max iterations <input type="number" step="1" min="1" name="max_iterations" value="25" /></label>
         <label>Tolerance <input type="number" step="any" min="0" name="tolerance" value="0.0001" /></label>
       </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>Cohort IIV screening (<code>cohort</code> mode) <span class="muted small">- only used in cohort mode</span></summary>
       <fieldset>
-        <legend>Cohort IIV screening (<code>cohort</code> mode)</legend>
         <label>Min. cohort coverage <input type="number" step="any" min="0" max="1" name="min_coverage" value="0.80" /></label>
         <label>Delta-GIC margin <input type="number" step="any" min="0" name="delta_gic" value="2.0" /></label>
         <label>Min. subjects for IIV <input type="number" step="1" min="1" name="iiv_min_subjects" value="6" /></label>
@@ -551,45 +603,52 @@
         <label>Min. I&sup2; % for IIV <input type="number" step="any" min="0" max="100" name="iiv_min_i_squared" value="25.0" /></label>
         <label>Min. practical CV % for IIV <input type="number" step="any" min="0" name="iiv_min_variability" value="10.0" /></label>
       </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>Initial estimates <span class="muted small">- model-code blocks for other tools</span></summary>
       <fieldset>
-        <legend>Initial estimates</legend>
         <label><input type="checkbox" name="export_ie" checked /> Export NONMEM/Monolix/Pumas/nlmixr2 blocks</label>
       </fieldset>
-      <fieldset>
-        <legend>Mode</legend>
-        <label>
-          <select name="mode" id="fim-mode-select">
-            <option value="cohort">cohort</option>
-            <option value="profile">profile</option>
-            <option value="initial_estimates">initial_estimates</option>
-          </select>
-        </label>
-      </fieldset>
-      <div id="fim-profile-selector" class="profile-selector-mount" hidden></div>
-      <pre id="fim-code-output" aria-live="polite"></pre>
-      <button type="button" id="fim-code-copy">Copy to clipboard</button>
-      <button type="submit">Run FIM analysis</button>
-    </form>
-    <div id="fim-chart"></div>
-    <div id="fim-tables"></div>
+        </details>
+      </form>
+      <aside class="an-side">
+        <div class="card">
+          <h3>Run</h3>
+          <button type="submit" form="fim-form" id="fim-run">Run FIM analysis</button>
+          <p class="muted small">Calls <code>opnca_fim()</code> once with these options.</p>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h3>R code</h3>
+            <button type="button" id="fim-code-copy" class="ghost">Copy</button>
+          </div>
+          <pre id="fim-code-output" aria-live="polite"></pre>
+        </div>
+      </aside>
+    </div>
+    <div id="fim-empty" class="card empty-hint">
+      <h3>No analysis yet</h3>
+      <p>Run FIM to see which compartmental structures your data supports and to get starting values for a population model.</p>
+    </div>
+    <div id="fim-result" hidden>
+      <div id="fim-summary"></div>
+      <div class="card" id="fim-chart-card"><div id="fim-chart" class="rs-chart"></div></div>
+      <div id="fim-tables" class="card"></div>
+    </div>
   </section>
 
   <section id="panel-outliers" class="tab-panel" hidden>
-    <h2 tabindex="-1">Outlier screening</h2>
-    <p class="callout"><strong>Screening only flags.</strong> Nothing is excluded until you press one of the
-      "Exclude ..." buttons below. Exclusions - whether applied from here (by rule) or by hand on the Profiles view -
-      are drawn struck out, left out of the connecting lines and every fit, and passed to the analysis; they are
-      recorded with their source so you can review and restore them.</p>
-    <p>Runs <code>screen_outliers()</code>. Each tier below can be switched
-      off independently - e.g. a small cohort that can't support Tier 2's
-      3-profile minimum can still run Tier 1/3 screening alone rather than
-      erroring - and the settings each tier actually reads are grouped with
-      it (some, like the point-rule thresholds, are read by more than one
-      tier, so they're called out as shared rather than nested under just
-      one).</p>
-    <form id="outliers-form" class="column-form">
+    <h2 tabindex="-1">Outliers</h2>
+    <p class="lede">Looks for observations, whole profiles and parameter values that stand apart from the rest of
+      the cohort, in five tiers that you can switch on and off. <strong>Screening only flags.</strong> Nothing is
+      excluded until you press an <em>Exclude</em> button below. Exclusions, whether from here or made by hand on
+      the Profiles view, are drawn struck out, left out of lines and fits, and passed to the analysis with their
+      source so you can review and restore them.</p>
+    <div class="an-layout">
+      <form id="outliers-form" class="column-form an-form">
+        <details class="an-columns">
+          <summary>Columns <span class="muted small">- mapped on the Data view</span></summary>
       <fieldset>
-        <legend>Columns</legend>
         <label>Subject ID <select name="id" data-role="id"></select></label>
         <label>Time <select name="time" data-role="time"></select></label>
         <label>Concentration <select name="concentration" data-role="concentration"></select></label>
@@ -597,22 +656,23 @@
         <label>Route <select name="route" data-role="route"></select></label>
       </fieldset>
       <fieldset>
-        <legend>BLQ / missing / excluded (optional)</legend>
         <label>LLOQ <select name="lloq_col" data-role="lloq"><option value="">(none)</option></select></label>
         <label>BLQ <select name="blq_col" data-role="blq"><option value="">(none)</option></select></label>
         <label>Missing <select name="missing_col" data-role="missing"><option value="">(none)</option></select></label>
         <label>Excluded <select name="excluded_col" data-role="excluded"><option value="">(none)</option></select></label>
       </fieldset>
+        </details>
+        <div class="card ol-tiers-pick">
+          <h3>Tiers to run</h3>
+          <label><input type="checkbox" name="run_observation" checked /> <span><strong>1 · Points</strong> <span class="muted small">single observations that break a rule (z-score, MAD, IQR, Dixon, Grubbs, curvature)</span></span></label>
+          <label><input type="checkbox" name="run_trajectory" checked /> <span><strong>2 · Profiles</strong> <span class="muted small">whole profiles whose shape differs from the cohort (needs 3 or more profiles)</span></span></label>
+          <label><input type="checkbox" name="run_metric" checked /> <span><strong>3 · Parameters</strong> <span class="muted small">scalar values such as Cmax or AUClast that are extreme</span></span></label>
+          <label><input type="checkbox" name="loto_sensitivity" checked /> <span><strong>4 · Leave one time out</strong> <span class="muted small">how much each sample point moves the result</span></span></label>
+          <label><input type="checkbox" name="bias_sensitivity" checked /> <span><strong>5 · Cohort bias</strong> <span class="muted small">how much each profile moves the cohort mean</span></span></label>
+        </div>
+        <details class="an-group">
+          <summary>Point-rule thresholds (Tiers 1 &amp; 3) <span class="muted small">- which rules flag a point</span></summary>
       <fieldset>
-        <legend>Tiers to run</legend>
-        <label><input type="checkbox" name="run_observation" checked /> Tier 1 - Observation-level point rules</label>
-        <label><input type="checkbox" name="run_trajectory" checked /> Tier 2 - Trajectory-level (whole-profile)</label>
-        <label><input type="checkbox" name="run_metric" checked /> Tier 3 - Scalar metric outliers</label>
-        <label><input type="checkbox" name="loto_sensitivity" checked /> Tier 4 - LOTO (leave-one-time-out) sensitivity</label>
-        <label><input type="checkbox" name="bias_sensitivity" checked /> Tier 5 - Cohort mean bias sensitivity</label>
-      </fieldset>
-      <fieldset>
-        <legend>Point-rule thresholds (Tiers 1 &amp; 3)</legend>
         <label>Scale
           <select name="scale">
             <option value="identity">identity</option>
@@ -627,19 +687,21 @@
         <label>Max curvature (KineticCurvature) <input type="number" step="any" min="0" name="max_curvature" value="50.0" placeholder="(disabled)" /></label>
         <p class="muted fieldset-note">Clear any threshold to disable just that one rule everywhere it's used, rather than a whole tier. Scale also applies to Tier 2.</p>
       </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>Trajectory tuning (Tier 2 only) <span class="muted small">- shape comparison across profiles</span></summary>
       <fieldset class="tier-fieldset" data-tier-toggle="run_trajectory">
-        <legend>Trajectory tuning (Tier 2 only)</legend>
         <label>Trajectory quantile <input type="number" step="any" min="0" max="1" name="trajectory_quantile" value="0.90" /></label>
         <p class="muted fieldset-note">Regularized Mahalanobis distance across whole profiles; requires at least 3 profiles.</p>
       </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>Parameters and engine <span class="muted small">- used by tiers 3, 4 and 5</span></summary>
       <fieldset>
-        <legend>Metrics (Tiers 3, 4 &amp; 5)</legend>
         <label><input type="checkbox" name="metric_auclast" value="auclast" checked /> AUClast</label>
         <label><input type="checkbox" name="metric_cmax" value="cmax" checked /> Cmax</label>
         <label><input type="checkbox" name="metric_tmax" value="tmax" /> Tmax</label>
-      </fieldset>
-      <fieldset>
-        <legend>Engine</legend>
+            
         <label>Engine
           <select name="engine">
             <option value="tensor">tensor</option>
@@ -647,26 +709,66 @@
           </select>
         </label>
       </fieldset>
-      <pre id="outliers-code-output" aria-live="polite"></pre>
-      <button type="button" id="outliers-code-copy">Copy to clipboard</button>
-      <button type="submit">Screen for outliers</button>
-    </form>
-    <div id="outliers-summary" class="muted"></div>
-    <div id="outliers-apply-section" hidden>
-      <h3>Apply to dataset</h3>
-      <p class="muted">Marks flagged rows in a shared <code>OPNCA_EXCLUDED</code> column on the
-        loaded dataset, which the NCA, Morphometry, and FIM tabs' own "Excluded" column picker
-        already auto-selects - so a screening result here can actually change what those tabs compute,
-        not just be read on its own.</p>
-      <button type="button" id="outliers-apply-observation">Exclude Tier 1 triggers</button>
-      <button type="button" id="outliers-apply-trajectory">Exclude Tier 2 flagged profiles</button>
-      <button type="button" id="outliers-apply-metric">Exclude Tier 3 flagged profiles</button>
-      <button type="button" id="outliers-clear-exclusions">Restore all exclusions (rule-based and manual)</button>
-      <div id="outliers-apply-status" class="muted"></div>
+        </details>
+      </form>
+      <aside class="an-side">
+        <div class="card">
+          <h3>Run</h3>
+          <button type="submit" form="outliers-form" id="outliers-run">Screen for outliers</button>
+          <p class="muted small">Calls <code>screen_outliers()</code> once. Nothing in the data changes.</p>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h3>R code</h3>
+            <button type="button" id="outliers-code-copy" class="ghost">Copy</button>
+          </div>
+          <pre id="outliers-code-output" aria-live="polite"></pre>
+        </div>
+      </aside>
     </div>
-    <div id="outliers-profile-selector" class="profile-selector-mount" hidden></div>
-    <div id="outliers-chart"></div>
-    <div id="outliers-tables"></div>
+    <div id="outliers-empty" class="card empty-hint">
+      <h3>Nothing screened yet</h3>
+      <p>Run the screening to see what stands out. The five tiers give you counts first, then the detail behind each one.</p>
+    </div>
+    <div id="outliers-result" hidden>
+      <div class="ol-tiers">
+        <div class="card ol-tier" id="ol-tier-1">
+          <h3>1 · Points</h3>
+          <p class="ol-count"><strong id="ol-count-1">0</strong> <span>points flagged</span></p>
+          <button type="button" id="outliers-apply-observation" class="ghost">Exclude these points</button>
+        </div>
+        <div class="card ol-tier" id="ol-tier-2">
+          <h3>2 · Profiles</h3>
+          <p class="ol-count"><strong id="ol-count-2">0</strong> <span>profiles flagged</span></p>
+          <button type="button" id="outliers-apply-trajectory" class="ghost">Exclude these profiles</button>
+        </div>
+        <div class="card ol-tier" id="ol-tier-3">
+          <h3>3 · Parameters</h3>
+          <p class="ol-count"><strong id="ol-count-3">0</strong> <span>profiles with an extreme value</span></p>
+          <button type="button" id="outliers-apply-metric" class="ghost">Exclude these profiles</button>
+        </div>
+        <div class="card ol-tier" id="ol-tier-4">
+          <h3>4 · Leave one time out</h3>
+          <p class="ol-count"><strong id="ol-count-4">0</strong> <span>influence rows</span></p>
+          <p class="muted small">Informational: no exclusion is suggested.</p>
+        </div>
+        <div class="card ol-tier" id="ol-tier-5">
+          <h3>5 · Cohort bias</h3>
+          <p class="ol-count"><strong id="ol-count-5">0</strong> <span>sensitivity rows</span></p>
+          <p class="muted small">Informational: no exclusion is suggested.</p>
+        </div>
+      </div>
+      <div id="outliers-apply-section" class="card ol-apply">
+        <div id="outliers-apply-status" aria-live="polite"></div>
+        <button type="button" id="outliers-clear-exclusions" class="ghost">Restore all exclusions</button>
+      </div>
+      <div class="card">
+        <div id="outliers-profile-selector" class="profile-selector-mount" hidden></div>
+        <div id="outliers-chart" class="rs-chart"></div>
+        <p class="muted small">Red crosses are Tier 1 triggers. Grey crosses are observations already excluded.</p>
+      </div>
+      <div id="outliers-tables" class="card"></div>
+    </div>
   </section>
 
         <noscript>This app needs JavaScript enabled to run.</noscript>
