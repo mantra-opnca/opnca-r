@@ -190,26 +190,214 @@
   engine <- body$engine %||% "tensor"
   blq_method <- body$blq_method %||% "conventional"
 
-  terminal_body <- body$terminal %||% list()
-  terminal_args <- .opnca_app_merge_args(.opnca_app_terminal_rule_defaults(), terminal_body)
-  for (key in c("min_adjusted_r2", "min_half_life_span", "max_auc_extrapolated_pct")) {
-    value <- terminal_body[[key]]
-    terminal_args[[key]] <- if (is.null(value) || (is.character(value) && !nzchar(value))) NULL else as.double(value)
-  }
-
   fit <- opnca(
     data,
     id = col_args$id, time = col_args$time, concentration = col_args$concentration,
     dose = col_args$dose, route = col_args$route,
     excluded = if (is.null(excluded_col) || !nzchar(excluded_col)) NULL else excluded_col,
     metrics = metrics, engine = engine, model = blq_model(blq_method),
-    terminal = do.call(terminal_rules, terminal_args)
+    terminal = .opnca_app_build_terminal_rules(body$terminal)
   )
   # `as.data.frame(fit)` carries ~40 provenance columns, most blank for an
   # ordinary observed-only result - the app's preview table shows just the
   # core columns, matching the CLI's own established display convention for
   # a quick-look table (docs/guide/01_getting_started.md).
   as.data.frame(fit)[, c("profile_id", "metric", "estimand", "value", "unit", "status")]
+}
+
+# Builds an opnca_terminal_rules object from the (possibly partial) JSON
+# `terminal` block the NCA and Profiles views send. The three optional numeric
+# filters have no meaningful default to merge against, so "absent" and
+# "blank" both mean NULL (filter off).
+.opnca_app_build_terminal_rules <- function(terminal_body) {
+  terminal_body <- terminal_body %||% list()
+  terminal_args <- .opnca_app_merge_args(.opnca_app_terminal_rule_defaults(), terminal_body)
+  for (key in c("min_adjusted_r2", "min_half_life_span", "max_auc_extrapolated_pct")) {
+    value <- terminal_body[[key]]
+    terminal_args[[key]] <- if (is.null(value) || (is.character(value) && !nzchar(value))) NULL else as.double(value)
+  }
+  do.call(terminal_rules, terminal_args)
+}
+
+# Why a candidate terminal window fails the user's rules, as a comma-joined
+# string ("" when it passes). Covers the rules that can be judged from one
+# candidate's own numbers; max_auc_extrapolated_pct needs the AUC and is left
+# to opnca() itself (a window it rejects simply shows as not selected).
+.opnca_app_candidate_rejections <- function(cand, terminal, t_last) {
+  vapply(seq_len(nrow(cand)), function(i) {
+    why <- character()
+    lz <- cand$lambda_z[i]
+    if (cand$n[i] < terminal$min_points) {
+      why <- c(why, "min_points")
+    }
+    if (isTRUE(terminal$require_positive_lambda) && !isTRUE(lz > 0)) {
+      why <- c(why, "require_positive_lambda")
+    }
+    if (!is.null(terminal$min_adjusted_r2) && isTRUE(cand$adjusted_r2[i] < terminal$min_adjusted_r2)) {
+      why <- c(why, "min_adjusted_r2")
+    }
+    if (!is.null(terminal$min_half_life_span) && isTRUE(lz > 0) && is.finite(t_last) &&
+      (t_last - cand$start_time[i]) * lz / log(2) < terminal$min_half_life_span) {
+      why <- c(why, "min_half_life_span")
+    }
+    paste(why, collapse = ", ")
+  }, character(1))
+}
+
+# One profile's terminal-phase picture. `results` is the long-format opnca()
+# result, `cand` the terminal_candidates() frontier (both for all profiles in
+# the call). Returns the compact summary the profile list needs, plus - when
+# `detail` - the observed points (flagged eligible / used in the fit), the
+# fitted line, and the candidate table.
+#
+# The engine's own result stays authoritative: the selected window is found
+# by matching the candidate whose lambda_z equals the one opnca() reported,
+# then re-checked (same number of points, same slope) before a line is
+# drawn. If the check fails the profile reports why and draws no line rather
+# than a wrong one - terminal_candidates() always comes from the reference
+# engine, so an engine or BLQ method that selects differently can disagree.
+.opnca_app_terminal_profile <- function(pid, times, conc, results, cand, terminal, detail) {
+  metric_row <- function(metric) {
+    rows <- results[results$profile_id == pid & results$metric == metric & results$estimand == "observed_only", , drop = FALSE]
+    if (nrow(rows) == 0L) NULL else rows[1L, , drop = FALSE]
+  }
+  metric_value <- function(metric) {
+    row <- metric_row(metric)
+    if (is.null(row) || !is.finite(row$value)) NA_real_ else as.double(row$value)
+  }
+
+  lambda_row <- metric_row("lambda_z")
+  status <- if (is.null(lambda_row)) "missing" else as.character(lambda_row$status)
+  lambda_z <- metric_value("lambda_z")
+
+  ord <- order(times)
+  times <- times[ord]
+  conc <- conc[ord]
+  eligible <- is.finite(times) & is.finite(conc) & conc > 0
+  if (isTRUE(terminal$exclude_tmax) && any(is.finite(conc))) {
+    tmax <- times[which.max(ifelse(is.finite(conc), conc, -Inf))]
+    eligible <- eligible & times > tmax
+  }
+  t_last <- if (any(eligible)) max(times[eligible]) else NA_real_
+
+  cp <- cand[cand$profile_id == pid, , drop = FALSE]
+  cp <- cp[order(cp$start_time), c("start_time", "n", "lambda_z", "r2", "adjusted_r2"), drop = FALSE]
+  cp$half_life <- log(2) / cp$lambda_z
+  cp$rejected_by <- .opnca_app_candidate_rejections(cp, terminal, t_last)
+
+  selected <- NULL
+  used <- rep(FALSE, length(times))
+  reason <- NULL
+  hit <- integer()
+  if (is.finite(lambda_z) && nrow(cp) > 0L) {
+    close <- which(abs(cp$lambda_z - lambda_z) <= 1e-6 * max(1, abs(lambda_z)))
+    if (length(close) > 0L) {
+      hit <- close[which.max(cp$n[close])]
+      used <- eligible & times >= cp$start_time[hit] - 1e-9
+      if (sum(used) == cp$n[hit]) {
+        x <- times[used]
+        y <- log(conc[used])
+        slope <- sum((x - mean(x)) * (y - mean(y))) / sum((x - mean(x))^2)
+        intercept <- mean(y) - slope * mean(x)
+        if (abs(-slope - lambda_z) <= 1e-4 * max(1, abs(lambda_z))) {
+          selected <- list(
+            start_time = cp$start_time[hit], end_time = max(x), n = cp$n[hit],
+            slope = slope, intercept = intercept,
+            r2 = cp$r2[hit], adjusted_r2 = cp$adjusted_r2[hit]
+          )
+        }
+      }
+      if (is.null(selected)) {
+        used <- rep(FALSE, length(times))
+        hit <- integer()
+        reason <- "The engine's selected window could not be reconstructed from the candidate table, so no line is drawn."
+      }
+    } else {
+      reason <- "The engine's selected window is not among the candidate windows, so no line is drawn."
+    }
+  } else if (nrow(cp) == 0L) {
+    reason <- "Not enough eligible positive concentrations to fit a terminal phase."
+  } else if (all(nzchar(cp$rejected_by))) {
+    reason <- paste0(
+      "Every candidate window was rejected by: ",
+      paste(unique(unlist(strsplit(cp$rejected_by, ", ", fixed = TRUE))), collapse = ", "), "."
+    )
+  } else {
+    reason <- paste0("No terminal phase was selected (opnca() reported status '", status, "').")
+  }
+  cp$selected <- seq_len(nrow(cp)) %in% hit
+
+  out <- list(
+    profile_id = pid,
+    status = status,
+    lambda_z = lambda_z,
+    half_life = metric_value("half_life"),
+    terminal_span = metric_value("terminal_span"),
+    pct_auc_extrapolated = metric_value("pct_auc_extrapolated"),
+    n = if (is.null(selected)) NULL else selected$n,
+    adjusted_r2 = if (is.null(selected)) NULL else selected$adjusted_r2,
+    start_time = if (is.null(selected)) NULL else selected$start_time,
+    reason = reason
+  )
+  if (detail) {
+    out$selected <- selected
+    out$points <- data.frame(time = times, concentration = conc, eligible = eligible, used = used)
+    out$candidates <- cp
+  }
+  out
+}
+
+# The terminal-phase picture for one profile (`profile_id` given: full detail)
+# or every profile (compact summaries). Rows flagged in the `excluded` column
+# are dropped first, so the diagnostic matches what an analysis that excludes
+# them would fit. Exactly one opnca() call plus one terminal_candidates()
+# call, whatever the number of profiles.
+.opnca_app_terminal_fit <- function(data, body) {
+  body <- body %||% list()
+
+  col_args <- .opnca_app_merge_args(.opnca_app_calculate_column_defaults(), body)
+  excluded_col <- body$excluded
+  if (!is.null(excluded_col) && !nzchar(excluded_col)) {
+    excluded_col <- NULL
+  }
+  missing_cols <- .opnca_app_missing_columns(data, c(unlist(col_args, use.names = FALSE), excluded_col))
+  if (length(missing_cols) > 0) {
+    stop(paste0("Column(s) not found in the loaded dataset: ", paste(missing_cols, collapse = ", ")), call. = FALSE)
+  }
+
+  if (!is.null(excluded_col)) {
+    data <- data[!(as.logical(data[[excluded_col]]) %in% TRUE), , drop = FALSE]
+  }
+  profile_id <- body$profile_id
+  detail <- !is.null(profile_id) && nzchar(profile_id)
+  if (detail) {
+    data <- data[as.character(data[[col_args$id]]) == profile_id, , drop = FALSE]
+    if (nrow(data) == 0L) {
+      stop(paste0("Profile '", profile_id, "' has no rows to fit."), call. = FALSE)
+    }
+  }
+
+  terminal <- .opnca_app_build_terminal_rules(body$terminal)
+  fit <- opnca(
+    data,
+    id = col_args$id, time = col_args$time, concentration = col_args$concentration,
+    dose = col_args$dose, route = col_args$route,
+    metrics = c("lambda_z", "half_life", "terminal_span", "pct_auc_extrapolated"),
+    engine = body$engine %||% "tensor",
+    model = blq_model(body$blq_method %||% "conventional"),
+    terminal = terminal
+  )
+  results <- as.data.frame(fit)
+  cand <- terminal_candidates(fit)
+
+  ids <- as.character(data[[col_args$id]])
+  times <- as.double(data[[col_args$time]])
+  conc <- as.double(data[[col_args$concentration]])
+  profiles <- lapply(unique(ids), function(pid) {
+    rows <- ids == pid
+    .opnca_app_terminal_profile(pid, times[rows], conc[rows], results, cand, terminal, detail)
+  })
+  list(profiles = profiles)
 }
 
 .opnca_app_fim_defaults <- function() {
@@ -500,6 +688,22 @@
   .opnca_ok_envelope(list(results = result))
 }
 
+.opnca_route_analysis_terminal <- function(request, response, body, port, dataset_env) {
+  .opnca_route_validate_host(request, port)
+  missing_dataset <- .opnca_app_require_dataset(dataset_env)
+  if (!is.null(missing_dataset)) {
+    response$status <- 404L
+    return(missing_dataset)
+  }
+
+  result <- tryCatch(.opnca_app_terminal_fit(dataset_env$data, body), error = function(e) e)
+  if (inherits(result, "error")) {
+    response$status <- if (grepl("^Column\\(s\\) not found", conditionMessage(result))) 400L else 422L
+    return(.opnca_error_envelope("TERMINAL_FAILED", conditionMessage(result)))
+  }
+  .opnca_ok_envelope(result)
+}
+
 .opnca_route_analysis_morphometry <- function(request, response, body, port, dataset_env) {
   .opnca_route_validate_host(request, port)
   missing_dataset <- .opnca_app_require_dataset(dataset_env)
@@ -678,6 +882,9 @@
     }) |>
     plumber2::api_post("/api/v1/analysis/calculate", function(request, response, body) {
       .opnca_route_analysis_calculate(request, response, body, port, dataset_env)
+    }) |>
+    plumber2::api_post("/api/v1/analysis/terminal", function(request, response, body) {
+      .opnca_route_analysis_terminal(request, response, body, port, dataset_env)
     }) |>
     plumber2::api_post("/api/v1/analysis/morphometry", function(request, response, body) {
       .opnca_route_analysis_morphometry(request, response, body, port, dataset_env)

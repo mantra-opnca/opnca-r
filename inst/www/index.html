@@ -92,27 +92,81 @@
           </div>
         </section>
 
-  <section id="panel-profiles" class="tab-panel" hidden>
-    <h2 tabindex="-1">Profiles</h2>
-    <form id="profiles-column-form" class="column-form">
-      <fieldset>
-        <legend>Columns</legend>
-        <label>Subject ID <select name="id" data-role="id"></select></label>
-        <label>Time <select name="time" data-role="time"></select></label>
-        <label>Concentration <select name="concentration" data-role="concentration"></select></label>
-        <label>Dose (optional) <select name="dose" data-role="dose"><option value="">(none)</option></select></label>
-        <label>Route (optional) <select name="route" data-role="route"><option value="">(none)</option></select></label>
-      </fieldset>
-      <button type="submit">Plot profiles</button>
-      <button type="button" id="profiles-log-toggle" aria-pressed="false">Log scale</button>
-      <button type="button" id="profiles-table-toggle" aria-pressed="false">View as table</button>
-    </form>
-    <div id="profiles-profile-selector" class="profile-selector-mount" hidden></div>
-    <div id="profiles-chart"></div>
-    <div id="profiles-table-wrapper" hidden>
-      <div id="profiles-table" class="table-scroll"></div>
-    </div>
-  </section>
+        <section id="panel-profiles" class="tab-panel" hidden>
+          <h2 tabindex="-1">Profiles</h2>
+          <p class="lede">Step through every subject and see the terminal phase opnca will use for its
+            half-life under the rules on the right. Change a rule and every profile is re-evaluated.</p>
+
+          <div id="pv-empty" class="card" hidden>
+            <h3>Map your columns first</h3>
+            <p>Choose the subject, time and concentration columns on the Data view.</p>
+            <button type="button" onclick="window.opncaShowView('data')">Go to Data</button>
+          </div>
+
+          <div id="pv-body">
+            <div id="pv-strip" class="pv-strip" aria-label="Profiles"></div>
+            <p id="pv-counts" class="muted small" aria-live="polite"></p>
+
+            <div class="pv-layout">
+              <div class="pv-main">
+                <div class="card">
+                  <div class="pv-toolbar">
+                    <div id="pv-selector" class="profile-selector-mount"></div>
+                    <div class="pv-toggles">
+                      <button type="button" id="pv-log" class="ghost" aria-pressed="false" title="Toggle log scale (L)">Log scale</button>
+                      <button type="button" id="pv-line" class="ghost" aria-pressed="true" title="Show the terminal regression line (T)">Terminal line</button>
+                    </div>
+                  </div>
+                  <div id="pv-chart" class="pv-chart"></div>
+                  <p class="muted small">Filled points are in the terminal regression; the dashed line is that
+                    regression. Shortcuts: &larr; &rarr; change profile, L log scale, T terminal line.</p>
+                </div>
+                <details><summary>Points</summary><div id="pv-points" class="table-scroll"></div></details>
+                <details><summary>Candidate terminal windows</summary>
+                  <p class="muted small">Every window of three or more points ending at the last eligible
+                    observation. A window is <em>rejected by</em> the rules listed; the ticked one is what the
+                    engine selected.</p>
+                  <div id="pv-candidates" class="table-scroll"></div>
+                </details>
+              </div>
+
+              <aside class="pv-side">
+                <div class="card" id="pv-summary"></div>
+                <div class="card">
+                  <div class="card-head">
+                    <h3>Terminal-phase rules</h3>
+                    <button type="button" id="pv-rules-reset" class="ghost">Reset</button>
+                  </div>
+                  <p class="muted small">The same rules as the Analyze view - changing them here changes the generated code.</p>
+                  <div id="pv-rules" class="rules-grid">
+                    <label>Minimum points
+                      <input type="number" step="1" min="2" data-rule="min_points" value="3" />
+                      <span class="hint">Fewest points a terminal regression may use.</span></label>
+                    <label class="check"><input type="checkbox" data-rule="exclude_tmax" /> Exclude Tmax and earlier
+                      <span class="hint">Only points after the peak are eligible.</span></label>
+                    <label class="check"><input type="checkbox" data-rule="require_positive_lambda" checked /> Require decaying slope
+                      <span class="hint">Reject windows where concentration rises.</span></label>
+                    <label>Adjusted R&sup2; tolerance
+                      <input type="number" step="any" data-rule="adjusted_r2_tolerance" value="0.0001" />
+                      <span class="hint">Windows this close to the best adjusted R&sup2; tie; the longer wins.</span></label>
+                    <label>Minimum adjusted R&sup2;
+                      <input type="number" step="any" data-rule="min_adjusted_r2" placeholder="(none)" />
+                      <span class="hint">Reject weaker fits outright.</span></label>
+                    <label>Minimum half-lives spanned
+                      <input type="number" step="any" data-rule="min_half_life_span" placeholder="(none)" />
+                      <span class="hint">Window must cover at least this many half-lives.</span></label>
+                    <label>Maximum % AUC extrapolated
+                      <input type="number" step="any" data-rule="max_auc_extrapolated_pct" placeholder="(none)" />
+                      <span class="hint">Reject if too much AUCinf is extrapolated.</span></label>
+                    <label>Compatibility
+                      <select data-rule="compatibility"><option value="pknca">pknca</option><option value="sign-first">sign-first</option></select>
+                      <span class="hint">Which tool's selection convention to follow.</span></label>
+                  </div>
+                </div>
+              </aside>
+            </div>
+          </div>
+        </section>
 
   <section id="panel-codegen" class="tab-panel" hidden>
     <h2 tabindex="-1">Analyze</h2>
@@ -454,7 +508,8 @@
   <script src="profile-selector.js"></script>
   <script src="table-render.js"></script>
   <script src="r-code.js"></script>
-  <script src="profiles.js"></script>
+  <script src="plot-theme.js"></script>
+  <script src="profile-viewer.js"></script>
   <script src="codegen.js"></script>
   <script src="morphometry.js"></script>
   <script src="fim.js"></script>

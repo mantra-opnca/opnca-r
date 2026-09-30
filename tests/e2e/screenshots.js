@@ -26,7 +26,11 @@ const OUT = path.join(__dirname, "..", "..", "vignettes", "articles", "img");
 const SHOTS = [
   { name: "data-view-light", scheme: "light", width: 1280, height: 900, prepare: prepareData },
   { name: "data-view-dark", scheme: "dark", width: 1280, height: 900, prepare: prepareData },
-  { name: "data-view-phone", scheme: "light", width: 390, height: 800, prepare: prepareData }
+  { name: "data-view-phone", scheme: "light", width: 390, height: 800, prepare: prepareData },
+  { name: "profile-viewer", scheme: "light", width: 1280, height: 900, prepare: prepareViewer },
+  { name: "profile-viewer-log", scheme: "light", width: 1280, height: 900, prepare: prepareViewerLog },
+  { name: "profile-viewer-rules", scheme: "light", width: 1280, height: 900, prepare: prepareViewerRules },
+  { name: "profile-viewer-dark", scheme: "dark", width: 1280, height: 900, prepare: prepareViewer }
 ];
 
 async function prepareData(page) {
@@ -36,6 +40,37 @@ async function prepareData(page) {
   // Subject count arrives from a follow-up request.
   await page.waitForFunction(() =>
     /Subjects\s*\d+/.test(document.getElementById("data-stats").textContent));
+}
+
+// The viewer opens on the first profile; wait until the engine's answer and
+// the plot have both landed before capturing.
+async function openViewer(page) {
+  await prepareData(page);
+  await page.locator('.tab-button[data-tab="profiles"]').click();
+  await page.waitForSelector("#pv-summary .stat");
+  await page.waitForSelector("#pv-chart .main-svg");
+  await page.waitForTimeout(500);
+}
+
+async function prepareViewer(page) {
+  await openViewer(page);
+}
+
+async function prepareViewerLog(page) {
+  await openViewer(page);
+  await page.locator("#pv-log").click();
+  await page.waitForTimeout(300);
+}
+
+// Tighten "minimum points" and let the view re-run: the selected window,
+// half-life and the per-profile badges all change.
+async function prepareViewerRules(page) {
+  await openViewer(page);
+  await page.locator("#pv-log").click();
+  await page.locator('#pv-rules [data-rule="min_points"]').fill("6");
+  await page.waitForFunction(() => /Points\s*6/.test(document.getElementById("pv-summary").textContent));
+  await page.locator('#pv-rules [data-rule="min_points"]').blur();
+  await page.waitForTimeout(500);
 }
 
 (async () => {

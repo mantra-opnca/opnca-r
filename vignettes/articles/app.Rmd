@@ -45,15 +45,49 @@ something is loaded you get:
 * **A preview** of the first rows, sortable by column, so a swapped time and
   concentration column or a stray header row is obvious immediately.
 
-## 2. Look at the profiles
+## 2. Inspect every profile and its terminal phase
 
-The **Profiles** view plots concentration against time for the whole dataset
-or for one subject at a time. Step through subjects with Previous / Next or
-jump straight to one, switch between linear and log axes, and flip to a table
-of the underlying points. This is a passthrough of the loaded data - no
-analysis runs - so it is the quickest way to spot a profile that will cause
-trouble (a missing pre-dose sample, a second peak, a concentration that
-rises at the end) before it reaches the engine.
+![The Profiles view: a strip of every subject with its half-life, the selected subject's concentration-time plot with the terminal regression drawn on it, and the terminal-phase rules alongside.](img/profile-viewer.png)
+
+The half-life in an NCA report is only as good as the terminal phase behind
+it, so the **Profiles** view puts that phase in front of you for each
+subject. A strip across the top shows every profile as a thumbnail with its
+half-life (or a *no terminal* badge where opnca could not find one) - a quick
+way to spot the odd subject out. Below it, the selected profile is plotted with:
+
+* the **points in the terminal regression** filled in, and the other
+  observations open;
+* the **regression line** itself, dashed, drawn from the start of the
+  selected window;
+* the numbers behind the half-life: half-life, λz, adjusted R², number of
+  points, the window's time range, how many half-lives it spans, and the
+  percent of AUC extrapolated (flagged for review when it is high).
+
+Step through subjects with the Prev / Next buttons or the left and right arrow
+keys; **L** toggles a log axis (where a good terminal phase looks like a
+straight line) and **T** hides or shows the regression. *All profiles*
+overlays every subject. Two collapsible panels list the plotted points and
+every **candidate window** opnca considered, with the rule (if any) that
+rejected it, so you can see *why* a particular window won.
+
+### Tune the rules, see the effect
+
+![The same profile after raising the minimum number of points to six: a different window is selected, the half-life changes, and the badges across the strip update.](img/profile-viewer-rules.png)
+
+You do not pick terminal points by hand - opnca chooses them by rule, and the
+view shows you what those rules will do. The panel on the right holds the
+terminal-phase rules (minimum points, whether to exclude Tmax, the adjusted-R²
+tolerance and optional adjusted-R², half-life-span and percent-AUC
+thresholds, and the selection convention). Change one and the engine is
+re-run for every profile: the plot, the numbers and the strip all update, and
+the line "N of M profiles have a terminal phase under these rules" tells you
+what the rule costs across the cohort. Profiles a rule leaves without a
+terminal phase say which rule rejected their candidate windows.
+
+The rules are shared with the Analyze view, so whatever you settle on here is
+already in the `opnca()` call it generates.
+
+![The same view with a log concentration axis, where the terminal phase is a straight line.](img/profile-viewer-log.png)
 
 ## 3. Set up the analysis and preview the result
 
@@ -64,9 +98,10 @@ shows the R code as you edit it:
   peak, terminal phase, clearance and volume, steady state, dose-normalised);
 * choose the engine and the below-limit-of-quantification method;
 * set the **terminal-phase rules** that decide which points feed the
-  regression behind `lambda_z` and half-life - minimum points, whether to
-  exclude Tmax, the adjusted-R² tolerance, and optional thresholds for
-  adjusted R², span in half-lives and percent AUC extrapolated.
+  regression behind `lambda_z` and half-life (the same rules as the Profiles
+  view, kept in step) - minimum points, whether to exclude Tmax, the
+  adjusted-R² tolerance, and optional thresholds for adjusted R², span in
+  half-lives and percent AUC extrapolated.
 
 *Preview results* runs `opnca()` once with exactly those settings and shows
 the real output, so you can check a rule (particularly a terminal-phase rule)
@@ -100,7 +135,7 @@ The app follows your operating system's colour scheme; the *Theme* button in
 the rail cycles through automatic, light and dark. The layout collapses to a
 single column on narrow windows.
 
-![The Data view in the dark theme.](img/data-view-dark.png){width=70%}
+![The Profiles view in the dark theme.](img/profile-viewer-dark.png){width=70%}
 
 ![The Data view on a phone-width screen.](img/data-view-phone.png){width=240px}
 

@@ -10,6 +10,12 @@
   to every view) and a preview table, light/dark/auto theming, and toast
   notifications. Plotly and the UI font are now bundled, so the app no longer
   needs internet access. New `GET /api/v1/dataset/preview` route.
+* The Profiles view now shows each subject's terminal phase: the points in the
+  regression, the fitted line, half-life, lambda_z, adjusted R^2, window and
+  span, a thumbnail strip with per-profile status, and the candidate windows
+  with the rules that rejected them. Changing a terminal-phase rule re-runs
+  the engine for every profile, and the rules stay in step with the Analyze
+  view. New `POST /api/v1/analysis/terminal` route.
 
 # opnca 0.2.1
 

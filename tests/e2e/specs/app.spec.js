@@ -36,48 +36,44 @@ test("column mapping is shared with the other views and the theme switch works",
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 
-test("plots profiles for the default dataset, with working log-scale and table toggles", async ({ page }) => {
+test("profile viewer draws the terminal regression, and log scale and line toggles work", async ({ page }) => {
   await page.goto(baseUrl);
   await page.locator('.tab-button[data-tab="profiles"]').click();
-  await page.getByRole("button", { name: "Plot profiles" }).click();
-  await expect(page.locator("#status")).toHaveText(/Loaded \d+ points\./);
-  await expect(page.locator("#profiles-chart svg").first()).toBeVisible();
+  await expect(page.locator("#pv-summary .stat").first()).toBeVisible();
+  await expect(page.locator("#pv-chart .main-svg").first()).toBeVisible();
+  await expect(page.locator("#pv-summary")).toContainText("Half-life");
+  await expect(page.locator("#pv-chart")).toContainText("Terminal regression");
 
-  const logToggle = page.getByRole("button", { name: "Log scale" });
+  const logToggle = page.locator("#pv-log");
   await logToggle.click();
   await expect(logToggle).toHaveAttribute("aria-pressed", "true");
 
-  const tableToggle = page.getByRole("button", { name: "View as table" });
-  await tableToggle.click();
-  await expect(tableToggle).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("#profiles-table tbody tr").first()).toBeVisible();
+  const lineToggle = page.locator("#pv-line");
+  await lineToggle.click();
+  await expect(lineToggle).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("#pv-chart")).not.toContainText("Terminal regression");
 });
 
-test("steps through individual profiles on the multi-subject demo via the shared profile selector", async ({ page }) => {
+test("steps through profiles, and a stricter terminal rule is reflected on every profile", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.locator(\'[data-demo="cohort_sample.csv"]\').click();
+  await page.locator('[data-demo="cohort_sample.csv"]').click();
   await expect(page.locator("#dataset-label")).toHaveText(/cohort_sample\.csv/);
-
   await page.locator('.tab-button[data-tab="profiles"]').click();
-  await page.getByRole("button", { name: "Plot profiles" }).click();
-  await expect(page.locator("#status")).toHaveText(/Loaded \d+ points\./);
 
-  const profileSelect = page.locator("#profiles-profile-selector select");
+  const profileSelect = page.locator("#pv-selector select");
   await expect(profileSelect).toBeVisible();
-  await expect(profileSelect.locator("option").first()).toHaveText("All profiles");
-
+  const first = await profileSelect.inputValue();
   await page.getByRole("button", { name: "Next →" }).click();
-  await expect(profileSelect).not.toHaveValue("");
+  await expect(profileSelect).not.toHaveValue(first);
+  await expect(page.locator("#pv-summary")).toContainText(await profileSelect.inputValue());
 
-  const tableToggle = page.getByRole("button", { name: "View as table" });
-  await tableToggle.click();
-  const rows = page.locator("#profiles-table tbody tr");
-  await expect(rows.first()).toBeVisible();
-  const rowCount = await rows.count();
-  const singleProfileId = await profileSelect.inputValue();
-  for (let i = 0; i < rowCount; i++) {
-    await expect(rows.nth(i).locator("td").first()).toHaveText(singleProfileId);
-  }
+  await expect(page.locator("#pv-counts")).toContainText(/\d+ of \d+ profiles have a terminal phase/);
+  await page.locator('#pv-rules [data-rule="min_points"]').fill("99");
+  await expect(page.locator("#pv-summary")).toContainText("No terminal phase");
+  await expect(page.locator("#pv-counts")).toContainText(/^0 of \d+ profiles/);
+  // The same rule is mirrored into the Analyze view's generated code.
+  await page.locator('.tab-button[data-tab="codegen"]').click();
+  await expect(page.locator("#codegen-output")).toContainText("min_points = 99");
 });
 
 test("generates an opnca() call in the code generator and updates it live", async ({ page }) => {
@@ -89,7 +85,7 @@ test("generates an opnca() call in the code generator and updates it live", asyn
   await expect(output).toContainText('time = "ACTUAL_TIME"');
   await expect(output).not.toContainText("exclude_tmax");
 
-  await page.getByLabel("Exclude Tmax and earlier").check();
+  await page.locator('#codegen-form input[name="terminal_exclude_tmax"]').check();
   await expect(output).toContainText("exclude_tmax = TRUE");
 });
 
@@ -126,7 +122,7 @@ test("uploading a CSV replaces the loaded dataset", async ({ page }) => {
 
 test("runs cohort morphometry on the multi-subject demo dataset", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.locator(\'[data-demo="cohort_sample.csv"]\').click();
+  await page.locator('[data-demo="cohort_sample.csv"]').click();
   await expect(page.locator("#dataset-label")).toHaveText(/cohort_sample\.csv/);
 
   await page.locator('.tab-button[data-tab="morphometry"]').click();
@@ -144,7 +140,7 @@ test("runs cohort morphometry on the multi-subject demo dataset", async ({ page 
 
 test("runs a cohort-mode FIM analysis on the multi-subject demo dataset", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.locator(\'[data-demo="cohort_sample.csv"]\').click();
+  await page.locator('[data-demo="cohort_sample.csv"]').click();
   await expect(page.locator("#dataset-label")).toHaveText(/cohort_sample\.csv/);
 
   await page.locator('.tab-button[data-tab="fim"]').click();
@@ -156,7 +152,7 @@ test("runs a cohort-mode FIM analysis on the multi-subject demo dataset", async 
 
 test("FIM's profile mode reveals a profile selector and plots a fitted-curve-vs-observed overlay", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.locator(\'[data-demo="cohort_sample.csv"]\').click();
+  await page.locator('[data-demo="cohort_sample.csv"]').click();
   await expect(page.locator("#dataset-label")).toHaveText(/cohort_sample\.csv/);
 
   await page.locator('.tab-button[data-tab="fim"]').click();
@@ -214,7 +210,7 @@ test("FIM's profile mode reveals a profile selector and plots a fitted-curve-vs-
 
 test("screens for outliers on the multi-subject demo dataset and marks flagged points on the chart", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.locator(\'[data-demo="cohort_sample.csv"]\').click();
+  await page.locator('[data-demo="cohort_sample.csv"]').click();
   await expect(page.locator("#dataset-label")).toHaveText(/cohort_sample\.csv/);
 
   await page.locator('.tab-button[data-tab="outliers"]').click();
@@ -228,7 +224,7 @@ test("screens for outliers on the multi-subject demo dataset and marks flagged p
 
 test("applying Tier 1 exclusions from Outliers makes the new column available on the NCA tab", async ({ page }) => {
   await page.goto(baseUrl);
-  await page.locator(\'[data-demo="cohort_sample.csv"]\').click();
+  await page.locator('[data-demo="cohort_sample.csv"]').click();
   await expect(page.locator("#dataset-label")).toHaveText(/cohort_sample\.csv/);
 
   await page.locator('.tab-button[data-tab="outliers"]').click();

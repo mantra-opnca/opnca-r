@@ -134,6 +134,29 @@ test_that(".opnca_route_dataset_preview 404s with no dataset, and returns the lo
   expect_true(all(c("report", "schema", "preview") %in% names(result2$data)))
 })
 
+test_that(".opnca_route_analysis_terminal 404s with no dataset, 400s on a bad column, and returns profiles", {
+  empty_env <- new.env(parent = emptyenv())
+  empty_env$data <- NULL
+  response <- fake_response()
+  result <- .opnca_route_analysis_terminal(fake_request(headers = valid_host()), response, list(), PORT, empty_env)
+  expect_false(result$ok)
+  expect_identical(response$status, 404L)
+
+  loaded_env <- new.env(parent = emptyenv())
+  loaded_env$data <- .opnca_app_load_demo_dataset("cohort_sample.csv")
+  response2 <- fake_response()
+  bad <- .opnca_route_analysis_terminal(fake_request(headers = valid_host()), response2, list(id = "NOPE"), PORT, loaded_env)
+  expect_false(bad$ok)
+  expect_identical(response2$status, 400L)
+  expect_identical(bad$error$code, "TERMINAL_FAILED")
+
+  good <- .opnca_route_analysis_terminal(
+    fake_request(headers = valid_host()), fake_response(), list(profile_id = "cohort-01"), PORT, loaded_env
+  )
+  expect_true(good$ok)
+  expect_identical(good$data$profiles[[1]]$profile_id, "cohort-01")
+})
+
 profile_env <- function() {
   env <- new.env(parent = emptyenv())
   env$data <- data.frame(

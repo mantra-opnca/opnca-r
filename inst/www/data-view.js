@@ -212,7 +212,7 @@
       var qs = "?id=" + encodeURIComponent(mapping.id) + "&time=" + encodeURIComponent(mapping.time) +
         "&concentration=" + encodeURIComponent(mapping.concentration);
       var profiles = await api.getJson("/api/v1/dataset/profiles" + qs);
-      lastPayload.subjectIds = profiles.map(function (r) { return r.id; });
+      lastPayload.subjectIds = profiles.profiles.map(function (r) { return r.id; });
       renderStats();
     } catch (err) {
       // Non-fatal: the summary just omits the subject count.
