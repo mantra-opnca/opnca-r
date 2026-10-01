@@ -177,53 +177,65 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
   )
 }
 
-# Check the route column the way the engine reads it: one value per profile,
-# taken from the profile's earliest row. Fails up front with a message that
-# names the column, the offending values and the accepted spellings, instead of
-# the engine's "row 0" parse error or a cryptic subsetting error.
-.opnca_check_route <- function(data, route, id = NULL, time = NULL) {
-  hint <- paste0(
+# The canonical spelling of each accepted route value, for code that hands the
+# route on to a parser that is looser than opnca()'s (NA for unrecognised).
+.opnca_route_canonical <- function(values) {
+  vals <- .opnca_route_values()
+  canon <- vapply(vals, function(v) v[[1L]], character(1))
+  lookup <- rep(canon, lengths(vals))
+  names(lookup) <- .opnca_route_normalise(unlist(vals, use.names = FALSE))
+  unname(lookup[.opnca_route_normalise(values)])
+}
+
+.opnca_route_hint <- function() {
+  paste0(
     "The route is required for every profile; it decides which parameters can be estimated. ",
     "Accepted values (case-insensitive; '-', '_' and spaces are ignored) - ",
     .opnca_route_accepted_text(), ". See the \"Route\" section of ?opnca."
   )
-  if (is.null(route) || !is.character(route) || length(route) != 1L || is.na(route) || !nzchar(route)) {
-    stop("`route` must be the name of the column in `data` that holds the administration route. ", hint, call. = FALSE)
-  }
-  if (!(route %in% names(data))) {
-    stop("route column '", route, "' not found in data. ", hint, call. = FALSE)
-  }
-  values <- as.character(data[[route]])
-  keep <- rep(TRUE, length(values))
-  if (!is.null(id) && !is.null(time) && id %in% names(data) && time %in% names(data)) {
-    ids <- as.character(data[[id]])
-    ord <- order(suppressWarnings(as.double(data[[time]])), seq_along(ids))
-    first <- logical(length(ids))
-    first[ord[!duplicated(ids[ord])]] <- TRUE
-    keep <- first
-  }
+}
+
+# Check one route value per row the way the engine reads them: one value per
+# profile, taken from the profile's earliest row. `label` names where the values
+# came from (a column, or a literal) for the message. Fails up front with the
+# offending values and profiles and the accepted spellings, instead of the
+# engine's "row 0" parse error (or, for opnca_fim(), a silent default).
+.opnca_check_route_values <- function(values, ids, times, label) {
+  values <- as.character(values)
+  ids <- as.character(ids)
+  ord <- order(suppressWarnings(as.double(times)), seq_along(ids))
+  keep <- logical(length(ids))
+  keep[ord[!duplicated(ids[ord])]] <- TRUE
   who <- function(rows) {
-    ids <- if (!is.null(id) && id %in% names(data)) unique(as.character(data[[id]])[rows]) else which(rows)
-    shown <- utils::head(ids, 5L)
-    paste0(paste(shown, collapse = ", "), if (length(ids) > 5L) ", ..." else "")
+    shown <- utils::head(unique(ids[rows]), 5L)
+    paste0(paste(shown, collapse = ", "), if (length(unique(ids[rows])) > 5L) ", ..." else "")
   }
   blank <- keep & (is.na(values) | !nzchar(trimws(values)))
   if (any(blank)) {
-    stop(
-      "route column '", route, "' is blank for ", sum(blank), " profile(s) (", who(blank), "). ", hint,
-      call. = FALSE
-    )
+    stop(label, " is blank for ", sum(blank), " profile(s) (", who(blank), "). ", .opnca_route_hint(), call. = FALSE)
   }
-  known <- unlist(.opnca_route_values(), use.names = FALSE)
-  bad <- keep & !(.opnca_route_normalise(values) %in% .opnca_route_normalise(known))
+  bad <- keep & is.na(.opnca_route_canonical(values))
   if (any(bad)) {
     stop(
-      "route column '", route, "' has unrecognised value(s): ",
-      paste0("\"", unique(values[bad]), "\"", collapse = ", "), " (", who(bad), "). ", hint,
+      label, " has unrecognised value(s): ",
+      paste0("\"", unique(values[bad]), "\"", collapse = ", "), " (", who(bad), "). ", .opnca_route_hint(),
       call. = FALSE
     )
   }
   invisible(TRUE)
+}
+
+# The route column of a data frame, checked.
+.opnca_check_route <- function(data, route, id = NULL, time = NULL) {
+  if (is.null(route) || !is.character(route) || length(route) != 1L || is.na(route) || !nzchar(route)) {
+    stop("`route` must be the name of the column in `data` that holds the administration route. ", .opnca_route_hint(), call. = FALSE)
+  }
+  if (!(route %in% names(data))) {
+    stop("route column '", route, "' not found in data. ", .opnca_route_hint(), call. = FALSE)
+  }
+  ids <- if (!is.null(id) && id %in% names(data)) data[[id]] else seq_len(nrow(data))
+  times <- if (!is.null(time) && time %in% names(data)) data[[time]] else seq_len(nrow(data))
+  .opnca_check_route_values(data[[route]], ids, times, paste0("route column '", route, "'"))
 }
 
 #' Run a tensor-native (or reference-engine) NCA calculation
@@ -301,8 +313,8 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #' call with a message naming the offending values; recode them first. The
 #' opnca-native, ADaM and NONMEM column conventions are compared in the "Data
 #' format conventions" article. [opnca_morphometry()], [screen_outliers()],
-#' [opnca_bioequivalence()] and [validate_engines()] apply the same rule;
-#' [opnca_fim()] reads the route more loosely (see its `route` argument).
+#' [opnca_bioequivalence()], [validate_engines()] and [opnca_fim()] apply the
+#' same rule.
 #'
 #' @details
 #' `opnca()` ingests whole batches of concentration-time profiles and executes all
@@ -1560,12 +1572,9 @@ print.opnca_metabolite <- function(x, ...) {
 #' @param concentration Column name for observed concentration (default `"CONC"`).
 #' @param dose Column name for administered dose (default `"DOSE"`), or a single numeric scalar.
 #' @param route Required. Column name holding the administration route (default
-#'   `"ROUTE"`), or a single route string applied to every row. Use the values in
-#'   the "Route" section of [opnca()]. FIM reads the route more loosely than
-#'   [opnca()]: it looks for `"oral"`, `"extravascular"`, `"po"`, `"bolus"`, `"iv"`
-#'   or `"infusion"` inside the value, and **anything it does not recognise (for
-#'   example `"intravenous"`) is treated as extravascular without a warning**, so
-#'   recode the column first.
+#'   `"ROUTE"`), or one route string applied to every row. It is checked exactly
+#'   as in [opnca()]: every profile needs one of the values in the "Route" section
+#'   there, and anything else (or a missing column) is an error.
 #' @param infusion_duration Column name for fixed IV infusion duration in hours, or a single numeric scalar.
 #' @param lloq Column name for Lower Limit of Quantification (LLOQ), or a single numeric scalar.
 #' @param mode Analysis mode: `"cohort"` (default, whole-cohort structural synthesis and IIV screen), `"profile"` (individual candidate ranking), or `"initial_estimates"` (NCA-anchored initial estimates).
@@ -1664,7 +1673,18 @@ opnca_fim <- function(
   time_vec <- as.double(col_vec(time, "ACTUAL_TIME", is_num = TRUE))
   conc_vec <- as.double(col_vec(concentration, "CONC", is_num = TRUE))
   dose_vec <- as.double(col_vec(dose, "DOSE", is_num = TRUE))
-  route_vec <- as.character(col_vec(route, "ROUTE", is_num = FALSE))
+  # The route is required and checked as strictly as in opnca(): a column name,
+  # or one route string applied to every row, and every profile's value must be
+  # an accepted spelling. It is then passed on in canonical form, so the looser
+  # matcher inside the FIM engine can never silently read it as something else.
+  if (is.null(route) || !is.character(route) || length(route) != 1L || is.na(route) || !nzchar(route)) {
+    stop("`route` must be the name of a column in `data`, or one route value for every row. ", .opnca_route_hint(), call. = FALSE)
+  }
+  route_label <- if (route %in% names(data)) paste0("route column '", route, "'") else paste0("route \"", route, "\" (not a column of `data`; used as a value for every row)")
+  route_raw <- as.character(col_vec(route, is_num = FALSE))
+  .opnca_check_route_values(route_raw, id_vec, time_vec, route_label)
+  route_vec <- .opnca_route_canonical(route_raw)
+  route_vec[is.na(route_vec)] <- route_raw[is.na(route_vec)]
   
   tinf_vec <- if (!is.null(infusion_duration)) as.double(col_vec(infusion_duration, is_num = TRUE)) else NULL
   lloq_vec <- if (!is.null(lloq)) as.double(col_vec(lloq, is_num = TRUE)) else NULL

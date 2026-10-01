@@ -62,13 +62,12 @@ and spaces as nothing, so `"IV_Bolus"` and `"iv bolus"` both work.
 
 A missing column, a blank value or any other spelling stops
 `opnca()` (and `opnca_morphometry()`, `screen_outliers()`,
-`opnca_bioequivalence()` and `validate_engines()`) with a message that names
+`opnca_bioequivalence()`, `validate_engines()` and `opnca_fim()`) with a message that names
 the offending values. In particular `"intravascular"` is not accepted, and
 ADaM `EXROUTE` terms such as `"ORAL"` or `"INTRAVENOUS"` need recoding (the
 former happens to match; the latter does not - use `"iv-bolus"` or
-`"iv-infusion"`). `opnca_fim()` is looser: it matches fragments such as `"oral"`
-or `"iv"` and treats anything it does not recognise as extravascular *without a
-warning*, so recode the column for FIM as well. The interactive app shows the
+`"iv-infusion"`). `opnca_fim()` applies the same rule (its `route` may also be one route string
+for every row). The interactive app shows the
 same rule: the Route column is marked required, and the Data checks report an
 unmapped, blank or unrecognised route as an error that blocks the analysis.
 

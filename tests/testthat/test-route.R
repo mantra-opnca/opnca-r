@@ -50,6 +50,8 @@ test_that("the other strict functions check the route too", {
   expect_error(validate_engines(d), "unrecognised value")
   expect_error(screen_outliers(d), "unrecognised value")
   expect_error(opnca_morphometry(d, mcmc_draws = 5L, dense_points = 10L), "unrecognised value")
+  expect_error(opnca_fim(d, mode = "profile"), "unrecognised value")
+  expect_error(opnca_fim(d, route = NULL), "`route` must be")
   be <- utils::read.csv(system.file("extdata", "be_2x2_sample.csv", package = "opnca"), stringsAsFactors = FALSE)
   be$ROUTE <- "zzz"
   expect_error(opnca_bioequivalence(be), "unrecognised value")
@@ -90,4 +92,26 @@ test_that("the app's Data checks make a missing or unrecognised route an error",
   # Only each profile's first row counts, as in the engine.
   later <- clean; later$ROUTE[2] <- ""
   expect_length(qc(later)$findings, 0L)
+})
+
+test_that("opnca_fim() is as strict as opnca(): no silent extravascular default", {
+  d <- utils::read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"), stringsAsFactors = FALSE)
+  d$ROUTE <- "intravenous"
+  expect_error(opnca_fim(d, mode = "profile"), "\"intravenous\".*iv-bolus")
+  d$ROUTE <- ""
+  expect_error(opnca_fim(d, mode = "profile"), "blank for")
+  expect_error(opnca_fim(d, route = "NOPE", mode = "profile"), "not a column of `data`")
+})
+
+test_that("opnca_fim() accepts every route spelling opnca() does, as a column or a single value", {
+  one <- utils::read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"), stringsAsFactors = FALSE)
+  one <- one[one$USUBJID == "cohort-01", ]
+  fit_of <- function(...) opnca_fim(one, mode = "profile", max_iterations = 5L, ...)
+  reference <- fit_of()
+  for (value in c("EV", "Oral", "po", "extravascular")) {
+    d <- one
+    d$ROUTE <- value
+    expect_identical(opnca_fim(d, mode = "profile", max_iterations = 5L)$recommended_structure, reference$recommended_structure)
+  }
+  expect_identical(fit_of(route = "oral")$recommended_structure, reference$recommended_structure)
 })

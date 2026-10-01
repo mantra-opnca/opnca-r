@@ -9,12 +9,13 @@
   `route`), the "Data format conventions" and getting-started articles, the
   README and the app tour list the accepted values (`iv-bolus`, `iv-infusion`,
   `extravascular` and aliases; `"intravascular"` is not accepted).
-* `opnca()`, `opnca_morphometry()`, `screen_outliers()`, `opnca_bioequivalence()`
-  and `validate_engines()` check the route before calling the engine and say
-  which column or values are wrong and what is accepted, instead of an
-  engine "row 0" parse error or a subsetting error. `opnca_fim()` matches the
-  route loosely and treats unrecognised values as extravascular; this is
-  now documented.
+* `opnca()`, `opnca_morphometry()`, `screen_outliers()`, `opnca_bioequivalence()`,
+  `validate_engines()` and `opnca_fim()` check the route before calling the
+  engine and say which column or values are wrong and what is accepted, instead
+  of an engine "row 0" parse error or a subsetting error. `opnca_fim()` used to
+  match the route loosely and silently treat anything it did not recognise
+  (including a missing or blank route) as extravascular; it is now as strict as
+  `opnca()` and hands the engine the canonical spelling.
 * `check_data_format()` marks `route` as required for every convention.
 * In the app the Route mapping is marked required (no "(none)" choice), and an
   unmapped, blank or unrecognised route is a data-check error that blocks the

@@ -160,8 +160,8 @@ A missing column, a blank value or any other spelling (for example
 call with a message naming the offending values; recode them first. The
 opnca-native, ADaM and NONMEM column conventions are compared in the "Data
 format conventions" article. \code{\link[=opnca_morphometry]{opnca_morphometry()}}, \code{\link[=screen_outliers]{screen_outliers()}},
-\code{\link[=opnca_bioequivalence]{opnca_bioequivalence()}} and \code{\link[=validate_engines]{validate_engines()}} apply the same rule;
-\code{\link[=opnca_fim]{opnca_fim()}} reads the route more loosely (see its \code{route} argument).
+\code{\link[=opnca_bioequivalence]{opnca_bioequivalence()}}, \code{\link[=validate_engines]{validate_engines()}} and \code{\link[=opnca_fim]{opnca_fim()}} apply the
+same rule.
 }
 
 \examples{
