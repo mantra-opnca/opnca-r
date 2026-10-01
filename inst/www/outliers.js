@@ -147,7 +147,13 @@
     };
   }
 
+  var lastReviewChart = null;
+  var logScale = theme.logToggle(chartDiv, function () {
+    if (lastReviewChart) { drawReviewChart(lastReviewChart.points, lastReviewChart.selectedId); }
+  });
+
   function drawReviewChart(points, selectedId) {
+    lastReviewChart = { points: points, selectedId: selectedId };
     var c = theme.colors();
     var ids = selectedId ? [selectedId] : Array.from(new Set(points.map(function (p) { return p.id; })));
     var traces = [];
@@ -192,7 +198,7 @@
       }
     });
     theme.draw(chartDiv, traces, theme.layout({
-      xaxis: { title: "Time" }, yaxis: { title: "Concentration" },
+      xaxis: { title: "Time" }, yaxis: logScale.axis(),
       legend: { orientation: "h", y: -0.25 }, margin: { t: 24, r: 16, b: 90, l: 64 }
     })).then(function () {
       if (!review.clickBound && chartDiv.on) {

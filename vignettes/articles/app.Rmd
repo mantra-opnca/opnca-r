@@ -30,8 +30,13 @@ session <- opnca_app()   # opens your browser on a free localhost port
 ![The Data view: demo dataset cards, a drag-and-drop upload area, a summary of the loaded dataset, the column mapping and a preview of the first rows.](img/data-view-light.png)
 
 The **Data** view is where every session starts. Pick a bundled demo dataset
-or drop in a CSV (parsed by the local R session, capped at 5 MB). Once
-something is loaded you get:
+or drop in a CSV (parsed by the local R session, capped at 5 MB). Besides the
+single-dose Theophylline and synthetic cohort examples there are two for dose
+work: a synthetic *ascending-dose study* (five dose cohorts, for grouping and
+comparing by dose) and a synthetic *multiple-dose regimen* (a first-dose and a
+steady-state profile per subject, with a 12 h dosing interval). Loading a
+different dataset clears any results from the previous one. Once something is
+loaded you get:
 
 * **A format check.** The summary card reports rows, columns and subjects, and
   runs `check_data_format()`: which column-naming convention (opnca-native,
@@ -147,11 +152,18 @@ can copy it into a script to reproduce the result.
 * Pick the metrics you want, grouped by what they describe (exposure and peak,
   terminal phase, clearance and volume, steady state, dose-normalised), or
   start from a preset: *Standard NCA*, *Steady-state*, *Everything* or *Clear*.
+* For the steady-state parameters, enter the **dosing interval** (tau). Each
+  profile is taken to be one dosing interval at steady state, timed from its
+  dose; the multiple-dose demo fills it in as 12.
 * Choose the engine and the below-limit-of-quantification method.
 * Review the **terminal-phase rules** - the same ones as on the Profiles view,
   kept in step, with a link back to preview their effect on every profile.
 * Read and copy the code. Every code panel in the app is syntax-highlighted
-  and has a **Copy** button; what you copy is plain R text.
+  and has a **Copy** button; what you copy is plain R text, and it runs as it
+  stands. A bundled example is read from the installed package with
+  `system.file()` and named after the example (`theoph_sample`); your own data
+  is called `df`, a stand-in for your data frame, since `data` is already a base
+  R function.
 * Press **Run analysis**. `opnca()` is called once with exactly these
   options and the Results view opens.
 
@@ -173,7 +185,7 @@ The **Results** view has four tabs:
 * **Profiles** - overlay, mean ± SD, or a grid of small panels (one per
   subject, each on its own scale, paged) with a log-scale toggle.
 * **Boxplots** - one panel per parameter, with every subject's value shown
-  over the box; choose which parameters to draw.
+  over the box; choose which parameters to draw, and switch to a log scale.
 
 ![The Summary tab.](img/results-summary.png)
 
@@ -351,8 +363,10 @@ with the best criterion a model you can trust?*
 * Tick up to four models, in the table or by clicking a bar or a point, to mark
   them in both charts. The table has every criterion, sortable, and the raw ranking
   remains in *All candidates*.
-* Subjects you have fitted get a warning badge in the strip when their top
+* Subjects you have fitted get a warning badge (hover it for the reason) in the strip when their top
   structure is not well identified, so the subject to look at stands out.
+
+The concentration plots in FIM, Morphometry and Outliers, like those on the Profiles and Results views, have a **Log scale** button; a log axis leaves out zero and negative concentrations.
 
 The solid curve on the plot is the engine's top structure. Every model you mark is drawn
 on the same plot as a dotted curve (above, the well-identified one-compartment model

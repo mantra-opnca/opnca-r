@@ -399,7 +399,13 @@
     }
   }
 
+  var lastProfileChart = null;
+  var logScale = theme.logToggle(chartDiv, function () {
+    if (lastProfileChart) { renderProfileChart(lastProfileChart.result, lastProfileChart.picked); }
+  });
+
   function renderProfileChart(result, picked) {
+    lastProfileChart = { result: result, picked: picked };
     chartCard.hidden = false;
     var c = theme.colors();
     var observed = result.observed || [];
@@ -429,7 +435,7 @@
         marker: { symbol: "x-thin", color: c.muted, size: 9, line: { width: 2, color: c.muted } } });
     }
     theme.draw(chartDiv, traces, theme.layout({
-      xaxis: { title: "Time" }, yaxis: { title: "Concentration" },
+      xaxis: { title: "Time" }, yaxis: logScale.axis(),
       legend: { orientation: "h", y: -0.3 }, margin: { t: 24, r: 16, b: 90, l: 64 }
     }));
     var top = (result.ranked_candidates || [])[0];

@@ -105,5 +105,37 @@ window.opncaPlotTheme = (function () {
     el.innerHTML = "";
   }
 
-  return { colors: colors, layout: layout, config: config, palette: PALETTE, draw: draw, clear: clear };
+  // A "Log scale" button for a concentration-time chart, placed just above it.
+  // `redraw` is called after each toggle; the view passes `axis()` into its
+  // yaxis so the chart follows the button. Zero and negative concentrations
+  // cannot be drawn on a log axis (Plotly leaves them out), which the
+  // button's tooltip says.
+  function logToggle(chartEl, redraw) {
+    var on = false;
+    var bar = document.createElement("div");
+    bar.className = "rs-toolbar log-toggle-bar";
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "ghost";
+    button.textContent = "Log scale";
+    button.setAttribute("aria-pressed", "false");
+    button.title = "Plot concentration on a log axis (zero and negative values are not shown)";
+    button.addEventListener("click", function () {
+      on = !on;
+      button.setAttribute("aria-pressed", String(on));
+      redraw();
+    });
+    bar.appendChild(button);
+    chartEl.parentNode.insertBefore(bar, chartEl);
+    return {
+      isLog: function () { return on; },
+      axis: function (extra) {
+        var a = { title: { text: "Concentration", standoff: 8 }, type: on ? "log" : "linear" };
+        Object.keys(extra || {}).forEach(function (k) { a[k] = extra[k]; });
+        return a;
+      }
+    };
+  }
+
+  return { colors: colors, layout: layout, config: config, palette: PALETTE, draw: draw, clear: clear, logToggle: logToggle };
 })();

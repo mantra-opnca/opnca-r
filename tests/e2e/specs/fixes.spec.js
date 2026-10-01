@@ -326,3 +326,46 @@ test("the Everything preset runs and includes the dose-normalised parameters", a
   await expect(page.locator("#rs-params thead")).toContainText("AUClast / dose");
   await healthy(page, monitor, "everything preset");
 });
+
+// Every concentration-time chart can be drawn on a log axis.
+const yAxisType = (page, chart) => page.evaluate((sel) => document.querySelector(sel).layout.yaxis.type, chart);
+
+async function expectLogToggle(page, chart) {
+  const button = page.locator(chart).locator("xpath=preceding-sibling::div[contains(@class,'log-toggle-bar')][1]").getByRole("button", { name: "Log scale" });
+  await expect(button).toBeVisible();
+  expect(await yAxisType(page, chart)).toBe("linear");
+  await button.click();
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => yAxisType(page, chart)).toBe("log");
+  await button.click();
+  await expect.poll(() => yAxisType(page, chart)).toBe("linear");
+}
+
+test("morphometry and outliers charts have a log-scale toggle", async ({ page }) => {
+  test.setTimeout(120000);
+  await open(page, "cohort_sample.csv");
+  await nav(page, "morphometry");
+  await page.locator("#morphometry-form > details.tool-settings").first().evaluate((d) => { d.open = true; });
+  await page.locator("#morphometry-form details.an-group", { hasText: "MCMC" }).evaluate((d) => { d.open = true; });
+  await page.locator('input[name="mcmc_draws"]').fill("5");
+  await page.locator('input[name="dense_points"]').fill("10");
+  await page.getByRole("button", { name: "Run morphometry" }).click();
+  await expect(page.locator("#status")).toHaveText(/Morphometry complete\./, { timeout: 60000 });
+  await expectLogToggle(page, "#morphometry-chart");
+
+  await nav(page, "outliers");
+  await page.getByRole("button", { name: "Screen for outliers" }).click();
+  await expect(page.locator("#status")).toHaveText(/Outlier screening complete\./, { timeout: 60000 });
+  await expectLogToggle(page, "#outliers-chart");
+});
+
+test("the FIM fitted-curve chart has a log-scale toggle that survives choosing models to overlay", async ({ page }) => {
+  test.setTimeout(180000);
+  await open(page, "cohort_sample.csv");
+  await nav(page, "fim");
+  await page.locator("#fim-mode-select").selectOption("profile");
+  await page.locator("#fim-profile-selector .subject-chip", { hasText: "cohort-03" }).click();
+  await page.getByRole("button", { name: "Run FIM analysis" }).click();
+  await expect(page.locator("#status")).toHaveText(/FIM analysis complete\./, { timeout: 120000 });
+  await expectLogToggle(page, "#fim-chart");
+});

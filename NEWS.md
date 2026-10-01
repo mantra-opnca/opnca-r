@@ -4,6 +4,8 @@
 
 ## App
 
+* The FIM, Morphometry and Outliers concentration-time charts have a log-scale
+  toggle, like the Profiles and Results views.
 * Loading a different dataset now clears the Results and Export views instead of
   re-labelling the previous run as if it belonged to the new data. Each load has
   an id, so even re-loading the same file starts fresh, and a run records the

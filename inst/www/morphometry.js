@@ -67,7 +67,11 @@
   // One subject: observed points, the reconstructed mean and a shaded
   // interval. Several: a thin mean line and the observed points per subject,
   // with no bands so the overlay stays readable.
+  var lastSelectedSubject = null;
+  var logScale = theme.logToggle(chartDiv, function () { renderChart(lastSelectedSubject); });
+
   function renderChart(selectedSubject) {
+    lastSelectedSubject = selectedSubject;
     var subjects = selectedSubject ? [selectedSubject] : Object.keys(lastBySubject);
     var traces = [];
     var c = theme.colors();
@@ -102,7 +106,7 @@
         });
       }
     });
-    theme.draw(chartDiv, traces, theme.layout({ xaxis: { title: "Time" }, yaxis: { title: "Concentration" }, showlegend: true, legend: { orientation: "h", y: -0.25 }, margin: { t: 24, r: 16, b: 90, l: 64 } }));
+    theme.draw(chartDiv, traces, theme.layout({ xaxis: { title: "Time" }, yaxis: logScale.axis(), showlegend: true, legend: { orientation: "h", y: -0.25 }, margin: { t: 24, r: 16, b: 90, l: 64 } }));
   }
 
   function renderSummary(exposures, attributions) {
