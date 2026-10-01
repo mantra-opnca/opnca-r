@@ -602,10 +602,35 @@
       ), varying)
     }
   }
-  if (!is.null(route)) {
+  # The route is required (it decides which parameters can be estimated) and is
+  # read from each profile's earliest row, so these are errors: opnca() would
+  # refuse the data.
+  accepted <- .opnca_route_accepted_text()
+  if (is.null(route) || !(route %in% names(data))) {
+    add("error", "route_unmapped", paste0(
+      "No route column is mapped. opnca needs the administration route of every profile; add a column holding one of: ",
+      accepted, " (case-insensitive), then map it as Route."
+    ))
+  } else {
     r <- as.character(data[[route]])
-    if (any(is.na(r) | !nzchar(trimws(r)))) {
-      add("warning", "route_missing", paste0(sum(is.na(r) | !nzchar(trimws(r))), " row(s) have no route."), ids[is.na(r) | !nzchar(trimws(r))])
+    ord <- order(t_num, seq_along(ids))
+    first <- logical(length(ids))
+    first[ord[!duplicated(ids[ord])]] <- TRUE
+    blank <- first & (is.na(r) | !nzchar(trimws(r)))
+    if (any(blank)) {
+      add("error", "route_missing", paste0(
+        sum(blank), " profile(s) have no route value. Every profile needs one of: ", accepted, "."
+      ), ids[blank])
+    }
+    known <- .opnca_route_normalise(unlist(.opnca_route_values(), use.names = FALSE))
+    unknown <- first & !blank & !(.opnca_route_normalise(r) %in% known)
+    if (any(unknown)) {
+      shown <- utils::head(unique(r[unknown]), 5L)
+      add("error", "route_unrecognised", paste0(
+        "Route value(s) opnca does not recognise: ", paste0("'", shown, "'", collapse = ", "),
+        if (length(unique(r[unknown])) > 5L) ", ..." else "",
+        ". Recode to one of: ", accepted, "."
+      ), ids[unknown])
     }
   }
   if (!is.null(excluded)) {

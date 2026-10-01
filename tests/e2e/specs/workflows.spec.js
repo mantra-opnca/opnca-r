@@ -165,13 +165,13 @@ test("wrong column choices are survivable on every view", async ({ page }) => {
 
 test("mapping and theme survive a reload; deep links and history behave", async ({ page }) => {
   const monitor = await open(page);
-  await page.locator('[data-mapping-role="route"]').selectOption("");
+  await page.locator('[data-mapping-role="dose"]').selectOption("");
   await page.locator("#theme-toggle").click(); // auto -> light
   await page.locator("#theme-toggle").click(); // light -> dark
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.reload();
   await expect(page.locator("#preview-card")).toBeVisible();
-  await expect(page.locator('[data-mapping-role="route"]')).toHaveValue("");
+  await expect(page.locator('[data-mapping-role="dose"]')).toHaveValue("");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await healthy(page, monitor, "after reload");
 

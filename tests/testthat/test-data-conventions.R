@@ -162,12 +162,17 @@ test_that("suggest_opnca_args round-trips theoph_sample.csv through opnca()", {
   expect_equal(as.data.frame(fit_direct), as.data.frame(fit_suggested))
 })
 
-test_that("suggest_opnca_args warns once for a missing required role and omits optional gaps silently", {
+test_that("suggest_opnca_args warns once per missing required role and omits optional gaps silently", {
   frame <- data.frame(ACTUAL_TIME = 0, CONC = 1, stringsAsFactors = FALSE)
   report <- check_data_format(frame, standard = "opnca")
 
-  expect_warning(args <- suggest_opnca_args(report), "id")
+  # id and route are both required and both absent from `frame`.
+  expect_warning(
+    expect_warning(args <- suggest_opnca_args(report), "id"),
+    "route"
+  )
   expect_false("id" %in% names(args))
+  expect_false("route" %in% names(args))
   expect_false("dose" %in% names(args))
   expect_identical(args$time, "ACTUAL_TIME")
   expect_identical(args$concentration, "CONC")

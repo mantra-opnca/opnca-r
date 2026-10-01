@@ -50,8 +50,12 @@ loaded you get:
   means the data cannot be analysed as mapped (a clock time such as `08:30`
   in the time column, a negative concentration). Errors switch the Analyze
   view's *Run analysis* button off until they are fixed.
-* **A column mapping** for subject, time and concentration, plus optional
-  dose, route and an *excluded* flag. Columns are guessed from common names
+* **A column mapping** for subject, time, concentration and route, plus dose
+  and an optional *excluded* flag. The route is required: it must name a column
+  holding `iv-bolus`, `iv-infusion` or `extravascular` for every profile
+  (aliases such as `iv`, `infusion`, `po` and `oral` work; `intravascular` does
+  not), and an unmapped or unrecognised route is a data-check error that blocks
+  the analysis. Columns are guessed from common names
   (`USUBJID`, `ACTUAL_TIME`, `CONC`, `DOSE`, ...). Change any of them and the
   choice is remembered in your browser and applied to every other view - you
   map the data once, not once per screen.

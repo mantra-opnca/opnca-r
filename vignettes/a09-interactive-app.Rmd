@@ -81,7 +81,9 @@ interactive app" article on the package website.
 **Data** - load a demo or upload a CSV, check it against the recognised
 column conventions and for problems that would stop or distort an analysis
 (`GET /api/v1/dataset/qc`), and map the subject, time, concentration, dose, route and
-excluded columns once for every other view.
+excluded columns once for every other view. Route is required, and an unmapped,
+blank or unrecognised route is reported as an error (see the "Route" section of
+`?opnca` for the accepted values).
 
 **Profiles** - one subject at a time (or all overlaid). When the analysis
 estimates a terminal phase it is drawn on the plot: the points in the

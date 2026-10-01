@@ -44,9 +44,15 @@ opnca(
 \arguments{
 \item{data}{A data frame with one row per observation.}
 
-\item{id, time, nominal_time, concentration, dose, route}{Column names in \code{data}
+\item{id, time, nominal_time, concentration, dose}{Column names in \code{data}
 (strings). \code{nominal_time} is optional and is retained only for scheduled-occasion
 sparse analyses; ordinary NCA continues to use actual \code{time}.}
+
+\item{route}{\strong{Required.} Name of the column in \code{data} that holds the
+administration route of each profile (default \code{"ROUTE"}). There is no
+default route and a literal value cannot be passed: add the column first
+(for example \code{data$ROUTE <- "extravascular"} for an oral-only study). Accepted
+values are listed in the "Route" section below.}
 
 \item{infusion_duration}{Optional column name holding IV infusion durations.}
 
@@ -133,6 +139,31 @@ When analyzing large-scale simulation panels with multi-column design keys
 \item Join back: \code{dplyr::left_join(meta, nca_wide, by = "profile_id")}.
 }
 }
+\section{Route}{
+
+Every profile needs an administration route, because it decides which
+parameters can be estimated: after an extravascular dose clearance and volume
+are only identifiable as CL/F and Vz/F, an IV bolus is extrapolated back to
+time zero, and an IV infusion needs its duration (\code{infusion_duration}). The
+route is read from the profile's earliest row and must be one of the values
+below. Matching ignores case and treats \code{-}, \verb{_} and spaces as nothing, so
+\code{"IV_Bolus"} and \code{"iv bolus"} both work.\tabular{ll}{
+   Route \tab Accepted values \cr
+   IV bolus \tab \code{"iv-bolus"}, \code{"iv"}, \code{"intravenous-bolus"}, \code{"bolus"} \cr
+   IV infusion \tab \code{"iv-infusion"}, \code{"infusion"}, \code{"intravenous-infusion"} \cr
+   Extravascular \tab \code{"extravascular"}, \code{"ev"}, \code{"po"}, \code{"oral"} \cr
+}
+
+
+A missing column, a blank value or any other spelling (for example
+\code{"intravascular"}, or an ADaM \code{EXROUTE} term such as \code{"INTRAVENOUS"}) stops the
+call with a message naming the offending values; recode them first. The
+opnca-native, ADaM and NONMEM column conventions are compared in the "Data
+format conventions" article. \code{\link[=opnca_morphometry]{opnca_morphometry()}}, \code{\link[=screen_outliers]{screen_outliers()}},
+\code{\link[=opnca_bioequivalence]{opnca_bioequivalence()}} and \code{\link[=validate_engines]{validate_engines()}} apply the same rule;
+\code{\link[=opnca_fim]{opnca_fim()}} reads the route more loosely (see its \code{route} argument).
+}
+
 \examples{
 theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
 fit <- opnca(theoph, metrics = c("cmax", "tmax", "auclast", "lambda_z", "half_life"))

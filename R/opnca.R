@@ -151,15 +151,95 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
   values
 }
 
+# Administration route. The engine needs it for every profile: it decides which
+# parameters are identifiable (CL and Vz versus CL/F and Vz/F, IV-bolus
+# back-extrapolation, infusion handling). Matching is case-insensitive and
+# ignores "-", "_" and spaces, exactly as the Rust parser (`parse_route` in
+# opnca-io) does, so the accepted spellings below must stay in step with it
+# (a test runs every one through opnca()).
+.opnca_route_values <- function() {
+  list(
+    "IV bolus" = c("iv-bolus", "iv", "intravenous-bolus", "bolus"),
+    "IV infusion" = c("iv-infusion", "infusion", "intravenous-infusion"),
+    "Extravascular" = c("extravascular", "ev", "po", "oral")
+  )
+}
+
+.opnca_route_normalise <- function(x) {
+  gsub("[-_ ]", "", tolower(as.character(x)))
+}
+
+.opnca_route_accepted_text <- function() {
+  vals <- .opnca_route_values()
+  paste(
+    vapply(names(vals), function(n) paste0(n, ": ", paste0("\"", vals[[n]], "\"", collapse = ", ")), character(1)),
+    collapse = "; "
+  )
+}
+
+# Check the route column the way the engine reads it: one value per profile,
+# taken from the profile's earliest row. Fails up front with a message that
+# names the column, the offending values and the accepted spellings, instead of
+# the engine's "row 0" parse error or a cryptic subsetting error.
+.opnca_check_route <- function(data, route, id = NULL, time = NULL) {
+  hint <- paste0(
+    "The route is required for every profile; it decides which parameters can be estimated. ",
+    "Accepted values (case-insensitive; '-', '_' and spaces are ignored) - ",
+    .opnca_route_accepted_text(), ". See the \"Route\" section of ?opnca."
+  )
+  if (is.null(route) || !is.character(route) || length(route) != 1L || is.na(route) || !nzchar(route)) {
+    stop("`route` must be the name of the column in `data` that holds the administration route. ", hint, call. = FALSE)
+  }
+  if (!(route %in% names(data))) {
+    stop("route column '", route, "' not found in data. ", hint, call. = FALSE)
+  }
+  values <- as.character(data[[route]])
+  keep <- rep(TRUE, length(values))
+  if (!is.null(id) && !is.null(time) && id %in% names(data) && time %in% names(data)) {
+    ids <- as.character(data[[id]])
+    ord <- order(suppressWarnings(as.double(data[[time]])), seq_along(ids))
+    first <- logical(length(ids))
+    first[ord[!duplicated(ids[ord])]] <- TRUE
+    keep <- first
+  }
+  who <- function(rows) {
+    ids <- if (!is.null(id) && id %in% names(data)) unique(as.character(data[[id]])[rows]) else which(rows)
+    shown <- utils::head(ids, 5L)
+    paste0(paste(shown, collapse = ", "), if (length(ids) > 5L) ", ..." else "")
+  }
+  blank <- keep & (is.na(values) | !nzchar(trimws(values)))
+  if (any(blank)) {
+    stop(
+      "route column '", route, "' is blank for ", sum(blank), " profile(s) (", who(blank), "). ", hint,
+      call. = FALSE
+    )
+  }
+  known <- unlist(.opnca_route_values(), use.names = FALSE)
+  bad <- keep & !(.opnca_route_normalise(values) %in% .opnca_route_normalise(known))
+  if (any(bad)) {
+    stop(
+      "route column '", route, "' has unrecognised value(s): ",
+      paste0("\"", unique(values[bad]), "\"", collapse = ", "), " (", who(bad), "). ", hint,
+      call. = FALSE
+    )
+  }
+  invisible(TRUE)
+}
+
 #' Run a tensor-native (or reference-engine) NCA calculation
 #'
 #' The exported R function makes **one batch-level Rust call** for the whole dataset
 #' (spec section 11.8, section 13.6) - never an R-side `lapply()` over subjects.
 #'
 #' @param data A data frame with one row per observation.
-#' @param id,time,nominal_time,concentration,dose,route Column names in `data`
+#' @param id,time,nominal_time,concentration,dose Column names in `data`
 #'   (strings). `nominal_time` is optional and is retained only for scheduled-occasion
 #'   sparse analyses; ordinary NCA continues to use actual `time`.
+#' @param route **Required.** Name of the column in `data` that holds the
+#'   administration route of each profile (default `"ROUTE"`). There is no
+#'   default route and a literal value cannot be passed: add the column first
+#'   (for example `data$ROUTE <- "extravascular"` for an oral-only study). Accepted
+#'   values are listed in the "Route" section below.
 #' @param infusion_duration Optional column name holding IV infusion durations.
 #' @param lloq Optional column name holding the lower limit of quantification.
 #' @param blq,missing,excluded Optional logical state-mask column names. These states
@@ -201,6 +281,29 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #' @param max_memory_mb Target maximum working memory in MB (default 512). Set to
 #'   `Inf`, `NULL`, or `<= 0` for unlimited memory (single monolithic batch).
 #' @param chunk_size Optional explicit profile chunk size override (default `NULL`).
+#' @section Route:
+#' Every profile needs an administration route, because it decides which
+#' parameters can be estimated: after an extravascular dose clearance and volume
+#' are only identifiable as CL/F and Vz/F, an IV bolus is extrapolated back to
+#' time zero, and an IV infusion needs its duration (`infusion_duration`). The
+#' route is read from the profile's earliest row and must be one of the values
+#' below. Matching ignores case and treats `-`, `_` and spaces as nothing, so
+#' `"IV_Bolus"` and `"iv bolus"` both work.
+#'
+#' | Route | Accepted values |
+#' |:---|:---|
+#' | IV bolus | `"iv-bolus"`, `"iv"`, `"intravenous-bolus"`, `"bolus"` |
+#' | IV infusion | `"iv-infusion"`, `"infusion"`, `"intravenous-infusion"` |
+#' | Extravascular | `"extravascular"`, `"ev"`, `"po"`, `"oral"` |
+#'
+#' A missing column, a blank value or any other spelling (for example
+#' `"intravascular"`, or an ADaM `EXROUTE` term such as `"INTRAVENOUS"`) stops the
+#' call with a message naming the offending values; recode them first. The
+#' opnca-native, ADaM and NONMEM column conventions are compared in the "Data
+#' format conventions" article. [opnca_morphometry()], [screen_outliers()],
+#' [opnca_bioequivalence()] and [validate_engines()] apply the same rule;
+#' [opnca_fim()] reads the route more loosely (see its `route` argument).
+#'
 #' @details
 #' `opnca()` ingests whole batches of concentration-time profiles and executes all
 #' NCA operators simultaneously in compiled Rust tensors with zero per-profile R looping.
@@ -267,6 +370,7 @@ opnca <- function(data,
     )
   }
 
+  .opnca_check_route(data, route, id, time)
   lloq_vec <- if (is.null(lloq)) NULL else as.double(data[[lloq]])
   nominal_time_vec <- if (is.null(nominal_time)) NULL else as.double(data[[nominal_time]])
   infusion_duration_vec <- if (is.null(infusion_duration)) NULL else as.double(data[[infusion_duration]])
@@ -450,7 +554,9 @@ terminal_candidates.opnca_fit <- function(x) {
 #' One batch-level Rust call per engine - not an R-side loop over subjects or metrics.
 #'
 #' @param data A data frame, same shape as [opnca()] expects.
-#' @param id,time,concentration,dose,route Column names in `data`.
+#' @param id,time,concentration,dose Column names in `data`.
+#' @param route Required column name holding the administration route, as for
+#'   [opnca()] (see the "Route" section there for the accepted values).
 #' @param lloq Optional column name holding the lower limit of quantification.
 #' @param engines Present for interface parity with spec section 13.6's shown call shape;
 #'   both engines are always compared (there is nothing else to validate against).
@@ -469,6 +575,7 @@ validate_engines <- function(data,
                               lloq = NULL,
                               engines = c("tensor", "reference"),
                               compatibility = "pknca") {
+  .opnca_check_route(data, route, id, time)
   lloq_vec <- if (is.null(lloq)) NULL else as.double(data[[lloq]])
   as.data.frame(rust_validate_engines(
     ids = as.character(data[[id]]),
@@ -571,7 +678,8 @@ point_outlier_rules <- function(zscore = 3.0,
 #' @param time Column name for actual sampling times (default `"ACTUAL_TIME"`).
 #' @param concentration Column name for drug concentrations (default `"CONC"`).
 #' @param dose Column name for administered dose (default `"DOSE"`).
-#' @param route Column name for administration route (default `"ROUTE"`).
+#' @param route Required column name for the administration route (default
+#'   `"ROUTE"`); accepted values are listed in the "Route" section of [opnca()].
 #' @param period Column name for study period (default `"PERIOD"`).
 #' @param treatment Column name for treatment label, e.g. "R", "T" (default `"TREATMENT"`).
 #' @param sequence Optional column name for subject sequence, e.g. "RT", "TR". Inferred if NULL.
@@ -647,6 +755,7 @@ opnca_bioequivalence <- function(data,
     ids_raw
   }
 
+  .opnca_check_route(data, route, id, time)
   raw_res <- rust_bioequivalence(
     ids = ids_vec,
     actual_time = as.double(data[[time]]),
@@ -737,7 +846,8 @@ print.opnca_be <- function(x, ...) {
 #' @param time Actual sampling time column name (default `"ACTUAL_TIME"`).
 #' @param concentration Drug concentration column name (default `"CONC"`).
 #' @param dose Administered dose column name (default `"DOSE"`).
-#' @param route Administration route column name (default `"ROUTE"`).
+#' @param route Required column name for the administration route (default
+#'   `"ROUTE"`); accepted values are listed in the "Route" section of [opnca()].
 #' @param lloq_col Optional lower limit of quantification column name.
 #' @param blq_col Optional below-limit-of-quantification logical column name.
 #' @param missing_col Optional missing-observation logical column name.
@@ -793,6 +903,7 @@ screen_outliers <- function(data,
     stop("rules must be constructed with point_outlier_rules()", call. = FALSE)
   }
 
+  .opnca_check_route(data, route, id, time)
   raw_res <- rust_screen_outliers(
     ids = as.character(data[[id]]),
     actual_time = as.double(data[[time]]),
@@ -887,7 +998,8 @@ print.opnca_outliers <- function(x, ...) {
 #' @param nominal_time Optional nominal sampling time column name.
 #' @param concentration Concentration column name (default `"CONC"`).
 #' @param dose Administered dose column name (default `"DOSE"`).
-#' @param route Administration route column name (default `"ROUTE"`).
+#' @param route Required column name for the administration route (default
+#'   `"ROUTE"`); accepted values are listed in the "Route" section of [opnca()].
 #' @param infusion_duration Optional infusion duration column name.
 #' @param lloq Optional Lower Limit of Quantification column name.
 #' @param blq Optional Below Limit of Quantification boolean column name.
@@ -940,6 +1052,7 @@ opnca_morphometry <- function(data,
                               cohort_evidence_threshold = 0.20,
                               blq_penalty_weight = 1.0,
                               dense_points = 100L) {
+  .opnca_check_route(data, route, id, time)
   raw_res <- rust_morphometry(
     ids = as.character(data[[id]]),
     actual_time = as.double(data[[time]]),
@@ -1446,7 +1559,13 @@ print.opnca_metabolite <- function(x, ...) {
 #' @param time Column name for elapsed actual sampling time (default `"ACTUAL_TIME"`).
 #' @param concentration Column name for observed concentration (default `"CONC"`).
 #' @param dose Column name for administered dose (default `"DOSE"`), or a single numeric scalar.
-#' @param route Column name for administration route (`"oral"`, `"iv_bolus"`, `"infusion"`), or a single character string. Default `"ROUTE"`.
+#' @param route Required. Column name holding the administration route (default
+#'   `"ROUTE"`), or a single route string applied to every row. Use the values in
+#'   the "Route" section of [opnca()]. FIM reads the route more loosely than
+#'   [opnca()]: it looks for `"oral"`, `"extravascular"`, `"po"`, `"bolus"`, `"iv"`
+#'   or `"infusion"` inside the value, and **anything it does not recognise (for
+#'   example `"intravenous"`) is treated as extravascular without a warning**, so
+#'   recode the column first.
 #' @param infusion_duration Column name for fixed IV infusion duration in hours, or a single numeric scalar.
 #' @param lloq Column name for Lower Limit of Quantification (LLOQ), or a single numeric scalar.
 #' @param mode Analysis mode: `"cohort"` (default, whole-cohort structural synthesis and IIV screen), `"profile"` (individual candidate ranking), or `"initial_estimates"` (NCA-anchored initial estimates).

@@ -44,7 +44,8 @@ screen_outliers(
 
 \item{dose}{Administered dose column name (default \code{"DOSE"}).}
 
-\item{route}{Administration route column name (default \code{"ROUTE"}).}
+\item{route}{Required column name for the administration route (default
+\code{"ROUTE"}); accepted values are listed in the "Route" section of \code{\link[=opnca]{opnca()}}.}
 
 \item{lloq_col}{Optional lower limit of quantification column name.}
 

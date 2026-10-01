@@ -45,7 +45,13 @@ opnca_fim(
 
 \item{dose}{Column name for administered dose (default \code{"DOSE"}), or a single numeric scalar.}
 
-\item{route}{Column name for administration route (\code{"oral"}, \code{"iv_bolus"}, \code{"infusion"}), or a single character string. Default \code{"ROUTE"}.}
+\item{route}{Required. Column name holding the administration route (default
+\code{"ROUTE"}), or a single route string applied to every row. Use the values in
+the "Route" section of \code{\link[=opnca]{opnca()}}. FIM reads the route more loosely than
+\code{\link[=opnca]{opnca()}}: it looks for \code{"oral"}, \code{"extravascular"}, \code{"po"}, \code{"bolus"}, \code{"iv"}
+or \code{"infusion"} inside the value, and \strong{anything it does not recognise (for
+example \code{"intravenous"}) is treated as extravascular without a warning}, so
+recode the column first.}
 
 \item{infusion_duration}{Column name for fixed IV infusion duration in hours, or a single numeric scalar.}
 

@@ -48,7 +48,8 @@ opnca_bioequivalence(
 
 \item{dose}{Column name for administered dose (default \code{"DOSE"}).}
 
-\item{route}{Column name for administration route (default \code{"ROUTE"}).}
+\item{route}{Required column name for the administration route (default
+\code{"ROUTE"}); accepted values are listed in the "Route" section of \code{\link[=opnca]{opnca()}}.}
 
 \item{period}{Column name for study period (default \code{"PERIOD"}).}
 

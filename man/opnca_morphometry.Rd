@@ -49,7 +49,8 @@ opnca_morphometry(
 
 \item{dose}{Administered dose column name (default \code{"DOSE"}).}
 
-\item{route}{Administration route column name (default \code{"ROUTE"}).}
+\item{route}{Required column name for the administration route (default
+\code{"ROUTE"}); accepted values are listed in the "Route" section of \code{\link[=opnca]{opnca()}}.}
 
 \item{infusion_duration}{Optional infusion duration column name.}
 

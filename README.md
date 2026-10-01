@@ -36,12 +36,16 @@ Building from source needs a Rust toolchain (`cargo` and `rustc`, see
 library(opnca)
 
 fit <- opnca(
-  data,
+  df,
   id = "USUBJID", time = "TIME", concentration = "CONC",
   dose = "DOSE", route = "ROUTE"
 )
 fit
 ```
+
+All five columns are required. `route` must hold `iv-bolus`, `iv-infusion` or
+`extravascular` for every profile (aliases such as `iv`, `infusion`, `po` and
+`oral` also work); see the "Route" section of `?opnca`.
 
 Arguments name the columns in your data. `suggest_opnca_args()` proposes arguments for your data, and `check_data_format()`
 reports problems before you run anything. The getting-started article walks

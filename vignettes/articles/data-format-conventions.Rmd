@@ -35,10 +35,48 @@ converts a unit on your behalf; you always remain the one calling `opnca()`.
 | `missing` | `MISSING` | `PCSTAT` | `MDV` |
 | `excluded` | `EXCLUDED` | `PCREASND` | *(no standard column)* |
 
+`id`, `time`, `concentration`, `dose` and `route` are required. The route is
+not optional, even for a study with one route: the engine needs it for every
+profile (see the next section).
+
 This table mirrors the monorepo's `docs/guide/03_data_formats.md` and the
 three internal spec tables in `R/data_conventions.R`
 (`.opnca_native_spec()`/`.adam_pc_ex_spec()`/`.nonmem_spec()`) - if one
 changes, update the others too.
+
+## Route values
+
+`route` names a column holding the administration route of each profile. It is
+required because it decides which parameters can be estimated: after an
+extravascular dose clearance and volume are only identifiable as CL/F and Vz/F,
+an IV bolus is extrapolated back to time zero, and an IV infusion needs its
+duration (`infusion_duration`). The route is read from each profile's earliest
+row, and must be one of these values. Matching ignores case and treats `-`, `_`
+and spaces as nothing, so `"IV_Bolus"` and `"iv bolus"` both work.
+
+| Route | Accepted values |
+| :--- | :--- |
+| IV bolus | `iv-bolus`, `iv`, `intravenous-bolus`, `bolus` |
+| IV infusion | `iv-infusion`, `infusion`, `intravenous-infusion` |
+| Extravascular | `extravascular`, `ev`, `po`, `oral` |
+
+A missing column, a blank value or any other spelling stops
+`opnca()` (and `opnca_morphometry()`, `screen_outliers()`,
+`opnca_bioequivalence()` and `validate_engines()`) with a message that names
+the offending values. In particular `"intravascular"` is not accepted, and
+ADaM `EXROUTE` terms such as `"ORAL"` or `"INTRAVENOUS"` need recoding (the
+former happens to match; the latter does not - use `"iv-bolus"` or
+`"iv-infusion"`). `opnca_fim()` is looser: it matches fragments such as `"oral"`
+or `"iv"` and treats anything it does not recognise as extravascular *without a
+warning*, so recode the column for FIM as well. The interactive app shows the
+same rule: the Route column is marked required, and the Data checks report an
+unmapped, blank or unrecognised route as an error that blocks the analysis.
+
+```{r route-recode}
+adam_route <- c("ORAL", "INTRAVENOUS", "oral")
+recode <- c(ORAL = "extravascular", INTRAVENOUS = "iv-bolus")
+unname(recode[toupper(adam_route)])
+```
 
 ## Checking an ADaM-shaped dataset
 
@@ -100,17 +138,18 @@ paper over for you:
   nonmem_data <- nonmem_data[nonmem_data$EVID == 0, ]
   ```
 
-* NONMEM-style datasets have no standard route column at all - one must be
-  supplied separately (here, a single-route study, so a literal value is
-  enough):
+* NONMEM-style datasets have no standard route column at all, but `opnca()`
+  requires one - add it (here, a single-route study, so a literal value is
+  enough; see "Route values" above for the accepted spellings):
 
   ```{r nonmem-fix-route}
   nonmem_data$ROUTE <- "extravascular"
   ```
 
 With those two user-authored fixes in place, the suggested arguments (minus
-`dose`/`route`, which now need the new column names spliced in by hand) work
-as expected:
+`dose`/`route`, which now need the new column names spliced in by hand - the
+warning about `route` is expected, since NONMEM has no standard route column)
+work as expected:
 
 ```{r nonmem-suggest}
 args <- suggest_opnca_args(check_data_format(nonmem_data, standard = "nonmem"))

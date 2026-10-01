@@ -19,7 +19,10 @@ validate_engines(
 \arguments{
 \item{data}{A data frame, same shape as \code{\link[=opnca]{opnca()}} expects.}
 
-\item{id, time, concentration, dose, route}{Column names in \code{data}.}
+\item{id, time, concentration, dose}{Column names in \code{data}.}
+
+\item{route}{Required column name holding the administration route, as for
+\code{\link[=opnca]{opnca()}} (see the "Route" section there for the accepted values).}
 
 \item{lloq}{Optional column name holding the lower limit of quantification.}
 

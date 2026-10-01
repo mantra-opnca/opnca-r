@@ -36,7 +36,7 @@
     // own Excluded picker adopts it after the next schema refresh.
     excluded: ["OPNCA_EXCLUDED", "EXCLUDED"]
   };
-  var REQUIRED = ["id", "time", "concentration"];
+  var REQUIRED = ["id", "time", "concentration", "route"];
   var currentSchema = null;
   var mapping = {};
 

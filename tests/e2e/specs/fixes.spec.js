@@ -369,3 +369,32 @@ test("the FIM fitted-curve chart has a log-scale toggle that survives choosing m
   await expect(page.locator("#status")).toHaveText(/FIM analysis complete\./, { timeout: 120000 });
   await expectLogToggle(page, "#fim-chart");
 });
+
+test("route is a required column: labelled, no (none) choice, and a bad route blocks the analysis", async ({ page }) => {
+  const monitor = await open(page, "cohort_sample.csv");
+  await nav(page, "data");
+  const mapping = page.locator('#mapping-form select[data-mapping-role="route"]');
+  await expect(page.locator("#mapping-form label", { hasText: "Route (required)" })).toBeVisible();
+  await expect(mapping.locator("option", { hasText: /^\(none\)$/ })).toHaveCount(0);
+  await expect(page.locator("#route-help")).toContainText("iv-bolus");
+  await expect(page.locator("#route-help")).toContainText("intravascular");
+
+  // An unrecognised spelling is an error in Data checks, and Run is off.
+  const csv = good(4).replace(/extravascular/g, "intravascular");
+  await page.locator("#upload-input").setInputFiles({ name: "mine.csv", mimeType: "text/csv", buffer: Buffer.from(csv, "utf8") });
+  await expect(page.locator("#dataset-label")).toHaveText(/uploaded file/);
+  await expect(page.locator("#qc-list")).toContainText("intravascular");
+  await expect(page.locator("#qc-list")).toContainText("iv-bolus");
+  await nav(page, "codegen");
+  await expect(page.locator("#codegen-preview")).toBeDisabled();
+  await expect(page.locator("#an-blocked")).toContainText(/route/i);
+  await expect(page.locator('#codegen-form label', { hasText: "Route (required)" })).toHaveCount(1);
+
+  // A valid route runs.
+  await nav(page, "data");
+  await page.locator("#upload-input").setInputFiles({ name: "ok.csv", mimeType: "text/csv", buffer: Buffer.from(good(4).replace(/extravascular/g, "PO"), "utf8") });
+  await expect(page.locator("#dataset-label")).toHaveText(/uploaded file/);
+  await nav(page, "codegen");
+  await expect(page.locator("#codegen-preview")).toBeEnabled();
+  await healthy(page, monitor, "route required");
+});

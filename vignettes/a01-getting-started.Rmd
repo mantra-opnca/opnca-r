@@ -31,7 +31,10 @@ analysis, and validation/benchmarking.
 `opnca()` expects one row per observation, with (by default) columns
 `USUBJID`, `ACTUAL_TIME`, `CONC`, `DOSE`, and `ROUTE` — column names can be
 remapped via the `id`/`time`/`concentration`/`dose`/`route` arguments if your
-data uses different names. This package bundles a small single-subject
+data uses different names. All five are required; in particular `ROUTE` must
+hold `iv-bolus`, `iv-infusion` or `extravascular` for every profile (aliases such
+as `iv`, `infusion`, `po` and `oral` also work), because the route decides which
+parameters can be estimated. See the "Route" section of `?opnca`. This package bundles a small single-subject
 extravascular-dosing fixture for the examples below:
 
 ```{r setup}

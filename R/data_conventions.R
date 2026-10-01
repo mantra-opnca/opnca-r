@@ -24,7 +24,7 @@
       time = list(column = "ACTUAL_TIME", required = TRUE),
       concentration = list(column = "CONC", required = TRUE),
       dose = list(column = "DOSE", required = FALSE),
-      route = list(column = "ROUTE", required = FALSE),
+      route = list(column = "ROUTE", required = TRUE),
       nominal_time = list(column = "NOMINAL_TIME", required = FALSE),
       infusion_duration = list(column = "INF_DUR", required = FALSE),
       lloq = list(column = "LLOQ", required = FALSE),
@@ -57,7 +57,15 @@
       ),
       concentration = list(column = "PCSTRESN", required = TRUE, unit_column = "PCSTRESU"),
       dose = list(column = "EXDOSE", required = FALSE, unit_column = "EXDOSU"),
-      route = list(column = "EXROUTE", required = FALSE),
+      route = list(
+        column = "EXROUTE",
+        required = TRUE,
+        note = paste(
+          "EXROUTE holds controlled-terminology terms (for example ORAL,",
+          "INTRAVENOUS); recode them to a route opnca() accepts before",
+          "calling it - see the \"Route\" section of ?opnca."
+        )
+      ),
       nominal_time = list(column = "PCTPTNUM", required = FALSE),
       infusion_duration = list(column = NA_character_, required = FALSE),
       lloq = list(column = "PCLLOQ", required = FALSE),
@@ -100,11 +108,12 @@
       ),
       route = list(
         column = NA_character_,
-        required = FALSE,
+        required = TRUE,
         note = paste(
-          "NONMEM-style datasets have no standard route column; a route",
-          "value (\"iv_bolus\"/\"iv_infusion\"/\"extravascular\") must be",
-          "supplied separately or derived from CMT/protocol convention."
+          "NONMEM-style datasets have no standard route column, but opnca()",
+          "needs one: add a column holding \"iv-bolus\", \"iv-infusion\" or",
+          "\"extravascular\" (derived from CMT or the protocol), then pass its",
+          "name as `route`. See the \"Route\" section of ?opnca."
         )
       ),
       nominal_time = list(column = NA_character_, required = FALSE),
@@ -232,13 +241,20 @@
         ))
       }
     } else if (isTRUE(def$required)) {
-      # Every required role across all three specs above names at least one
-      # real candidate column, so `candidates_desc` is never empty here.
-      candidates_desc <- paste(candidate_cols, collapse = "' or '")
-      issues <- c(issues, sprintf(
-        "Role '%s' (opnca argument '%s') is required but no matching column was found (expected '%s').",
-        role, role, candidates_desc
-      ))
+      # A required role may have no standard column in a convention (route in
+      # NONMEM-style data) and gets its own wording.
+      if (length(candidate_cols) > 0L) {
+        candidates_desc <- paste(candidate_cols, collapse = "' or '")
+        issues <- c(issues, sprintf(
+          "Role '%s' (opnca argument '%s') is required but no matching column was found (expected '%s').",
+          role, role, candidates_desc
+        ))
+      } else {
+        issues <- c(issues, sprintf(
+          "Role '%s' (opnca argument '%s') is required but this convention has no standard column for it.",
+          role, role
+        ))
+      }
     }
 
     if (!is.null(def$note)) {

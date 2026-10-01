@@ -8,7 +8,7 @@
       title: "Loading data",
       steps: [
         "Pick a demo or drop a CSV (up to 5 MB). It is read by this R session and never leaves your machine.",
-        "Check that the subject, time and concentration columns were guessed correctly; change them if not.",
+        "Check that the subject, time, concentration and route columns were guessed correctly; change them if not. The route is required: iv-bolus, iv-infusion or extravascular (aliases such as iv, infusion, po and oral work).",
         "Fix anything under Data checks before analysing. Errors block the analysis, notes do not."
       ],
       tips: ["The dataset chip at the top shows what is loaded.", "Loading new data clears results that no longer describe it."]
@@ -25,7 +25,7 @@
     codegen: {
       title: "Choosing an analysis",
       steps: [
-        "Start from a preset, then adjust the route, the BLQ policy and the terminal-phase rules.",
+        "Start from a preset, then adjust the BLQ policy and the terminal-phase rules. The route column is required (see the Data view).",
         "Terminal-phase options appear only when you ask for half-life-dependent parameters.",
         "Run it, and copy the equivalent R code to repeat the analysis in a script."
       ],

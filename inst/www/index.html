@@ -99,9 +99,10 @@
               <label>Time <select data-mapping-role="time"></select></label>
               <label>Concentration <select data-mapping-role="concentration"></select></label>
               <label>Dose <select data-mapping-role="dose"><option value="">(none)</option></select></label>
-              <label>Route <select data-mapping-role="route"><option value="">(none)</option></select></label>
+              <label title="Administration route of each profile. Accepted values (case-insensitive): iv-bolus, iv, bolus; iv-infusion, infusion; extravascular, ev, po, oral.">Route (required) <select data-mapping-role="route"><option value="">(choose the route column)</option></select></label>
               <label>Excluded flag <select data-mapping-role="excluded"><option value="">(none)</option></select></label>
             </form>
+            <p class="muted small" id="route-help">Route is required: every profile needs an administration route, because it decides which parameters can be estimated (for example CL/F rather than CL after an oral dose). Use a column holding <code>iv-bolus</code> (or <code>iv</code>, <code>bolus</code>), <code>iv-infusion</code> (or <code>infusion</code>) or <code>extravascular</code> (or <code>ev</code>, <code>po</code>, <code>oral</code>); case and <code>-</code>/<code>_</code> do not matter. Anything else, such as <code>intravascular</code>, is rejected.</p>
           </div>
 
           <div class="card" id="preview-card" hidden>
@@ -211,7 +212,7 @@
           <label>Time <select name="time" data-role="time"></select></label>
           <label>Concentration <select name="concentration" data-role="concentration"></select></label>
           <label>Dose <select name="dose" data-role="dose"><option value="">(none)</option></select></label>
-          <label>Route <select name="route" data-role="route"><option value="">(none)</option></select></label>
+          <label title="Administration route of each profile. Accepted values (case-insensitive): iv-bolus, iv, bolus; iv-infusion, infusion; extravascular, ev, po, oral.">Route (required) <select name="route" data-role="route"><option value="">(choose the route column)</option></select></label>
           <label>Excluded (optional) <select name="excluded" data-role="excluded"><option value="">(none)</option></select></label>
         </fieldset>
         </details>
@@ -492,7 +493,7 @@
         <label>Time <select name="time" data-role="time"></select></label>
         <label>Concentration <select name="concentration" data-role="concentration"></select></label>
         <label>Dose <select name="dose" data-role="dose"></select></label>
-        <label>Route <select name="route" data-role="route"></select></label>
+        <label title="Administration route of each profile. Accepted values (case-insensitive): iv-bolus, iv, bolus; iv-infusion, infusion; extravascular, ev, po, oral.">Route (required) <select name="route" data-role="route"><option value="">(choose the route column)</option></select></label>
       </fieldset>
       <fieldset>
         <label>Nominal time <select name="nominal_time" data-role="nominal_time"><option value="">(none)</option></select></label>
@@ -578,7 +579,7 @@
         <label>Time <select name="time" data-role="time"></select></label>
         <label>Concentration <select name="concentration" data-role="concentration"></select></label>
         <label>Dose <select name="dose" data-role="dose"></select></label>
-        <label>Route <select name="route" data-role="route"></select></label>
+        <label title="Administration route of each profile. Accepted values (case-insensitive): iv-bolus, iv, bolus; iv-infusion, infusion; extravascular, ev, po, oral.">Route (required) <select name="route" data-role="route"><option value="">(choose the route column)</option></select></label>
       </fieldset>
       <fieldset>
         <label>Infusion duration <select name="infusion_duration" data-role="infusion_duration"><option value="">(none)</option></select></label>
@@ -674,7 +675,7 @@
         <label>Time <select name="time" data-role="time"></select></label>
         <label>Concentration <select name="concentration" data-role="concentration"></select></label>
         <label>Dose <select name="dose" data-role="dose"></select></label>
-        <label>Route <select name="route" data-role="route"></select></label>
+        <label title="Administration route of each profile. Accepted values (case-insensitive): iv-bolus, iv, bolus; iv-infusion, infusion; extravascular, ev, po, oral.">Route (required) <select name="route" data-role="route"><option value="">(choose the route column)</option></select></label>
       </fieldset>
       <fieldset>
         <label>LLOQ <select name="lloq_col" data-role="lloq"><option value="">(none)</option></select></label>
