@@ -51,6 +51,12 @@
         <div id="help-body"></div>
       </dialog>
       <div id="status" role="status" aria-live="polite" class="status-region"></div>
+      <div id="job-banner" class="job-banner" hidden>
+        <span class="job-spinner" aria-hidden="true"></span>
+        <span id="job-label" class="job-label"></span>
+        <span id="job-elapsed" class="job-elapsed" aria-label="Elapsed time">0:00</span>
+        <button type="button" id="job-cancel" class="ghost">Cancel</button>
+      </div>
 
       <main id="main" class="views">
         <section id="panel-data" class="tab-panel">
@@ -58,6 +64,8 @@
           <p class="lede">Load a dataset, tell opnca which columns hold the subject, time and
             concentration, and check that the rows look right before analysing.</p>
 
+          <details class="load-options" id="load-options" open>
+          <summary>Demo data and CSV upload</summary>
           <div class="grid two">
             <div class="card" id="demo-card">
               <h3>Try a demo</h3>
@@ -73,6 +81,7 @@
               </label>
             </div>
           </div>
+          </details>
 
           <div class="card" id="data-summary-card" hidden>
             <div class="card-head">
@@ -564,7 +573,7 @@
             <option value="initial_estimates">initial estimates - starting values from NCA</option>
           </select>
         </div>
-        <button type="submit" id="fim-run">Run FIM analysis</button>
+        <button type="submit" id="fim-run" data-runs-job>Run FIM analysis</button>
         <p id="fim-mode-help" class="muted small runbar-help"></p>
         <div id="fim-profile-selector" class="profile-selector-mount" hidden></div>
         <p id="fim-badge-legend" class="muted small" hidden><span class="subject-badge subject-badge-warn" aria-hidden="true">!</span> the best-ranked structure for that profile is not well identified (hover the badge for why).</p>
@@ -663,7 +672,7 @@
           <label class="chip-toggle" title="How much each profile moves the cohort mean"><input type="checkbox" name="bias_sensitivity" checked /> <span>5 Cohort bias</span></label>
           </div>
         </div>
-        <button type="submit" id="outliers-run">Screen for outliers</button>
+        <button type="submit" id="outliers-run" data-runs-job>Screen for outliers</button>
         <p id="outliers-exclusions" class="exclusion-note" aria-live="polite"></p>
       </div>
     <details class="tool-settings">
@@ -795,6 +804,7 @@
 
   <script src="api.js"></script>
   <script src="shell.js"></script>
+  <script src="jobs.js"></script>
   <script src="code-block.js"></script>
   <script src="data-view.js"></script>
   <script src="profile-selector.js"></script>

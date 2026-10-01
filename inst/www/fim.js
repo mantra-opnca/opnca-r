@@ -595,7 +595,7 @@
     try {
       window.opncaSetBusy(busyButton, true);
       window.opncaSetStatus("Running FIM analysis...");
-      var result = await window.opncaApi.postJson("/api/v1/analysis/fim", config);
+      var result = await window.opncaJobs.run("fim", config, "Running FIM analysis");
       renderFimResult(result);
       if (result.mode === "profile" && result.profile_id) {
         profileResultCache[result.profile_id] = result;
@@ -604,7 +604,11 @@
       hasRunOnce = true;
       window.opncaSetStatus("FIM analysis complete.");
     } catch (err) {
-      window.opncaSetStatus("FIM analysis failed: " + err.message, true);
+      if (err.cancelled) {
+        window.opncaSetStatus("FIM analysis cancelled.");
+      } else {
+        window.opncaSetStatus("FIM analysis failed: " + err.message, true);
+      }
     } finally {
       window.opncaSetBusy(busyButton, false);
     }

@@ -116,6 +116,10 @@ window.opncaFimCompare = (function () {
     var chips = el("div", "fim-selected");
     chips.setAttribute("aria-live", "polite");
     root.appendChild(chips);
+    var capNote = el("p", "fim-cap-note");
+    capNote.setAttribute("role", "status");
+    capNote.hidden = true;
+    root.appendChild(capNote);
 
     var paramHost = el("div", "table-scroll fim-params");
     root.appendChild(paramHost);
@@ -162,10 +166,14 @@ window.opncaFimCompare = (function () {
 
     function select(structure) {
       var at = state.selected.indexOf(structure);
+      capNote.hidden = true;
       if (at !== -1) {
         state.selected.splice(at, 1);
       } else if (state.selected.length >= MAX_SELECTED) {
-        window.opncaSetStatus("You can compare up to " + MAX_SELECTED + " models at a time. Remove one first.");
+        var capMessage = "You can compare up to " + MAX_SELECTED + " models at a time. Remove one first.";
+        capNote.textContent = capMessage;
+        capNote.hidden = false;
+        window.opncaSetStatus(capMessage);
         return;
       } else {
         state.selected.push(structure);

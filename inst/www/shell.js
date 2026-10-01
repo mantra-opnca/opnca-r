@@ -77,7 +77,21 @@
     return panels.some(function (p) { return p.id === "panel-" + name; }) ? name : "data";
   }
 
+  var currentView = null;
+  // Set by programmatic navigation (e.g. "Analysis complete." then jump to
+  // Results): that message is about the destination, so it must survive.
+  var keepStatusOnce = false;
+
   function show(name, moveFocus, quiet) {
+    // A status message belongs to the view it was written in: a hint like
+    // "You can compare up to 4 models" must not follow the user to another
+    // tab. Errors stay until replaced; long-running work is shown by the job
+    // banner (jobs.js), not the status line.
+    if (!keepStatusOnce && currentView !== null && currentView !== name && !statusEl.classList.contains("status-error")) {
+      statusEl.textContent = "";
+    }
+    keepStatusOnce = false;
+    currentView = name;
     buttons.forEach(function (b) {
       var selected = b.getAttribute("data-tab") === name;
       b.setAttribute("aria-selected", String(selected));
@@ -111,12 +125,13 @@
     window.scrollTo(0, 0);
   }
   window.opncaShowView = function (name) {
+    keepStatusOnce = true;
     window.location.hash = "#/" + name;
   };
 
   buttons.forEach(function (button) {
     button.addEventListener("click", function () {
-      window.opncaShowView(button.getAttribute("data-tab"));
+      window.location.hash = "#/" + button.getAttribute("data-tab");
     });
   });
   window.addEventListener("hashchange", function () {
@@ -158,6 +173,13 @@
     var schema = event.detail || {};
     var columns = (schema.columns || []).filter(function (c) { return !/^OPNCA_/.test(c); });
     var previous = window.opncaDataset;
+    // opnca_app(data = ...): the user brought their own data, so the demo and
+    // upload pickers start minimized (still one click away, and the section
+    // stays user-controlled after that).
+    var loadOptions = document.getElementById("load-options");
+    if (loadOptions && !previous && schema.source && schema.source.kind === "provided") {
+      loadOptions.open = false;
+    }
     window.opncaDataset = {
       loadId: schema.load_id === undefined ? null : schema.load_id,
       label: schema.source_label || "",

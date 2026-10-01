@@ -160,6 +160,15 @@ column picker then automatically selects, so a screening result here can
 actually change what those tabs compute next, not just be read on its
 own. "Clear all applied exclusions" undoes it.
 
+## Long-running analyses
+
+FIM and outlier screening run in a separate worker process, so the app stays
+responsive while they work. A banner under the status line shows what is
+running and the elapsed time, on whichever tab you are viewing; **Cancel**
+stops the run. Only one analysis runs at a time, so the other Run buttons are
+disabled until it finishes. The elapsed time is the only progress indicator -
+the engine does not report how far along it is.
+
 ## What's not here yet
 
 Bioequivalence and optimal sampling-design visualization aren't wired into

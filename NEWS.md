@@ -2,6 +2,18 @@
 
 # opnca (development)
 
+## Interactive app
+
+* FIM and outlier screening now run as background jobs in a worker process, so
+  a long run (e.g. a cohort FIM) no longer freezes the rest of the app. A
+  banner shows what is running and for how long on every tab, and has a Cancel
+  button that stops the run; only one analysis runs at a time. New routes:
+  `POST /api/v1/jobs`, `GET /api/v1/jobs/<id>` and `POST /api/v1/jobs/<id>/cancel`
+  (the synchronous `/api/v1/analysis/{fim,outliers}` routes are unchanged).
+  Progress is elapsed time, not a percentage.
+* A status hint (such as the "up to 4 models" message in FIM) no longer follows
+  you to another tab; the FIM cap message is also shown beside the chosen models.
+
 ## Documentation and validation
 
 * The administration route is a required column and is now documented as such:

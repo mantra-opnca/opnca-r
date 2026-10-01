@@ -1149,12 +1149,15 @@
   ))
 }
 
-.opnca_route_analysis_fim <- function(request, response, body, port, dataset_env) {
-  .opnca_route_validate_host(request, port)
+# Validates the request and works out what to run, without running it:
+# either list(failed = TRUE, status, envelope) or list(fn_name, args, post),
+# where `post(result)` finishes the result. The synchronous route and the
+# background job (R/app-jobs.R) share this, so they cannot drift apart.
+.opnca_prepare_fim <- function(body, dataset_env) {
+  fail <- function(status, envelope) list(failed = TRUE, status = status, envelope = envelope)
   missing_dataset <- .opnca_app_require_dataset(dataset_env)
   if (!is.null(missing_dataset)) {
-    response$status <- 404L
-    return(missing_dataset)
+    return(fail(404L, missing_dataset))
   }
 
   data <- dataset_env$data
@@ -1164,11 +1167,10 @@
             args$infusion_duration, args$lloq, args$excluded_col)
   )
   if (length(missing_cols) > 0) {
-    response$status <- 400L
-    return(.opnca_error_envelope(
+    return(fail(400L, .opnca_error_envelope(
       "UNKNOWN_COLUMN",
       paste0("Column(s) not found in the loaded dataset: ", paste(missing_cols, collapse = ", "))
-    ))
+    )))
   }
 
   # opnca_fim() itself has no excluded-observation concept (unlike opnca()/
@@ -1195,14 +1197,13 @@
   if (identical(args$mode, "profile") && !is.null(profile_id) && nzchar(profile_id)) {
     subset_rows <- data[[args$id]] == profile_id
     if (!any(subset_rows, na.rm = TRUE)) {
-      response$status <- 400L
       if (!is.null(excluded_rows) && any(excluded_rows[[args$id]] == profile_id, na.rm = TRUE)) {
-        return(.opnca_error_envelope(
+        return(fail(400L, .opnca_error_envelope(
           "ALL_EXCLUDED",
           paste0("Every observation of ", profile_id, " is excluded, so there is nothing to fit. Restore some points in Outliers.")
-        ))
+        )))
       }
-      return(.opnca_error_envelope("UNKNOWN_PROFILE", paste0("Profile not found: ", profile_id)))
+      return(fail(400L, .opnca_error_envelope("UNKNOWN_PROFILE", paste0("Profile not found: ", profile_id))))
     }
     data <- data[subset_rows, , drop = FALSE]
     if (!is.null(excluded_rows)) {
@@ -1218,29 +1219,45 @@
     args$top_k <- 0L
   }
 
-  result <- tryCatch(do.call(opnca_fim, c(list(data = data), args)), error = function(e) e)
+  mode <- args$mode
+  post <- function(result) {
+    result <- unclass(result)
+    if (identical(mode, "profile") && !is.null(excluded_rows)) {
+      # Shown on the chart as crosses so a dropped point is never silent.
+      result$excluded_observations <- lapply(seq_len(nrow(excluded_rows)), function(i) {
+        list(time = excluded_rows[[args$time]][i], concentration = excluded_rows[[args$concentration]][i])
+      })
+    }
+    result
+  }
+  list(fn_name = "opnca_fim", args = c(list(data = data), args), post = post)
+}
+
+.opnca_route_analysis_fim <- function(request, response, body, port, dataset_env) {
+  .opnca_route_validate_host(request, port)
+  prep <- .opnca_prepare_fim(body, dataset_env)
+  .opnca_run_prepared(prep, response)
+}
+
+# Runs a prepared analysis in this process (the synchronous routes).
+.opnca_run_prepared <- function(prep, response) {
+  if (isTRUE(prep$failed)) {
+    response$status <- prep$status
+    return(prep$envelope)
+  }
+  result <- tryCatch(do.call(get(prep$fn_name, envir = asNamespace("opnca")), prep$args), error = function(e) e)
   if (inherits(result, "error")) {
     response$status <- 422L
     return(.opnca_error_envelope("ANALYSIS_FAILED", conditionMessage(result)))
   }
-
-  result <- unclass(result)
-  if (identical(args$mode, "profile") && !is.null(excluded_rows)) {
-    # Shown on the chart as crosses so a dropped point is never silent.
-    result$excluded_observations <- lapply(seq_len(nrow(excluded_rows)), function(i) {
-      list(time = excluded_rows[[args$time]][i], concentration = excluded_rows[[args$concentration]][i])
-    })
-  }
-
-  .opnca_ok_envelope(result)
+  .opnca_ok_envelope(prep$post(result))
 }
 
-.opnca_route_analysis_outliers <- function(request, response, body, port, dataset_env) {
-  .opnca_route_validate_host(request, port)
+.opnca_prepare_outliers <- function(body, dataset_env) {
+  fail <- function(status, envelope) list(failed = TRUE, status = status, envelope = envelope)
   missing_dataset <- .opnca_app_require_dataset(dataset_env)
   if (!is.null(missing_dataset)) {
-    response$status <- 404L
-    return(missing_dataset)
+    return(fail(404L, missing_dataset))
   }
 
   data <- dataset_env$data
@@ -1249,27 +1266,29 @@
                       args$lloq_col, args$blq_col, args$missing_col, args$excluded_col)
   missing_cols <- .opnca_app_missing_columns(data, required_cols)
   if (length(missing_cols) > 0) {
-    response$status <- 400L
-    return(.opnca_error_envelope(
+    return(fail(400L, .opnca_error_envelope(
       "UNKNOWN_COLUMN",
       paste0("Column(s) not found in the loaded dataset: ", paste(missing_cols, collapse = ", "))
-    ))
+    )))
   }
 
   args$rules <- .opnca_app_build_outlier_rules(body)
-  result <- tryCatch(do.call(screen_outliers, c(list(data = data), args)), error = function(e) e)
-  if (inherits(result, "error")) {
-    response$status <- 422L
-    return(.opnca_error_envelope("ANALYSIS_FAILED", conditionMessage(result)))
+  post <- function(result) {
+    list(
+      observation_outliers = result$observation_outliers,
+      trajectory_outliers = result$trajectory_outliers,
+      metric_outliers = result$metric_outliers,
+      sensitivity_leverage = result$sensitivity_leverage,
+      bias_sensitivity = result$bias_sensitivity
+    )
   }
+  list(fn_name = "screen_outliers", args = c(list(data = data), args), post = post)
+}
 
-  .opnca_ok_envelope(list(
-    observation_outliers = result$observation_outliers,
-    trajectory_outliers = result$trajectory_outliers,
-    metric_outliers = result$metric_outliers,
-    sensitivity_leverage = result$sensitivity_leverage,
-    bias_sensitivity = result$bias_sensitivity
-  ))
+.opnca_route_analysis_outliers <- function(request, response, body, port, dataset_env) {
+  .opnca_route_validate_host(request, port)
+  prep <- .opnca_prepare_outliers(body, dataset_env)
+  .opnca_run_prepared(prep, response)
 }
 
 #' Build the plumber2 API used by opnca_app()
@@ -1287,6 +1306,8 @@
     mime_type = "application/json",
     default = TRUE
   )
+
+  job_env <- .opnca_new_job_env()
 
   plumber2::api(host = "127.0.0.1") |>
     plumber2::api_statics(at = "/", path = www_dir, fallthrough = TRUE, except = "api") |>
@@ -1340,5 +1361,14 @@
     }) |>
     plumber2::api_post("/api/v1/analysis/outliers", function(request, response, body) {
       .opnca_route_analysis_outliers(request, response, body, port, dataset_env)
+    }) |>
+    plumber2::api_post("/api/v1/jobs", function(request, response, body) {
+      .opnca_route_job_start(request, response, body, port, dataset_env, job_env)
+    }) |>
+    plumber2::api_get("/api/v1/jobs/<id>", function(request, response, id) {
+      .opnca_route_job_status(request, response, id, port, job_env)
+    }) |>
+    plumber2::api_post("/api/v1/jobs/<id>/cancel", function(request, response, id) {
+      .opnca_route_job_cancel(request, response, id, port, job_env)
     })
 }

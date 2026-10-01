@@ -202,13 +202,14 @@ test("FIM's profile mode reveals a profile selector and plots a fitted-curve-vs-
   // than just re-checking the "complete" status text, which would already
   // match from the first run) is what actually proves this.
   const secondFimCall = page.waitForResponse(
-    (response) => response.url().includes("/api/v1/analysis/fim") && response.request().method() === "POST",
+    (response) => response.url().endsWith("/api/v1/jobs") && response.request().method() === "POST",
     { timeout: 60000 }
   );
   await chip("cohort-04").click();
   const response = await secondFimCall;
   const body = await response.json();
-  expect(body.data.profile_id).toBe("cohort-04");
+  expect(body.data.kind).toBe("fim");
+  expect(JSON.parse(response.request().postData()).params.profile_id).toBe("cohort-04");
   await expect(page.locator("#status")).toHaveText(/FIM analysis complete\./, { timeout: 60000 });
 
   // Revisiting cohort-03 - already fit once above - renders instantly from
@@ -218,7 +219,7 @@ test("FIM's profile mode reveals a profile selector and plots a fitted-curve-vs-
   // already does for every subject.
   let fimRequestCount = 0;
   page.on("request", (request) => {
-    if (request.url().includes("/api/v1/analysis/fim") && request.method() === "POST") {
+    if (request.url().endsWith("/api/v1/jobs") && request.method() === "POST") {
       fimRequestCount++;
     }
   });

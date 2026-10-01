@@ -392,6 +392,47 @@ button.ghost {
   font-weight: 600;
 }
 
+.job-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0 var(--space-6) var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--accent-soft);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.9rem;
+}
+
+.job-banner[hidden] {
+  display: none;
+}
+
+.job-label {
+  flex: 1;
+  font-weight: 600;
+}
+
+.job-elapsed {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.job-spinner {
+  width: 0.9rem;
+  height: 0.9rem;
+  border: 2px solid var(--accent);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: opnca-spin 0.7s linear infinite;
+}
+
+.fim-cap-note {
+  margin: var(--space-1) 0 0;
+  font-size: 0.85rem;
+  color: var(--warn);
+}
+
 .views {
   padding: var(--space-2) var(--space-6) var(--space-6);
   max-width: 76rem;
@@ -2081,4 +2122,14 @@ pre.code {
   padding: 0 0.4rem;
   font: inherit;
   background: var(--bg-elevated);
+}
+
+.load-options {
+  margin-bottom: var(--space-4);
+}
+
+.load-options > summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: var(--space-2) 0;
 }

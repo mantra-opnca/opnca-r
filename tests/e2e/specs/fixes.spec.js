@@ -398,3 +398,63 @@ test("route is a required column: labelled, no (none) choice, and a bad route bl
   await expect(page.locator("#codegen-preview")).toBeEnabled();
   await healthy(page, monitor, "route required");
 });
+
+test("a status hint does not follow the user to another tab (FIM model cap)", async ({ page }) => {
+  test.setTimeout(180000);
+  await open(page, "cohort_sample.csv");
+  await nav(page, "fim");
+  await page.locator("#fim-mode-select").selectOption("profile");
+  await page.locator("#fim-profile-selector .subject-chip", { hasText: "cohort-03" }).click();
+  await page.getByRole("button", { name: "Run FIM analysis" }).click();
+  await expect(page.locator("#status")).toHaveText(/FIM analysis complete\./, { timeout: 120000 });
+
+  const boxes = page.locator(".fim-compare-table tbody input[type=checkbox]");
+  for (let i = 0; i < 4; i++) { await boxes.nth(i).check(); }
+  await boxes.nth(4).check();
+  await expect(page.locator(".fim-cap-note")).toContainText("up to 4 models");
+  await expect(page.locator("#status")).toContainText("up to 4 models");
+
+  await nav(page, "outliers");
+  await expect(page.locator("#status")).toHaveText("");
+});
+
+test("a long FIM run shows a job banner on every tab, blocks a second run, and can be cancelled", async ({ page }) => {
+  test.setTimeout(180000);
+  await open(page, "cohort_sample.csv");
+  await nav(page, "fim");
+  await page.locator("#fim-mode-select").selectOption("cohort");
+  await page.getByRole("button", { name: "Run FIM analysis" }).click();
+
+  const banner = page.locator("#job-banner");
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText("Running FIM analysis");
+
+  // The banner follows the user, and the other analysis cannot be started over it.
+  await nav(page, "outliers");
+  await expect(banner).toBeVisible();
+  await expect(page.getByRole("button", { name: "Screen for outliers" })).toBeDisabled();
+
+  // The server stays responsive while the job runs.
+  const health = await page.request.get(api("/api/v1/health"));
+  expect(health.ok()).toBeTruthy();
+
+  await page.locator("#job-cancel").click();
+  await expect(banner).toBeHidden({ timeout: 20000 });
+  await expect(page.getByRole("button", { name: "Screen for outliers" })).toBeEnabled();
+  await expect(page.locator("#status")).toHaveText(/FIM analysis cancelled\./);
+
+  // The slot is free again: outliers now run to completion.
+  await page.getByRole("button", { name: "Screen for outliers" }).click();
+  await expect(page.locator("#status")).toHaveText(/Outlier screening complete\./, { timeout: 60000 });
+});
+
+test("the jobs API refuses a second job and cancel frees the slot", async ({ request }) => {
+  await request.post(api("/api/v1/datasets/demo/cohort_sample.csv"), { data: {} });
+  const first = await request.post(api("/api/v1/jobs"), { data: { kind: "fim", params: { mode: "cohort" } } });
+  expect(first.status()).toBe(202);
+  const id = (await first.json()).data.job_id;
+  const second = await request.post(api("/api/v1/jobs"), { data: { kind: "outliers", params: {} } });
+  expect(second.status()).toBe(409);
+  const cancelled = await request.post(api("/api/v1/jobs/" + id + "/cancel"), { data: {} });
+  expect(["cancelled", "done"]).toContain((await cancelled.json()).data.state);
+});

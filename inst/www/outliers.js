@@ -551,7 +551,7 @@
       var profilesResponse = await window.opncaApi.getJson("/api/v1/dataset/profiles?" + lastProfileQuery);
       lastProfiles = profilesResponse.profiles;
 
-      var result = await window.opncaApi.postJson("/api/v1/analysis/outliers", body);
+      var result = await window.opncaJobs.run("outliers", body, "Screening for outliers");
       lastResult = result;
       ranSig = window.opncaSchemaSig;
       lastResult.idColumn = body.id;
@@ -630,7 +630,11 @@
 
       window.opncaSetStatus("Outlier screening complete.");
     } catch (err) {
-      window.opncaSetStatus("Outlier screening failed: " + err.message, true);
+      if (err.cancelled) {
+        window.opncaSetStatus("Outlier screening cancelled.");
+      } else {
+        window.opncaSetStatus("Outlier screening failed: " + err.message, true);
+      }
     } finally {
       window.opncaSetBusy(submitButton, false);
     }

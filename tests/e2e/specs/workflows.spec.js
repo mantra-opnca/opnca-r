@@ -1166,7 +1166,7 @@ test("fim profile mode: Compare models explains the ranking, filters and groups 
 
   // Revisiting a fitted subject does not run the engine again.
   let posts = 0;
-  page.on("request", (r) => { if (r.url().includes("/api/v1/analysis/fim") && r.method() === "POST") { posts += 1; } });
+  page.on("request", (r) => { if (r.url().includes("/api/v1/jobs") && r.method() === "POST") { posts += 1; } });
   await strip.filter({ hasText: "cohort-04" }).click();
   await expect(page.locator("#fim-result .fim-insight")).toBeVisible({ timeout: 90000 });
   await expect(page.locator("#panel-fim button.busy")).toHaveCount(0, { timeout: 90000 });

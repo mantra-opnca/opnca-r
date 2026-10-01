@@ -38,5 +38,43 @@ window.opncaApi = (function () {
     });
   }
 
-  return { getJson: getJson, postJson: postJson, postText: postText };
+  // Long analyses run as server-side jobs: start one, poll until it settles,
+  // and resolve with its result. `onTick(job)` fires on every poll (elapsed
+  // time etc.); `onStart(jobId)` once the job exists, so the caller can cancel.
+  // A cancelled job rejects with err.cancelled = true.
+  async function runJob(kind, params, hooks) {
+    hooks = hooks || {};
+    var job = await postJson("/api/v1/jobs", { kind: kind, params: params || {} });
+    if (hooks.onStart) { hooks.onStart(job.job_id); }
+    if (hooks.onTick) { hooks.onTick(job); }
+    var failures = 0;
+    while (true) {
+      await new Promise(function (resolve) { window.setTimeout(resolve, 500); });
+      try {
+        job = await getJson("/api/v1/jobs/" + encodeURIComponent(job.job_id));
+        failures = 0;
+      } catch (e) {
+        // A single dropped poll is not the end of the job; give up after a few.
+        failures += 1;
+        if (failures >= 6) {
+          throw new Error("Lost contact with the analysis server: " + e.message);
+        }
+        continue;
+      }
+      if (hooks.onTick) { hooks.onTick(job); }
+      if (job.state === "done") { return job.result; }
+      if (job.state === "failed") { throw new Error(job.error || "The analysis failed."); }
+      if (job.state === "cancelled") {
+        var cancelled = new Error("cancelled");
+        cancelled.cancelled = true;
+        throw cancelled;
+      }
+    }
+  }
+
+  function cancelJob(jobId) {
+    return postJson("/api/v1/jobs/" + encodeURIComponent(jobId) + "/cancel", {});
+  }
+
+  return { getJson: getJson, postJson: postJson, postText: postText, runJob: runJob, cancelJob: cancelJob };
 })();
