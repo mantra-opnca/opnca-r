@@ -72,6 +72,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn dose_normalised_units_carry_the_dose_unit() {
+        let batch = sample_batch();
+        assert_eq!(unit_for(MetricId::Cmax, &batch), "mg/L");
+        assert_eq!(unit_for(MetricId::CmaxDoseNormalized, &batch), "mg/L/mg");
+        assert_eq!(unit_for(MetricId::AucLast, &batch), "mg/L*h");
+        assert_eq!(
+            unit_for(MetricId::AucLastDoseNormalized, &batch),
+            "mg/L*h/mg"
+        );
+    }
+
     fn sample_plan(metrics: Vec<MetricId>) -> ExecutionPlan {
         ExecutionPlan {
             metrics,

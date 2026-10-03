@@ -14,6 +14,7 @@ pub mod dose;
 pub mod exposure;
 pub mod likelihood;
 pub mod outliers;
+pub mod snapshot;
 pub mod sparse;
 pub mod terminal;
 

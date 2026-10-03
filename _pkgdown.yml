@@ -26,6 +26,8 @@ navbar:
           href: articles/fim-compartmental-analysis.html
         - text: "Regulatory research modules"
           href: articles/regulatory-research-modules.html
+        - text: "Analysis tensors"
+          href: articles/analysis-tensors.html
         - text: "Reference material"
         - text: "Data format conventions"
           href: articles/data-format-conventions.html
@@ -48,6 +50,10 @@ articles:
       - articles/optimal-sampling-design
       - articles/fim-compartmental-analysis
       - articles/regulatory-research-modules
+  - title: "Analysis tensors"
+    desc: "Inspect and export the aligned data an analysis consumes, including NumPy, PyTorch and TensorFlow."
+    contents:
+      - articles/analysis-tensors
   - title: "Reference material"
     contents:
       - articles/data-format-conventions
@@ -82,6 +88,15 @@ reference:
     contents:
       - blq_model
       - imputation_model
+
+  - title: "Analysis tensors"
+    desc: "The aligned concentration, time and observation-state tensors an analysis consumes, as R matrices, NumPy arrays or a portable .npz export."
+    contents:
+      - opnca_tensors
+      - print.opnca_analysis_tensors
+      - as.data.frame.opnca_analysis_tensors
+      - as_numpy
+      - write_opnca_tensors
 
   - title: "Cohort morphometry"
     contents:

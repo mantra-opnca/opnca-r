@@ -14,6 +14,15 @@ NULL
 #' @noRd
 rust_calculate <- function(ids, actual_time, concentration, dose, route, infusion_duration, lloq, nominal_time, blq, missing, excluded, interval, blq_predose, blq_postdose, blq_terminal, missingness, metrics, engine, reference_terminal, integration_method, aumc_linear_rule, terminal_min_points, terminal_adjusted_r2_tolerance, terminal_exclude_tmax, terminal_require_positive_lambda, terminal_min_adjusted_r2, terminal_min_half_life_span, terminal_max_auc_extrapolated_pct, terminal_compatibility, route_require_identifiable_systemic_volume, censored_likelihood, include_observed_only, censored_shortlist_size, censored_tile_size, censored_min_observed, censored_criterion, censored_max_iterations, multiple_imputation, impute_blq, imputation_replicates, imputation_seed, imputation_tile_size, imputation_sensitivity_shifts, imputation_max_iterations, max_memory_mb, chunk_size) .Call(wrap__rust_calculate, ids, actual_time, concentration, dose, route, infusion_duration, lloq, nominal_time, blq, missing, excluded, interval, blq_predose, blq_postdose, blq_terminal, missingness, metrics, engine, reference_terminal, integration_method, aumc_linear_rule, terminal_min_points, terminal_adjusted_r2_tolerance, terminal_exclude_tmax, terminal_require_positive_lambda, terminal_min_adjusted_r2, terminal_min_half_life_span, terminal_max_auc_extrapolated_pct, terminal_compatibility, route_require_identifiable_systemic_volume, censored_likelihood, include_observed_only, censored_shortlist_size, censored_tile_size, censored_min_observed, censored_criterion, censored_max_iterations, multiple_imputation, impute_blq, imputation_replicates, imputation_seed, imputation_tile_size, imputation_sensitivity_shifts, imputation_max_iterations, max_memory_mb, chunk_size)
 
+#' `opnca_tensors()`'s Rust half: one batch-level call into the core's shared
+#' `opnca_io::tensors::snapshots_for` (the same function `opnca tensors` calls), so R
+#' reimplements neither the tensorization nor the BLQ/missingness policy. Returns one
+#' list per requested stage (named by stage) holding R matrices in `[profile, time]`
+#' order, plus the snapshot's coordinates and metadata. With `output`, the core's own
+#' `.npz` + manifest writer produces the portable export.
+#' @noRd
+rust_tensors <- function(ids, actual_time, concentration, dose, route, lloq, nominal_time, blq, missing, excluded, blq_predose, blq_postdose, blq_terminal, missingness, stages, fields, engine, output) .Call(wrap__rust_tensors, ids, actual_time, concentration, dose, route, lloq, nominal_time, blq, missing, excluded, blq_predose, blq_postdose, blq_terminal, missingness, stages, fields, engine, output)
+
 #' `validate_engines()`'s Rust half: run both engines on the *user's own* batch (not a
 #' synthetic battery) across every currently-supported metric, one batch-level call
 #' per engine, and report per-profile-per-metric agreement.

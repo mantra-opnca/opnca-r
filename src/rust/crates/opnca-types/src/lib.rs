@@ -7,6 +7,13 @@
 use ndarray::{Array2, ArrayD};
 use serde::{Deserialize, Serialize};
 
+pub mod snapshot;
+pub use snapshot::{
+    AnalysisTensorSnapshot, AxisDescriptor, SnapshotCoordinates, SnapshotMetadata,
+    SnapshotPolicies, SnapshotTensor, TensorData, TensorDtype, TensorSelection, TensorStage,
+    ANALYSIS_TENSOR_SCHEMA_VERSION,
+};
+
 /// A dense `f64` tensor. Phase 1 primitives operate on the 2-D `[profile, time]` case
 /// (spec §3.1's minimal representation). Phase 9 retains sensitivity/replicate axes
 /// logically and flattens each bounded tile to this 2-D engine boundary; a general
@@ -220,7 +227,7 @@ pub enum Estimand {
 /// Conventional missingness/BLQ transformations applied before metric evaluation.
 /// Counts are per profile and are repeated on each metric result so a row remains
 /// self-describing after filtering or serialization (spec §8.3, §11.11).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObservationProvenance {
     pub structural_cells: usize,
     pub missing_cells: usize,

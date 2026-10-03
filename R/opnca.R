@@ -151,6 +151,23 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
   values
 }
 
+# The optional per-row columns shared by opnca() and opnca_tensors(): each is the
+# named column of `data` coerced to the type the engine expects, or NULL when the
+# argument is NULL. One definition, so the analysis and extraction paths cannot drift.
+.opnca_optional_columns <- function(data, lloq = NULL, nominal_time = NULL,
+                                    infusion_duration = NULL, blq = NULL,
+                                    missing = NULL, excluded = NULL) {
+  pull <- function(name, as_type) if (is.null(name)) NULL else as_type(data[[name]])
+  list(
+    lloq = pull(lloq, as.double),
+    nominal_time = pull(nominal_time, as.double),
+    infusion_duration = pull(infusion_duration, as.double),
+    blq = pull(blq, as.logical),
+    missing = pull(missing, as.logical),
+    excluded = pull(excluded, as.logical)
+  )
+}
+
 # Administration route. The engine needs it for every profile: it decides which
 # parameters are identifiable (CL and Vz versus CL/F and Vz/F, IV-bolus
 # back-extrapolation, infusion handling). Matching is case-insensitive and
@@ -383,12 +400,15 @@ opnca <- function(data,
   }
 
   .opnca_check_route(data, route, id, time)
-  lloq_vec <- if (is.null(lloq)) NULL else as.double(data[[lloq]])
-  nominal_time_vec <- if (is.null(nominal_time)) NULL else as.double(data[[nominal_time]])
-  infusion_duration_vec <- if (is.null(infusion_duration)) NULL else as.double(data[[infusion_duration]])
-  blq_vec <- if (is.null(blq)) NULL else as.logical(data[[blq]])
-  missing_vec <- if (is.null(missing)) NULL else as.logical(data[[missing]])
-  excluded_vec <- if (is.null(excluded)) NULL else as.logical(data[[excluded]])
+  optional <- .opnca_optional_columns(
+    data, lloq, nominal_time, infusion_duration, blq, missing, excluded
+  )
+  lloq_vec <- optional$lloq
+  nominal_time_vec <- optional$nominal_time
+  infusion_duration_vec <- optional$infusion_duration
+  blq_vec <- optional$blq
+  missing_vec <- optional$missing
+  excluded_vec <- optional$excluded
   tau_vec <- .opnca_resolve_tau(tau, data)
   max_memory_mb_val <- if (is.null(max_memory_mb) || !is.finite(max_memory_mb) || max_memory_mb <= 0) NULL else as.double(max_memory_mb)
   chunk_size_val <- if (is.null(chunk_size) || chunk_size <= 0) NULL else as.integer(chunk_size)

@@ -11,6 +11,7 @@ pub mod metric_id;
 pub mod outliers;
 pub mod output;
 pub mod stats;
+pub mod tensors;
 pub mod validate;
 
 pub use bundle::{generate_bundle_manifest, verify_bundle_manifest, ReproducibilityManifest};

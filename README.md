@@ -71,6 +71,7 @@ walk-through with screenshots.
 | Function | Purpose |
 |---|---|
 | `opnca()` | Batch NCA with configurable terminal, BLQ, missing-value and exclusion policies. |
+| `opnca_tensors()` | The aligned concentration, time and observation-state tensors an analysis consumes, with NumPy and `.npz` export. |
 | `opnca_bioequivalence()` | Built-in or custom-design bioequivalence and relative-bioavailability summaries. |
 | `screen_outliers()` | Point, trajectory, metric, crossover-delta and leverage diagnostics. |
 | `opnca_morphometry()` | Cohort-level shape summaries of concentration-time profiles. |
@@ -107,5 +108,6 @@ browser tests live in `tests/e2e` (Playwright).
 records which upstream release (version and commit) it is, and every crate's
 version must match it (this is separate from the R package version in
 `VERSION`). After a re-sync, update `UPSTREAM` and run
-`.github/scripts/check-crate-versions.sh --fix`. CI enforces the check; to also
+`.github/scripts/check-crate-versions.sh --fix` (the monorepo's
+`scripts/sync_r_crates.sh` does both). CI enforces the check; to also
 run it before each local commit, use `git config core.hooksPath .githooks`.

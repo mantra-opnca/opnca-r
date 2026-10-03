@@ -15,3 +15,4 @@
 ^vignettes/articles$
 ^LICENSE$
 ^data-raw$
+^\.githooks$

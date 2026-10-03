@@ -56,9 +56,8 @@ pub fn unit_for(metric: MetricId, batch: &BatchInput) -> String {
     let t = &batch.metadata.units.time;
     let d = &batch.metadata.units.dose;
     match metric {
-        MetricId::Cmax | MetricId::Cmin | MetricId::Clast | MetricId::CmaxDoseNormalized => {
-            c.clone()
-        }
+        MetricId::Cmax | MetricId::Cmin | MetricId::Clast => c.clone(),
+        MetricId::CmaxDoseNormalized => format!("{c}/{d}"),
         MetricId::Tmax
         | MetricId::Tmin
         | MetricId::Tlast
@@ -66,11 +65,10 @@ pub fn unit_for(metric: MetricId, batch: &BatchInput) -> String {
         | MetricId::TerminalSpan
         | MetricId::MrtInf
         | MetricId::MrtSystem => t.clone(),
-        MetricId::AucLast
-        | MetricId::AucTau
-        | MetricId::AucInfObs
-        | MetricId::AucInfPred
-        | MetricId::AucLastDoseNormalized => format!("{c}*{t}"),
+        MetricId::AucLast | MetricId::AucTau | MetricId::AucInfObs | MetricId::AucInfPred => {
+            format!("{c}*{t}")
+        }
+        MetricId::AucLastDoseNormalized => format!("{c}*{t}/{d}"),
         MetricId::AumcLast | MetricId::AumcInfObs | MetricId::AumcInfPred => {
             format!("{c}*{t}^2")
         }

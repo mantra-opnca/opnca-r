@@ -1,0 +1,164 @@
+---
+title: "Analysis tensors"
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+has_numpy <- requireNamespace("reticulate", quietly = TRUE) &&
+  reticulate::py_module_available("numpy")
+has_torch <- has_numpy && reticulate::py_module_available("torch")
+has_tf <- has_numpy && reticulate::py_module_available("tensorflow")
+```
+
+`opnca_tensors()` returns the aligned `[profile, time]` data an analysis actually
+consumes: concentration, actual time, optional nominal time and LLOQ, and the
+orthogonal observation-state masks. It makes one call into the core's
+analysis-tensor snapshot API, the same one behind `opnca tensors` on the command
+line, so R does not rebuild the padded tensors or reimplement the BLQ and missingness
+policies. Use it to check what entered a calculation, to build QC or plots, or to
+hand the same aligned data to NumPy, PyTorch or TensorFlow. It computes no NCA
+metrics and returns conventional, observed-only data: censored-likelihood and
+multiple-imputation tensors are a different estimand and are not part of this schema.
+
+## Retrieving and inspecting tensors
+
+```{r setup}
+library(opnca)
+
+cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
+x <- opnca_tensors(cohort, stage = "prepared")
+x
+```
+
+Numeric tensors are double matrices and masks are logical matrices, all `[profile, time]`
+with profile ids and `t1`, `t2`, ... labels in `dimnames`. Rows follow the order in
+which profile ids first appear in your data. Structural padding (profiles with fewer
+samples than the longest one) stays in place and is flagged by `structural`; it is not
+dropped and not replaced by `NA`, so it stays distinct from `missing`, `blq` and
+`excluded` cells.
+
+```{r inspect}
+x$tensors$concentration[1:3, ]
+x$masks$usable["cohort-03", ]
+```
+
+`as.data.frame()` gives a lossless long form (one row per profile and time position)
+for ordinary R workflows; the matrix form stays canonical for machine learning because
+it keeps the shape and the mask alignment.
+
+```{r long}
+head(as.data.frame(x), 4)
+```
+
+## Input and prepared stages
+
+`stage = "input"` is the batch as parsed, before any policy. `stage = "prepared"` is the
+exact batch after the BLQ and missingness policy, with three derived masks: `usable`
+(cells reductions may read), `barrier` (cells that break an integration segment) and
+`blq_substituted` (BLQ cells that received a deterministic substitution value).
+`stage = "both"` (the default) returns both, and the input state is never overwritten.
+
+```{r stages}
+d <- cohort
+d$BLQ <- d$CONC < 5 & d$ACTUAL_TIME > 0
+d$LLOQ <- 5
+both <- opnca_tensors(d, lloq = "LLOQ", blq = "BLQ",
+                       blq_postdose = "half-lloq", blq_terminal = "half-lloq")
+i <- which(both$prepared$masks$blq_substituted, arr.ind = TRUE)[1, ]
+cell <- function(snapshot, kind, name) snapshot[[kind]][[name]][i[[1]], i[[2]]]
+data.frame(
+  stage = c("input", "prepared"),
+  blq = c(cell(both$input, "masks", "blq"), cell(both$prepared, "masks", "blq")),
+  blq_substituted = c(NA, cell(both$prepared, "masks", "blq_substituted")),
+  concentration = c(cell(both$input, "tensors", "concentration"),
+                    cell(both$prepared, "tensors", "concentration"))
+)
+```
+
+Select only what you need with `fields =` (for example `fields = c("concentration",
+"usable")`): unselected fields are never copied out of the core, which matters for large
+batches. The export is one batch and does not use `opnca()`'s profile chunking.
+
+## Moving to NumPy
+
+R matrices are column-major and 1-based; NumPy arrays can be C-order (row-major) or
+Fortran-order and are 0-based. `as_numpy()` converts every matrix with
+`reticulate::np_array()` and keeps the axes as they are: shape `(profiles, time)`, with
+`float64` and `bool` retained unless you cast deliberately. Row `i` of an array is the
+`i`-th entry of `profile_id`, and array element `a[i, j]` is the R element
+`m[i + 1, j + 1]`. Python and PyTorch/TensorFlow are optional and are not dependencies
+of the package.
+
+```{r numpy, eval = has_numpy}
+np <- as_numpy(x)
+np$arrays$concentration$shape
+np$arrays$concentration$dtype
+np$arrays$usable$dtype
+np$profile_id
+```
+
+Check a few cells on both sides, so the example demonstrates alignment and not only that
+an object was constructed:
+
+```{r numpy-check, eval = has_numpy}
+reticulate::py_run_string("def cell(a, i, j): return a[i, j].item()")
+py_cell <- reticulate::py$cell
+stopifnot(
+  py_cell(np$arrays$concentration, 2L, 3L) == x$tensors$concentration[3, 4],
+  py_cell(np$arrays$usable, 0L, 0L) == x$masks$usable[1, 1]
+)
+c(python = py_cell(np$arrays$concentration, 2L, 3L), r = x$tensors$concentration[3, 4])
+```
+
+## PyTorch and TensorFlow
+
+Both frameworks take the NumPy arrays directly. These chunks run only when the library
+is installed.
+
+```{r torch, eval = has_torch}
+torch <- reticulate::import("torch", convert = FALSE)
+conc <- torch$from_numpy(np$arrays$concentration)   # float64 retained
+mask <- torch$from_numpy(np$arrays$usable)
+# A masked toy operation: mean concentration per profile over usable cells only.
+(torch$where(mask, conc, torch$zeros_like(conc))$sum(1L) / mask$sum(1L))$numpy()
+```
+
+```{r tensorflow, eval = has_tf}
+tf <- reticulate::import("tensorflow", convert = FALSE)
+conc <- tf$convert_to_tensor(np$arrays$concentration)   # float64 retained
+mask <- tf$convert_to_tensor(np$arrays$usable)
+# A masked toy operation: mean concentration per profile over usable cells only.
+total <- tf$reduce_sum(tf$where(mask, conc, tf$zeros_like(conc)), axis = 1L)
+(total / tf$reduce_sum(tf$cast(mask, conc$dtype), axis = 1L))$numpy()
+```
+
+Cast to `float32` for model training only deliberately, for example
+`as_numpy(x, dtype = "float32")` or `tf$cast()`; opnca never down-casts implicitly.
+
+The same toy operation in R, which should agree with either framework:
+
+```{r r-check}
+rowSums(ifelse(x$masks$usable, x$tensors$concentration, 0)) / rowSums(x$masks$usable)
+```
+
+## Portable file export
+
+`output =` (or `write_opnca_tensors()` on an existing result) has the core write an
+uncompressed `.npz` of named, non-pickled arrays (`input__concentration`,
+`prepared__usable`, ...) plus a `<stem>.manifest.json` that records the axes,
+coordinates, units, layout, policies and per-profile provenance. It is the same file
+that `opnca tensors` writes; there is no separate R-side format.
+
+```{r export}
+f <- tempfile(fileext = ".npz")
+paths <- write_opnca_tensors(x, f)
+basename(unlist(paths))
+```
+
+```{r load-npz, eval = has_numpy}
+z <- reticulate::import("numpy", convert = FALSE)$load(f, allow_pickle = FALSE)
+reticulate::py_to_r(z$files)
+```
+
+This interface is read-only: re-importing modified tensors as validated NCA input is not
+supported.

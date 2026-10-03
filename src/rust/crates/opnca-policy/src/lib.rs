@@ -109,6 +109,18 @@ pub enum BlqSubstitution {
     LloqOverSqrt2,
 }
 
+impl BlqSubstitution {
+    /// Stable kebab-case label, matching the CLI/config spelling.
+    pub fn label(self) -> &'static str {
+        match self {
+            BlqSubstitution::Exclude => "exclude",
+            BlqSubstitution::Zero => "zero",
+            BlqSubstitution::HalfLloq => "half-lloq",
+            BlqSubstitution::LloqOverSqrt2 => "lloq-over-sqrt2",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlqPolicy {
     pub predose: BlqSubstitution,
@@ -123,6 +135,16 @@ pub struct BlqPolicy {
 pub enum MissingnessPolicy {
     ExcludeAndBridge,
     ExcludeNoBridge,
+}
+
+impl MissingnessPolicy {
+    /// Stable kebab-case label, matching the CLI/config spelling.
+    pub fn label(self) -> &'static str {
+        match self {
+            MissingnessPolicy::ExcludeAndBridge => "exclude-and-bridge",
+            MissingnessPolicy::ExcludeNoBridge => "exclude-no-bridge",
+        }
+    }
 }
 
 /// What happens when a requested partial-interval boundary falls outside observed

@@ -71,7 +71,7 @@ pub struct ManifestVerificationReport {
     pub plan_hashes_match: bool,
 }
 
-fn compute_file_sha256(path: &Path) -> Result<String, IoError> {
+pub(crate) fn compute_file_sha256(path: &Path) -> Result<String, IoError> {
     let bytes = fs::read(path).map_err(|e| IoError::Read {
         path: path.display().to_string(),
         source: e,

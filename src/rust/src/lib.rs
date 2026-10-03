@@ -26,7 +26,10 @@ use opnca_policy::{
 };
 use opnca_reference_engine::{ReferenceEngine, ReferenceTerminalMode};
 use opnca_tensor_engine::TensorEngine;
-use opnca_types::{Estimand, MetricId, MetricResult, QualityFlag, ResultStatus};
+use opnca_types::{
+    Estimand, MetricId, MetricResult, QualityFlag, ResultStatus, SnapshotTensor, TensorData,
+    TensorSelection, TensorStage,
+};
 
 fn to_f64_vec(x: &Doubles) -> Vec<f64> {
     x.iter().map(|v| v.0).collect()
@@ -4453,9 +4456,236 @@ fn opnca_nonnull(x: Nullable<Doubles>, name: &str) -> extendr_api::Result<Double
 // Macro to generate exports.
 // This ensures exported functions are registered with R.
 // See corresponding C code in `entrypoint.c`.
+/// Matrix of an `f64` tensor in R's column-major `[profile, time]` layout.
+fn robj_f64_matrix(a: &opnca_types::TensorF64) -> Robj {
+    let (n, t) = a.dim();
+    RMatrix::<f64>::new_matrix(n, t, |r, c| a[[r, c]]).into()
+}
+
+/// Matrix of a boolean mask in R's column-major `[profile, time]` layout.
+fn robj_bool_matrix(a: &opnca_types::TensorBool) -> Robj {
+    let (n, t) = a.dim();
+    RMatrix::<Rbool>::new_matrix(n, t, |r, c| Rbool::from(a[[r, c]])).into()
+}
+
+fn robj_snapshot_tensor(tensor: &SnapshotTensor) -> Robj {
+    match &tensor.data {
+        TensorData::F64(a) => robj_f64_matrix(a),
+        TensorData::Bool(a) => robj_bool_matrix(a),
+    }
+}
+
+/// `opnca_tensors()`'s Rust half: one batch-level call into the core's shared
+/// `opnca_io::tensors::snapshots_for` (the same function `opnca tensors` calls), so R
+/// reimplements neither the tensorization nor the BLQ/missingness policy. Returns one
+/// list per requested stage (named by stage) holding R matrices in `[profile, time]`
+/// order, plus the snapshot's coordinates and metadata. With `output`, the core's own
+/// `.npz` + manifest writer produces the portable export.
+/// @noRd
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn rust_tensors(
+    ids: Strings,
+    actual_time: Doubles,
+    concentration: Doubles,
+    dose: Doubles,
+    route: Strings,
+    lloq: Nullable<Doubles>,
+    nominal_time: Nullable<Doubles>,
+    blq: Nullable<Logicals>,
+    missing: Nullable<Logicals>,
+    excluded: Nullable<Logicals>,
+    blq_predose: &str,
+    blq_postdose: &str,
+    blq_terminal: &str,
+    missingness: &str,
+    stages: Strings,
+    fields: Nullable<Strings>,
+    engine: &str,
+    output: Nullable<String>,
+) -> extendr_api::Result<List> {
+    let cols = build_raw_columns(
+        &ids,
+        &actual_time,
+        &concentration,
+        &dose,
+        &route,
+        Nullable::Null,
+        lloq,
+        nominal_time,
+        blq,
+        missing,
+        excluded,
+        Nullable::Null,
+    )?;
+    let batch = input::batch_from_columns(&cols).map_err(|e| Error::from(e.to_string()))?;
+
+    let parse_rule = |rule: &str| {
+        input::parse_blq_substitution(rule).map_err(|e| Error::from(e.to_string()))
+    };
+    let blq_policy = BlqPolicy {
+        predose: parse_rule(blq_predose)?,
+        postdose: parse_rule(blq_postdose)?,
+        terminal: parse_rule(blq_terminal)?,
+    };
+    let missingness = match missingness {
+        "exclude-and-bridge" | "bridge" => MissingnessPolicy::ExcludeAndBridge,
+        "exclude-no-bridge" | "no-bridge" => MissingnessPolicy::ExcludeNoBridge,
+        "multiple-imputation" => {
+            return Err(Error::from(
+                "opnca_tensors() exports conventional (observed-only) data; multiple-imputation tensors are not part of the v1 snapshot schema",
+            ))
+        }
+        other => {
+            return Err(Error::from(format!(
+                "unknown missingness policy {other:?}, expected exclude-and-bridge or exclude-no-bridge"
+            )))
+        }
+    };
+    let stage_list = to_string_vec(&stages)
+        .iter()
+        .map(|s| match s.as_str() {
+            "input" => Ok(TensorStage::Input),
+            "prepared" => Ok(TensorStage::Prepared),
+            other => Err(Error::from(format!(
+                "unknown stage {other:?}, expected input or prepared"
+            ))),
+        })
+        .collect::<extendr_api::Result<Vec<_>>>()?;
+    let selection = match &fields {
+        Nullable::NotNull(f) => TensorSelection::only(to_string_vec(f)),
+        Nullable::Null => TensorSelection::all(),
+    };
+    let snapshot_engine = match engine {
+        "tensor" => opnca_io::tensors::SnapshotEngine::Tensor,
+        "reference" => opnca_io::tensors::SnapshotEngine::Reference,
+        other => {
+            return Err(Error::from(format!(
+                "unknown engine {other:?}, expected tensor or reference"
+            )))
+        }
+    };
+
+    let snapshots = opnca_io::tensors::snapshots_for(
+        &batch,
+        &stage_list,
+        &selection,
+        &blq_policy,
+        missingness,
+        snapshot_engine,
+    )
+    .map_err(Error::from)?;
+
+    let manifest_path = match &output {
+        Nullable::NotNull(path) => Some(
+            opnca_io::tensors::write_export(
+                std::path::Path::new(path),
+                &snapshots,
+                &opnca_io::tensors::ExportContext {
+                    engine: snapshot_engine.label().to_string(),
+                    input_file: None,
+                },
+            )
+            .map_err(|e| Error::from(e.to_string()))?
+            .display()
+            .to_string(),
+        ),
+        Nullable::Null => None,
+    };
+
+    let mut named: Vec<(String, Robj)> = Vec::with_capacity(snapshots.len());
+    for snap in &snapshots {
+        let tensors: Vec<(String, Robj)> = snap
+            .tensors
+            .iter()
+            .map(|t| (t.name.clone(), robj_snapshot_tensor(t)))
+            .collect();
+        let dtypes: Vec<(String, Robj)> = snap
+            .tensors
+            .iter()
+            .map(|t| {
+                let kind = match t.data {
+                    TensorData::F64(_) => "f64",
+                    TensorData::Bool(_) => "bool",
+                };
+                (t.name.clone(), Robj::from(kind))
+            })
+            .collect();
+        let policies = match &snap.policies {
+            Some(p) => List::from_pairs([
+                ("blq_predose", Robj::from(p.blq_predose.as_str())),
+                ("blq_postdose", Robj::from(p.blq_postdose.as_str())),
+                ("blq_terminal", Robj::from(p.blq_terminal.as_str())),
+                ("missingness", Robj::from(p.missingness.as_str())),
+            ])
+            .into(),
+            None => Robj::from(()),
+        };
+        let provenance = match &snap.observation_provenance {
+            Some(rows) => {
+                let col = |f: fn(&opnca_types::ObservationProvenance) -> usize| -> Robj {
+                    Integers::from_values(rows.iter().map(|r| f(r) as i32)).into()
+                };
+                List::from_pairs([
+                    ("structural_cells", col(|r| r.structural_cells)),
+                    ("missing_cells", col(|r| r.missing_cells)),
+                    ("excluded_cells", col(|r| r.excluded_cells)),
+                    ("blq_cells", col(|r| r.blq_cells)),
+                    ("blq_substituted_cells", col(|r| r.blq_substituted_cells)),
+                    ("blq_excluded_cells", col(|r| r.blq_excluded_cells)),
+                    ("bridged_gaps", col(|r| r.bridged_gaps)),
+                    ("unbridged_gaps", col(|r| r.unbridged_gaps)),
+                ])
+                .into()
+            }
+            None => Robj::from(()),
+        };
+        let item = List::from_pairs([
+            ("schema_version", Robj::from(snap.schema_version)),
+            ("stage", Robj::from(snap.stage.as_str())),
+            (
+                "profile_id",
+                Strings::from_values(snap.coordinates.profile_id.iter().map(String::as_str))
+                    .into(),
+            ),
+            ("n_time", Robj::from(snap.axes[1].size as i32)),
+            ("tensors", List::from_pairs(tensors).into()),
+            ("dtypes", List::from_pairs(dtypes).into()),
+            (
+                "units",
+                List::from_pairs([
+                    ("concentration", Robj::from(snap.metadata.units.concentration.as_str())),
+                    ("time", Robj::from(snap.metadata.units.time.as_str())),
+                    ("dose", Robj::from(snap.metadata.units.dose.as_str())),
+                ])
+                .into(),
+            ),
+            ("layout", Robj::from(format!("{:?}", snap.metadata.layout))),
+            (
+                "route",
+                Strings::from_values(snap.metadata.route.iter().map(|r| format!("{r:?}"))).into(),
+            ),
+            (
+                "dose",
+                Doubles::from_values(snap.metadata.dose.iter().copied()).into(),
+            ),
+            ("policies", policies),
+            ("observation_provenance", provenance),
+        ]);
+        named.push((snap.stage.as_str().to_string(), item.into()));
+    }
+    let mut out = List::from_pairs(named);
+    out.set_attrib(
+        "manifest_path",
+        manifest_path.map(Robj::from).unwrap_or_else(|| Robj::from(())),
+    )?;
+    Ok(out)
+}
+
 extendr_module! {
     mod opnca;
     fn rust_calculate;
+    fn rust_tensors;
     fn rust_validate_engines;
     fn rust_terminal_candidates;
     fn rust_benchmark_opnca;

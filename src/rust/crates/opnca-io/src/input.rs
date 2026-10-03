@@ -42,9 +42,7 @@ pub struct RawColumns {
     pub blq: Option<Vec<bool>>,
     pub missing: Option<Vec<bool>>,
     pub excluded: Option<Vec<bool>>,
-    /// Dosing interval `tau` (same time unit as `actual_time`) for each row. A profile's
-    /// interval is the first value in its rows; it becomes `BatchMetadata.interval_bounds`
-    /// and enables the steady-state metrics (AUCtau, Cavg,ss, fluctuation, ...).
+    /// Dosing interval (tau) per row; the first row of each profile is used.
     pub interval: Option<Vec<f64>>,
 }
 
@@ -218,7 +216,10 @@ pub fn read_csv(path: &Path, columns: &CsvColumns) -> Result<RawColumns, IoError
             values.push(row_excluded);
         }
         if let (Some(idx), Some(values)) = (interval_idx, interval.as_mut()) {
-            values.push(parse_f64(columns.interval.as_deref().unwrap_or("TAU"), idx)?);
+            values.push(parse_f64(
+                columns.interval.as_deref().unwrap_or("TAU"),
+                idx,
+            )?);
         }
     }
 
@@ -242,18 +243,41 @@ pub fn read_csv(path: &Path, columns: &CsvColumns) -> Result<RawColumns, IoError
     })
 }
 
-fn parse_route(raw: &str) -> Result<Route, IoError> {
+/// Accepted `ROUTE` spellings, shared by every parser in the workspace. Matching ignores
+/// case and `-`, `_` and spaces.
+pub const ACCEPTED_ROUTES: &str = "iv-bolus (iv, intravenous-bolus, bolus), \
+iv-infusion (infusion, intravenous-infusion), extravascular (ev, po, oral)";
+
+/// Parse an administration-route cell. Returns `None` for blank or unrecognised values;
+/// there is deliberately no default route.
+pub fn parse_route(raw: &str) -> Option<Route> {
     let normalized = raw.to_lowercase().replace(['-', '_', ' '], "");
     match normalized.as_str() {
-        "ivbolus" | "intravenousbolus" | "iv" | "bolus" => Ok(Route::IntravenousBolus),
-        "ivinfusion" | "intravenousinfusion" | "infusion" => Ok(Route::IntravenousInfusion),
-        "extravascular" | "ev" | "po" | "oral" => Ok(Route::Extravascular),
-        _ => Err(IoError::InvalidValue {
-            column: "ROUTE".into(),
-            row: 0,
-            value: raw.to_string(),
-            reason: "expected one of iv-bolus, iv-infusion, extravascular".into(),
-        }),
+        "ivbolus" | "intravenousbolus" | "iv" | "bolus" => Some(Route::IntravenousBolus),
+        "ivinfusion" | "intravenousinfusion" | "infusion" => Some(Route::IntravenousInfusion),
+        "extravascular" | "ev" | "po" | "oral" => Some(Route::Extravascular),
+        _ => None,
+    }
+}
+
+/// Error for a route cell that [`parse_route`] rejected. `row` is the 1-based data row.
+pub fn route_error(profile_id: &str, row: usize, raw: &str) -> IoError {
+    let reason = if raw.trim().is_empty() {
+        format!(
+            "ROUTE is required and is read from each profile's first row; profile \
+             {profile_id:?} has a blank route. Expected one of {ACCEPTED_ROUTES}"
+        )
+    } else {
+        format!(
+            "unrecognised route for profile {profile_id:?} (read from its first row). \
+             Expected one of {ACCEPTED_ROUTES}"
+        )
+    };
+    IoError::InvalidValue {
+        column: "ROUTE".into(),
+        row,
+        value: raw.to_string(),
+        reason,
     }
 }
 
@@ -357,14 +381,17 @@ pub fn batch_from_columns(cols: &RawColumns) -> Result<BatchInput, IoError> {
     for (i, rows) in sorted_rows.iter().enumerate() {
         profile_ids.push(ProfileId(order[i].to_string()));
         dose[[i, 0]] = cols.dose[rows[0]];
-        if let (Some(values), Some(tensor)) = (&cols.interval, interval_bounds.as_mut()) {
-            tensor[[i, 0]] = values[rows[0]];
-        }
         if let (Some(values), Some(tensor)) = (&cols.infusion_duration, infusion_duration.as_mut())
         {
             tensor[[i, 0]] = values[rows[0]];
         }
-        route.push(parse_route(&cols.route[rows[0]])?);
+        if let (Some(values), Some(tensor)) = (&cols.interval, interval_bounds.as_mut()) {
+            tensor[[i, 0]] = values[rows[0]];
+        }
+        let raw_route = &cols.route[rows[0]];
+        route.push(
+            parse_route(raw_route).ok_or_else(|| route_error(order[i], rows[0] + 1, raw_route))?,
+        );
 
         for (t, &row) in rows.iter().enumerate() {
             actual_time[[i, t]] = cols.actual_time[row];
@@ -1017,43 +1044,41 @@ pub fn synthetic_batch(n_profiles: usize, n_time: usize) -> BatchInput {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use std::io::Write;
+    #[test]
+    fn route_aliases_are_accepted_case_and_separator_insensitively() {
+        use super::parse_route;
+        use opnca_types::Route;
+        for v in ["IV", "iv_bolus", "Intravenous Bolus", "bolus"] {
+            assert_eq!(parse_route(v), Some(Route::IntravenousBolus), "{v}");
+        }
+        for v in ["infusion", "IV-Infusion", "intravenous_infusion"] {
+            assert_eq!(parse_route(v), Some(Route::IntravenousInfusion), "{v}");
+        }
+        for v in ["EV", "po", "Oral", "extravascular"] {
+            assert_eq!(parse_route(v), Some(Route::Extravascular), "{v}");
+        }
+        for v in ["", "  ", "intravenous", "sc", "tablet"] {
+            assert_eq!(parse_route(v), None, "{v:?}");
+        }
+    }
 
     #[test]
-    fn batch_from_columns_carries_dosing_interval_per_profile() {
-        let cols = RawColumns {
-            ids: vec!["A".into(), "A".into(), "B".into(), "B".into()],
-            actual_time: vec![0.0, 6.0, 0.0, 12.0],
-            nominal_time: None,
-            concentration: vec![5.0, 4.0, 3.0, 2.0],
-            dose: vec![100.0; 4],
-            route: vec!["extravascular".into(); 4],
-            infusion_duration: None,
-            lloq: None,
-            blq: None,
-            missing: None,
-            excluded: None,
-            interval: Some(vec![6.0, 6.0, 12.0, 12.0]),
-        };
-        let batch = batch_from_columns(&cols).unwrap();
-        let tau = batch.metadata.interval_bounds.expect("interval supplied");
-        assert_eq!(tau.dim(), (2, 1));
-        assert_eq!(tau[[0, 0]], 6.0);
-        assert_eq!(tau[[1, 0]], 12.0);
-
-        let mut no_interval = cols.clone();
-        no_interval.interval = None;
-        assert!(batch_from_columns(&no_interval)
-            .unwrap()
-            .metadata
-            .interval_bounds
-            .is_none());
-
-        let mut short = cols;
-        short.interval = Some(vec![6.0]);
-        assert!(batch_from_columns(&short).is_err());
+    fn route_error_names_profile_row_and_aliases() {
+        let msg = super::route_error("S7", 12, "intravenous").to_string();
+        assert!(msg.contains("S7") && msg.contains("row 12"), "{msg}");
+        assert!(
+            msg.contains("intravenous-bolus") && msg.contains("oral"),
+            "{msg}"
+        );
+        let blank = super::route_error("S7", 12, " ").to_string();
+        assert!(
+            blank.contains("required") && blank.contains("blank"),
+            "{blank}"
+        );
     }
+
+    use super::*;
+    use std::io::Write;
 
     #[test]
     fn batch_from_columns_pads_ragged_profiles() {
@@ -1088,6 +1113,38 @@ mod tests {
         assert!(batch.structural[[1, 1]]);
         assert!(!batch.missing[[1, 1]]);
         assert_eq!(batch.metadata.route[1], Route::IntravenousBolus);
+    }
+
+    #[test]
+    fn batch_from_columns_carries_dosing_interval_per_profile() {
+        let mut cols = RawColumns {
+            ids: vec!["A".into(), "A".into(), "B".into()],
+            actual_time: vec![1.0, 0.0, 0.0],
+            nominal_time: None,
+            concentration: vec![5.0, 10.0, 20.0],
+            dose: vec![100.0, 100.0, 50.0],
+            route: vec!["extravascular".into(); 3],
+            infusion_duration: None,
+            lloq: None,
+            blq: None,
+            missing: None,
+            excluded: None,
+            interval: Some(vec![12.0, 12.0, 24.0]),
+        };
+        let batch = batch_from_columns(&cols).unwrap();
+        let tau = batch.metadata.interval_bounds.expect("interval_bounds set");
+        assert_eq!(tau.dim(), (2, 1));
+        assert_eq!(tau[[0, 0]], 12.0);
+        assert_eq!(tau[[1, 0]], 24.0);
+
+        cols.interval = Some(vec![12.0]);
+        assert!(batch_from_columns(&cols).is_err());
+        cols.interval = None;
+        assert!(batch_from_columns(&cols)
+            .unwrap()
+            .metadata
+            .interval_bounds
+            .is_none());
     }
 
     #[test]

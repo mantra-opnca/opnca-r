@@ -2,5 +2,5 @@
 # directory were synced from. Update on every re-sync, then run
 #   .github/scripts/check-crate-versions.sh --fix
 # so the Cargo manifests and Cargo.lock follow. (Not the R package version.)
-version=0.1.2
-commit=0aef24e
+version=0.1.3
+commit=749c4ea

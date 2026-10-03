@@ -1,6 +1,24 @@
 # opnca
 
-# opnca (development)
+# opnca 0.2.3
+
+## Analysis tensors
+
+* New `opnca_tensors()` returns the aligned `[profile, time]` concentration, actual
+  time, optional nominal time / LLOQ and observation-state masks (`structural`,
+  `observed`, `blq`, `missing`, `excluded`) an analysis consumes, at the `input` and
+  policy-`prepared` stages (or both). The prepared stage adds `usable`, `barrier` and
+  `blq_substituted`. It is one batch call into the core's versioned
+  `opnca-analysis-tensors/v1` snapshot API, shared with `opnca tensors`; R does not
+  reimplement the tensorization or the BLQ / missingness policy. Numeric tensors are
+  doubles, masks are logical, structural padding stays in place, and only conventional
+  (observed-only) data are exposed. `fields =` limits what is copied.
+* `print()` and `as.data.frame()` (a lossless long form) methods, `as_numpy()` for
+  NumPy arrays (needs the optional `reticulate`), and `output =` /
+  `write_opnca_tensors()` for the core's portable `.npz` + JSON manifest export.
+* New "Analysis tensors" article with NumPy, PyTorch and TensorFlow examples; those
+  libraries stay optional.
+* `opnca()` and `opnca_tensors()` share one helper for the optional per-row columns.
 
 ## Interactive app
 
@@ -68,6 +86,8 @@
   enables AUCtau, Cavg,ss, fluctuation, swing and peak/trough ratio. The
   underlying `RawColumns` gains an optional `interval` column that becomes the
   batch's `interval_bounds`.
+* Vendored Rust crates re-synced to upstream opnca 0.1.3 (`src/rust/UPSTREAM`,
+  version-checked against it).
 
 # opnca 0.2.2
 

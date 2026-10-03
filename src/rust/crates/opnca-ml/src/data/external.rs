@@ -175,17 +175,29 @@ pub fn extract_admiral_single_dose_batch(
         let id = row[ex_subject].trim().to_string();
         if let Ok(dose_val) = row[ex_dose].trim().parse::<f64>() {
             if dose_val > 0.0 && !subject_doses.contains_key(&id) {
-                let route_str = ex_route_col
-                    .map(|idx| row[idx].trim().to_lowercase())
-                    .unwrap_or_else(|| "extravascular".into());
-                let canonical_route =
-                    if route_str.contains("iv") || route_str.contains("intravenous") {
-                        "intravenous_bolus".to_string()
-                    } else if route_str.contains("infusion") {
-                        "intravenous_infusion".to_string()
-                    } else {
-                        "extravascular".to_string()
-                    };
+                let route_str = match ex_route_col {
+                    Some(idx) => row[idx].trim(),
+                    None => {
+                        return Err(MlError::Dataset(format!(
+                            "EX has no EXROUTE/ROUTE column, so the route of subject {id:?} \
+                             is unknown. Expected one of {}",
+                            opnca_io::input::ACCEPTED_ROUTES
+                        )))
+                    }
+                };
+                let canonical_route = match opnca_io::input::parse_route(route_str) {
+                    Some(opnca_types::Route::IntravenousBolus) => "intravenous_bolus",
+                    Some(opnca_types::Route::IntravenousInfusion) => "intravenous_infusion",
+                    Some(opnca_types::Route::Extravascular) => "extravascular",
+                    None => {
+                        return Err(MlError::Dataset(format!(
+                            "unrecognised EXROUTE {route_str:?} for subject {id:?}; expected \
+                             one of {}",
+                            opnca_io::input::ACCEPTED_ROUTES
+                        )))
+                    }
+                }
+                .to_string();
                 let visit_str = ex_visit_col.map(|idx| row[idx].trim().to_string());
                 subject_doses.insert(id, (dose_val, canonical_route, visit_str));
             }
