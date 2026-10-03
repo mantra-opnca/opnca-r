@@ -1,6 +1,6 @@
 # opnca
 
-# opnca 0.2.3
+# opnca (development version)
 
 ## Analysis tensors
 
