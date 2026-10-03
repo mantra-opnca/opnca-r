@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Enable with: git config core.hooksPath .githooks
+# Blocks commits that leave the vendored Rust crates out of step with
+# src/rust/UPSTREAM (see .github/scripts/check-crate-versions.sh).
+if git diff --cached --name-only | grep -qE '^src/rust/(UPSTREAM|Cargo\.(toml|lock)|crates/[^/]+/Cargo\.toml)$'; then
+  exec "$(git rev-parse --show-toplevel)/.github/scripts/check-crate-versions.sh"
+fi

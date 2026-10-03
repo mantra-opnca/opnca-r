@@ -16,6 +16,11 @@
 
 ## Documentation and validation
 
+* The vendored Rust crates now report the upstream opnca version they were
+  synced from (0.1.2, not 0.1.0). `src/rust/UPSTREAM` records it, and a CI
+  check, a Rust test and an optional pre-commit hook keep the manifests from
+  drifting again (jprybylski/opnca-r#10).
+
 * The administration route is a required column and is now documented as such:
   a "Route" section in `?opnca` (linked from the other functions that take a
   `route`), the "Data format conventions" and getting-started articles, the

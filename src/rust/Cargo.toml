@@ -16,7 +16,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.2"
 edition = "2021"
 publish = false
 license = "Apache-2.0"
@@ -36,7 +36,7 @@ tempfile = "3"
 [package]
 name = 'opnca'
 publish = false
-version = '0.1.0'
+version = "0.1.2"
 edition = '2021'
 rust-version = '1.65'
 license.workspace = true
