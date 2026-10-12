@@ -1,6 +1,6 @@
 # opnca
 
-# opnca (development version)
+# opnca 0.2.4
 
 ## `integration = "log-down"` is now a distinct rule (core opnca#57)
 
@@ -20,8 +20,6 @@
   `suggest_opnca_args()` now map it to `DUR`, and when a NONMEM-style frame has `RATE`
   but no `DUR` the report says why `RATE` was not used (derive `DUR = AMT / RATE`
   yourself). The data-format conventions article is updated to match (opnca-r#14).
-
-# opnca 0.2.4
 
 ## Bioequivalence and outlier screening follow `opnca()`'s exposure (core opnca#56, opnca-r#13)
 
