@@ -3,10 +3,13 @@
 //! Evaluates classical 2x2, 2x4, and parallel crossover ANOVA models using
 //! explicit profile-wise calculations for differential testing against the tensor engine.
 
+use opnca_policy::ExposureSpec;
 use opnca_types::{
     BatchInput, BioequivalenceCriteria, BioequivalenceSummary, CrossoverDesignSpec,
     CrossoverDesignType, MetricId,
 };
+
+use crate::ReferenceEngine;
 
 /// Profile-wise reference implementation of bioequivalence evaluation.
 #[allow(
@@ -15,13 +18,15 @@ use opnca_types::{
     clippy::needless_range_loop
 )]
 pub fn evaluate_bioequivalence_reference(
+    engine: &ReferenceEngine,
     batch: &BatchInput,
     design: &CrossoverDesignSpec,
     criteria: &BioequivalenceCriteria,
     metric: MetricId,
+    exposure: &ExposureSpec,
 ) -> Result<BioequivalenceSummary, String> {
     let n_profiles = batch.concentration.dim().0;
-    let log_vals = compute_log_metric_values_reference(batch, metric)?;
+    let log_vals = compute_log_metric_values_reference(engine, batch, metric, exposure)?;
 
     match design.design_type {
         CrossoverDesignType::TwoByTwo => {
@@ -187,7 +192,7 @@ pub fn evaluate_bioequivalence_reference(
         }
         CrossoverDesignType::WilliamsFourByFour => {
             evaluate_custom_crossover_bioequivalence_reference(
-                batch, design, "R", "T", criteria, metric,
+                engine, batch, design, "R", "T", criteria, metric, exposure,
             )
         }
         CrossoverDesignType::Custom => Err("Custom designs must be analyzed via \
@@ -267,15 +272,18 @@ pub fn evaluate_bioequivalence_reference(
 /// `opnca_tensor_engine::bioequivalence::evaluate_custom_crossover_bioequivalence`.
 /// Used for [`CrossoverDesignType::Custom`] designs and for
 /// [`CrossoverDesignType::WilliamsFourByFour`]. RSABE is out of scope for this path.
+#[allow(clippy::too_many_arguments)]
 pub fn evaluate_custom_crossover_bioequivalence_reference(
+    engine: &ReferenceEngine,
     batch: &BatchInput,
     design: &CrossoverDesignSpec,
     reference_treatment: &str,
     test_treatment: &str,
     criteria: &BioequivalenceCriteria,
     metric: MetricId,
+    exposure: &ExposureSpec,
 ) -> Result<BioequivalenceSummary, String> {
-    let log_vals = compute_log_metric_values_reference(batch, metric)?;
+    let log_vals = compute_log_metric_values_reference(engine, batch, metric, exposure)?;
 
     let fit = crate::crossover_anova::fit_treatment_contrast_reference(
         &design.profile_subject,
@@ -325,64 +333,24 @@ pub fn evaluate_custom_crossover_bioequivalence_reference(
     })
 }
 
-/// Computes per-profile log-transformed metric values, independently mirroring the
-/// tensor engine's own `compute_log_metric_values`, using this crate's own inline
-/// per-cell usability check rather than a shared mask helper.
-#[allow(
-    clippy::wildcard_in_or_patterns,
-    clippy::manual_range_contains,
-    clippy::needless_range_loop
-)]
+/// Per-profile log exposure from the reference engine's own exposure integration under
+/// `exposure`; the independent counterpart of the tensor engine's `compute_log_metric_values`.
+#[allow(clippy::too_many_arguments)]
 fn compute_log_metric_values_reference(
+    engine: &ReferenceEngine,
     batch: &BatchInput,
     metric: MetricId,
+    exposure: &ExposureSpec,
 ) -> Result<Vec<f64>, String> {
-    let (n_profiles, n_time) = batch.concentration.dim();
-
-    let mut metric_vals = vec![0.0f64; n_profiles];
-    for p in 0..n_profiles {
-        match metric {
-            MetricId::Cmax => {
-                let mut max_c = 0.0f64;
-                for t in 0..n_time {
-                    let usable = batch.observed[[p, t]]
-                        && !batch.structural[[p, t]]
-                        && !batch.blq[[p, t]]
-                        && !batch.missing[[p, t]]
-                        && !batch.excluded[[p, t]];
-                    if usable {
-                        max_c = max_c.max(batch.concentration[[p, t]]);
-                    }
-                }
-                metric_vals[p] = max_c;
-            }
-            MetricId::AucLast | MetricId::AucInfObs | _ => {
-                let mut auc = 0.0f64;
-                let mut prev: Option<(f64, f64)> = None;
-                for t in 0..n_time {
-                    let usable = batch.observed[[p, t]]
-                        && !batch.structural[[p, t]]
-                        && !batch.blq[[p, t]]
-                        && !batch.missing[[p, t]]
-                        && !batch.excluded[[p, t]];
-                    if usable {
-                        let tm = batch.actual_time[[p, t]];
-                        let c = batch.concentration[[p, t]];
-                        if let Some((p_tm, p_c)) = prev {
-                            auc += 0.5 * (tm - p_tm) * (p_c + c);
-                        }
-                        prev = Some((tm, c));
-                    }
-                }
-                metric_vals[p] = auc;
-            }
-        }
+    if !matches!(metric, MetricId::Cmax | MetricId::AucLast) {
+        return Err(format!(
+            "bioequivalence supports the cmax and auclast metrics, not {metric:?}"
+        ));
     }
-
+    let metric_vals = engine.profile_metric_values(batch, metric, exposure)?;
     if metric_vals.iter().any(|&v| v <= 0.0 || !v.is_finite()) {
         return Err("all profiles must have strictly positive quantifiable exposure".into());
     }
-
     Ok(metric_vals.iter().map(|&v| v.ln()).collect())
 }
 

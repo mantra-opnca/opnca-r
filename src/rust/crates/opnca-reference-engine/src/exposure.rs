@@ -8,8 +8,8 @@
 //! means, so cross-engine agreement is actually informative.
 
 use ndarray::Array2;
-use opnca_policy::{AumcLinearRule, IntegrationMethod, IntegrationPolicy};
-use opnca_types::BatchInput;
+use opnca_policy::{AumcLinearRule, ExposureSpec, IntegrationMethod, IntegrationPolicy};
+use opnca_types::{BatchInput, MetricId};
 
 use crate::ReferenceEngine;
 
@@ -85,6 +85,43 @@ impl ReferenceEngine {
     /// a time (this crate's entire reason to exist per spec §11.5).
     pub fn compute_exposure_metrics(&self, batch: &BatchInput) -> Vec<ExposureMetrics> {
         self.compute_exposure_metrics_impl(batch, true, AumcLinearRule::default())
+    }
+
+    /// Per-profile scalar exposure values (`Cmax`, `Tmax`, `Clast`, `AUClast`) for the raw
+    /// batch under `spec`: this engine's own conventional BLQ/missingness handling, then
+    /// its own exposure integration (`bridge_missing` derived from the missingness
+    /// policy). Profiles with no value are `NaN`. `LogDown` follows the same
+    /// linear/hybrid mapping production consumers use for AUC-last.
+    pub fn profile_metric_values(
+        &self,
+        raw_batch: &BatchInput,
+        metric: MetricId,
+        spec: &ExposureSpec,
+    ) -> Result<Vec<f64>, String> {
+        let prepared = self.apply_conventional_policies(raw_batch, &spec.blq, spec.missingness)?;
+        let integration = spec.effective_integration();
+        let per_profile = self.compute_exposure_metrics_with_policy(&prepared.batch, &integration);
+        let pick = |m: &ExposureMetrics| -> Result<Option<f64>, String> {
+            Ok(match metric {
+                MetricId::Cmax => m.cmax,
+                MetricId::Tmax => m.tmax,
+                MetricId::Clast => m.clast,
+                MetricId::AucLast => match integration.method {
+                    IntegrationMethod::Linear => m.auc_last_linear,
+                    _ => m.auc_last_hybrid,
+                },
+                other => {
+                    return Err(format!(
+                        "metric {other:?} is not supported for exposure-based analyses; \
+                         use cmax, tmax, clast or auclast"
+                    ))
+                }
+            })
+        };
+        per_profile
+            .iter()
+            .map(|m| pick(m).map(|v| v.unwrap_or(f64::NAN)))
+            .collect()
     }
 
     /// Policy-aware exposure path used by production gathering. Missing cells may

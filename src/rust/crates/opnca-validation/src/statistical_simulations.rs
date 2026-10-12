@@ -9,11 +9,14 @@
 //!    conventional metric-level, and tensor-native multi-tiered methods.
 
 use ndarray::Array2;
+use opnca_backend_ndarray::NdarrayBackend;
+use opnca_policy::ExposureSpec;
 use opnca_tensor_engine::bioequivalence::{
     compute_decision_sensitivity, evaluate_bioequivalence, evaluate_joint_bioequivalence,
     wild_bootstrap_bioequivalence,
 };
 use opnca_tensor_engine::outliers::{detect_trajectory_outliers, screen_observation_outliers};
+use opnca_tensor_engine::TensorEngine;
 use opnca_types::{
     AxisLayout, BatchInput, BatchMetadata, BioequivalenceCriteria, CrossoverDesignSpec,
     CrossoverDesignType, MetricId, OutlierScale, PointOutlierRule, ProfileId, Route,
@@ -207,9 +210,14 @@ pub fn run_statistical_simulation_grid(
             );
 
             // Clean TOST
-            if let Ok(be) =
-                evaluate_bioequivalence(&batch_clean, &design, &criteria, MetricId::AucLast)
-            {
+            if let Ok(be) = evaluate_bioequivalence(
+                &te(),
+                &batch_clean,
+                &design,
+                &criteria,
+                MetricId::AucLast,
+                &ExposureSpec::default(),
+            ) {
                 if be.is_be_regulatory {
                     count_clean_tost += 1;
                 }
@@ -218,7 +226,13 @@ pub fn run_statistical_simulation_grid(
             }
 
             // Clean Joint Bivariate TOST
-            if let Ok(joint) = evaluate_joint_bioequivalence(&batch_clean, &design, &criteria) {
+            if let Ok(joint) = evaluate_joint_bioequivalence(
+                &te(),
+                &batch_clean,
+                &design,
+                &criteria,
+                &ExposureSpec::default(),
+            ) {
                 if joint.joint_passed {
                     count_clean_joint += 1;
                 }
@@ -227,12 +241,14 @@ pub fn run_statistical_simulation_grid(
             // Clean Wild Bootstrap (run on 100 simulations for speed)
             if sim < 100 {
                 if let Ok(boot) = wild_bootstrap_bioequivalence(
+                    &te(),
                     &batch_clean,
                     &design,
                     &criteria,
                     MetricId::AucLast,
                     200,
                     sim_seed,
+                    &ExposureSpec::default(),
                 ) {
                     if boot.bootstrap_passed {
                         count_clean_boot += 1;
@@ -253,9 +269,14 @@ pub fn run_statistical_simulation_grid(
             );
 
             // Naive evaluation on contaminated batch
-            if let Ok(be_naive) =
-                evaluate_bioequivalence(&batch_contam, &design, &criteria, MetricId::AucLast)
-            {
+            if let Ok(be_naive) = evaluate_bioequivalence(
+                &te(),
+                &batch_contam,
+                &design,
+                &criteria,
+                MetricId::AucLast,
+                &ExposureSpec::default(),
+            ) {
                 if be_naive.is_be_regulatory {
                     count_contam_naive += 1;
                 }
@@ -266,9 +287,14 @@ pub fn run_statistical_simulation_grid(
                 screen_observation_outliers(&batch_contam, &rules, OutlierScale::Identity)
             {
                 batch_contam.excluded = outlier_rep.flagged_mask;
-                if let Ok(be_robust) =
-                    evaluate_bioequivalence(&batch_contam, &design, &criteria, MetricId::AucLast)
-                {
+                if let Ok(be_robust) = evaluate_bioequivalence(
+                    &te(),
+                    &batch_contam,
+                    &design,
+                    &criteria,
+                    MetricId::AucLast,
+                    &ExposureSpec::default(),
+                ) {
                     if be_robust.is_be_regulatory {
                         count_contam_robust += 1;
                     }
@@ -286,27 +312,39 @@ pub fn run_statistical_simulation_grid(
                 1.0,
                 sim_seed + 2,
             );
-            if let Ok(be_125) =
-                evaluate_bioequivalence(&batch_t1_125, &design, &criteria, MetricId::AucLast)
-            {
+            if let Ok(be_125) = evaluate_bioequivalence(
+                &te(),
+                &batch_t1_125,
+                &design,
+                &criteria,
+                MetricId::AucLast,
+                &ExposureSpec::default(),
+            ) {
                 if be_125.is_be_regulatory {
                     count_125_tost += 1;
                 }
             }
-            if let Ok(joint_125) = evaluate_joint_bioequivalence(&batch_t1_125, &design, &criteria)
-            {
+            if let Ok(joint_125) = evaluate_joint_bioequivalence(
+                &te(),
+                &batch_t1_125,
+                &design,
+                &criteria,
+                &ExposureSpec::default(),
+            ) {
                 if joint_125.joint_passed {
                     count_125_joint += 1;
                 }
             }
             if sim < 100 {
                 if let Ok(boot_125) = wild_bootstrap_bioequivalence(
+                    &te(),
                     &batch_t1_125,
                     &design,
                     &criteria,
                     MetricId::AucLast,
                     200,
                     sim_seed + 2,
+                    &ExposureSpec::default(),
                 ) {
                     if boot_125.bootstrap_passed {
                         count_125_boot += 1;
@@ -325,9 +363,14 @@ pub fn run_statistical_simulation_grid(
                 config.contamination_magnitude,
                 sim_seed + 3,
             );
-            if let Ok(be_125_naive) =
-                evaluate_bioequivalence(&batch_t1_125_contam, &design, &criteria, MetricId::AucLast)
-            {
+            if let Ok(be_125_naive) = evaluate_bioequivalence(
+                &te(),
+                &batch_t1_125_contam,
+                &design,
+                &criteria,
+                MetricId::AucLast,
+                &ExposureSpec::default(),
+            ) {
                 if be_125_naive.is_be_regulatory {
                     count_125_contam_naive += 1;
                 }
@@ -337,10 +380,12 @@ pub fn run_statistical_simulation_grid(
             {
                 batch_t1_125_contam.excluded = outlier_rep.flagged_mask;
                 if let Ok(be_125_rob) = evaluate_bioequivalence(
+                    &te(),
                     &batch_t1_125_contam,
                     &design,
                     &criteria,
                     MetricId::AucLast,
+                    &ExposureSpec::default(),
                 ) {
                     if be_125_rob.is_be_regulatory {
                         count_125_contam_robust += 1;
@@ -359,27 +404,39 @@ pub fn run_statistical_simulation_grid(
                 1.0,
                 sim_seed + 4,
             );
-            if let Ok(be_128) =
-                evaluate_bioequivalence(&batch_t1_128, &design, &criteria, MetricId::AucLast)
-            {
+            if let Ok(be_128) = evaluate_bioequivalence(
+                &te(),
+                &batch_t1_128,
+                &design,
+                &criteria,
+                MetricId::AucLast,
+                &ExposureSpec::default(),
+            ) {
                 if be_128.is_be_regulatory {
                     count_128_tost += 1;
                 }
             }
-            if let Ok(joint_128) = evaluate_joint_bioequivalence(&batch_t1_128, &design, &criteria)
-            {
+            if let Ok(joint_128) = evaluate_joint_bioequivalence(
+                &te(),
+                &batch_t1_128,
+                &design,
+                &criteria,
+                &ExposureSpec::default(),
+            ) {
                 if joint_128.joint_passed {
                     count_128_joint += 1;
                 }
             }
             if sim < 100 {
                 if let Ok(boot_128) = wild_bootstrap_bioequivalence(
+                    &te(),
                     &batch_t1_128,
                     &design,
                     &criteria,
                     MetricId::AucLast,
                     200,
                     sim_seed + 4,
+                    &ExposureSpec::default(),
                 ) {
                     if boot_128.bootstrap_passed {
                         count_128_boot += 1;
@@ -398,9 +455,14 @@ pub fn run_statistical_simulation_grid(
                 config.contamination_magnitude,
                 sim_seed + 5,
             );
-            if let Ok(be_128_naive) =
-                evaluate_bioequivalence(&batch_t1_128_contam, &design, &criteria, MetricId::AucLast)
-            {
+            if let Ok(be_128_naive) = evaluate_bioequivalence(
+                &te(),
+                &batch_t1_128_contam,
+                &design,
+                &criteria,
+                MetricId::AucLast,
+                &ExposureSpec::default(),
+            ) {
                 if be_128_naive.is_be_regulatory {
                     count_128_contam_naive += 1;
                 }
@@ -410,10 +472,12 @@ pub fn run_statistical_simulation_grid(
             {
                 batch_t1_128_contam.excluded = outlier_rep.flagged_mask;
                 if let Ok(be_128_rob) = evaluate_bioequivalence(
+                    &te(),
                     &batch_t1_128_contam,
                     &design,
                     &criteria,
                     MetricId::AucLast,
+                    &ExposureSpec::default(),
                 ) {
                     if be_128_rob.is_be_regulatory {
                         count_128_contam_robust += 1;
@@ -498,21 +562,36 @@ pub fn generate_decision_concordance_report(
             2.5, sim_seed,
         );
 
-        let pass_tensor = evaluate_bioequivalence(&batch, &design, &criteria, MetricId::AucLast)
-            .map(|s| s.is_be_regulatory)
-            .unwrap_or(false);
+        let pass_tensor = evaluate_bioequivalence(
+            &te(),
+            &batch,
+            &design,
+            &criteria,
+            MetricId::AucLast,
+            &ExposureSpec::default(),
+        )
+        .map(|s| s.is_be_regulatory)
+        .unwrap_or(false);
 
-        let pass_joint = evaluate_joint_bioequivalence(&batch, &design, &criteria)
-            .map(|s| s.joint_passed)
-            .unwrap_or(false);
+        let pass_joint = evaluate_joint_bioequivalence(
+            &te(),
+            &batch,
+            &design,
+            &criteria,
+            &ExposureSpec::default(),
+        )
+        .map(|s| s.joint_passed)
+        .unwrap_or(false);
 
         let pass_boot = wild_bootstrap_bioequivalence(
+            &te(),
             &batch,
             &design,
             &criteria,
             MetricId::AucLast,
             200,
             sim_seed,
+            &ExposureSpec::default(),
         )
         .map(|s| s.bootstrap_passed)
         .unwrap_or(false);
@@ -520,9 +599,16 @@ pub fn generate_decision_concordance_report(
         if let Ok(rep) = screen_observation_outliers(&batch, &rules, OutlierScale::Identity) {
             batch.excluded = rep.flagged_mask;
         }
-        let pass_rob = evaluate_bioequivalence(&batch, &design, &criteria, MetricId::AucLast)
-            .map(|s| s.is_be_regulatory)
-            .unwrap_or(false);
+        let pass_rob = evaluate_bioequivalence(
+            &te(),
+            &batch,
+            &design,
+            &criteria,
+            MetricId::AucLast,
+            &ExposureSpec::default(),
+        )
+        .map(|s| s.is_be_regulatory)
+        .unwrap_or(false);
 
         dec_tensor.push(pass_tensor);
         dec_joint.push(pass_joint);
@@ -640,10 +726,23 @@ pub fn generate_outlier_comparison_dataset() -> Result<OutlierComparisonDataset,
         screen_observation_outliers(&test_batch, &tensor_rules, OutlierScale::Identity)?;
 
     // 2. Tensor trajectory Mahalanobis
-    let tensor_traj_rep = detect_trajectory_outliers(&test_batch, 0.85, OutlierScale::Identity)?;
+    let tensor_traj_rep = detect_trajectory_outliers(
+        &te(),
+        &test_batch,
+        0.85,
+        OutlierScale::Identity,
+        &ExposureSpec::default(),
+    )?;
 
     // 3. Decision sensitivity derivatives
-    let sens_rep = compute_decision_sensitivity(&test_batch, &design, MetricId::AucLast)?;
+    let sens_rep = compute_decision_sensitivity(
+        &te(),
+        &test_batch,
+        &design,
+        &BioequivalenceCriteria::default(),
+        MetricId::AucLast,
+        &ExposureSpec::default(),
+    )?;
 
     // 4. Conventional point-level static timepoint IQR fences
     let mut conventional_point_flags = Array2::<bool>::from_elem((n_profiles, n_time), false);
@@ -925,4 +1024,8 @@ fn draw_standard_normal(state: &mut u64) -> f64 {
     let u1 = draw_uniform01(state).max(1e-12);
     let u2 = draw_uniform01(state);
     (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+}
+
+fn te() -> TensorEngine<NdarrayBackend> {
+    TensorEngine::new(NdarrayBackend)
 }

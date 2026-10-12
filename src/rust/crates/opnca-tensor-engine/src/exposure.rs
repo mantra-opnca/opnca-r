@@ -26,8 +26,8 @@
 
 use ndarray::{Array2, Axis};
 use opnca_backend_api::{ApsoExposureSummary, ExposureOutputs, FusedNcaKernels};
-use opnca_policy::{IntegrationMethod, IntegrationPolicy};
-use opnca_types::BatchInput;
+use opnca_policy::{ExposureSpec, IntegrationMethod, IntegrationPolicy};
+use opnca_types::{BatchInput, MetricId};
 
 use crate::TensorEngine;
 
@@ -47,6 +47,19 @@ pub struct ExposureMetricsBatch {
     pub aumc_last_linear: Array2<f64>,
     pub auc_last_hybrid: Array2<f64>,
     pub aumc_last_hybrid: Array2<f64>,
+}
+
+impl ExposureMetricsBatch {
+    /// The AUC-last column production consumers pick for `method`: the linear variant
+    /// for `Linear`, the linear-up/log-down variant otherwise (`LogDown` follows the
+    /// same convention as `terminal`/`dose`/`opnca-metric-graph`, so downstream analyses
+    /// agree with `calculate` by construction).
+    pub fn auc_last_for(&self, method: IntegrationMethod) -> &Array2<f64> {
+        match method {
+            IntegrationMethod::Linear => &self.auc_last_linear,
+            _ => &self.auc_last_hybrid,
+        }
+    }
 }
 
 impl<B> TensorEngine<B>
@@ -90,6 +103,38 @@ where
             auc_last_hybrid: metrics.auc_last_hybrid,
             aumc_last_hybrid: metrics.aumc_last_hybrid,
         })
+    }
+
+    /// Per-profile scalar exposure values (`Cmax`, `Tmax`, `Clast`, `AUClast`) for the
+    /// raw batch under `spec`: conventional BLQ/missingness handling first, then the
+    /// production fused exposure kernel with `bridge_missing` derived from the
+    /// missingness policy. Profiles with no value (e.g. no usable segment) are `NaN`.
+    /// This is the single exposure path bioequivalence and outlier screening share with
+    /// `calculate`, so those analyses use the same estimand as the NCA output.
+    pub fn profile_metric_values(
+        &self,
+        raw_batch: &BatchInput,
+        metric: MetricId,
+        spec: &ExposureSpec,
+    ) -> Result<Vec<f64>, String> {
+        let prepared = self.apply_conventional_policies(raw_batch, &spec.blq, spec.missingness)?;
+        let integration = spec.effective_integration();
+        let metrics = self
+            .compute_exposure_metrics(&prepared.batch, &integration)
+            .map_err(|e| e.to_string())?;
+        let column = match metric {
+            MetricId::Cmax => &metrics.cmax,
+            MetricId::Tmax => &metrics.tmax,
+            MetricId::Clast => &metrics.clast,
+            MetricId::AucLast => metrics.auc_last_for(integration.method),
+            other => {
+                return Err(format!(
+                    "metric {other:?} is not supported for exposure-based analyses; \
+                     use cmax, tmax, clast or auclast"
+                ))
+            }
+        };
+        Ok(column.column(0).to_vec())
     }
 
     /// Alternate exposure computation reducing each profile through the APSO

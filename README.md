@@ -16,6 +16,14 @@ It also includes bioequivalence summaries, outlier screening, cohort morphometry
 compartmental model comparison, sampling-design tools, and a point-and-click
 web app (`opnca_app()`) for exploring a dataset without writing code.
 
+> **Research use only.** opnca is a research tool. It has not been validated for
+> clinical, diagnostic, or regulatory use. Its own validation covers a selection of
+> synthetic cases, not any particular dataset or intended use, so it is your
+> responsibility to verify that the results are accurate and suitable for your
+> application before relying on them. The software is provided "as is", without
+> warranty of any kind (see the licence). This applies equally to the command-line
+> interface in the core [opnca](https://github.com/jprybylski/opnca) repository.
+
 Documentation, a getting-started guide and an article for every module are at
 **<https://jprybylski.github.io/opnca-r/>**.
 

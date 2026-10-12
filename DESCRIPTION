@@ -6,7 +6,9 @@ Authors@R:
 Description: High-performance pharmacokinetic noncompartmental analysis (NCA)
     implemented as tensor operators and whole-batch scans. Provides fast,
     exact analytical calculations, bioequivalence testing, outlier screening,
-    and multiple imputation.
+    and multiple imputation. For research use only: not validated for clinical,
+    diagnostic or regulatory use; users are responsible for verifying results
+    for their own application.
 License: Apache License (== 2.0)
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)

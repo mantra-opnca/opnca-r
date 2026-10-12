@@ -30,6 +30,15 @@ opnca_bioequivalence(
   bootstrap_replicates = 1000L,
   bootstrap_seed = 20260824,
   sensitivity = FALSE,
+  lloq = NULL,
+  blq = NULL,
+  missing = NULL,
+  excluded = NULL,
+  blq_predose = "zero",
+  blq_postdose = "exclude",
+  blq_terminal = "exclude",
+  missingness = c("exclude-and-bridge", "exclude-no-bridge"),
+  integration = c("linear-up-log-down", "linear", "log-down"),
   engine = c("tensor", "reference")
 )
 
@@ -94,7 +103,29 @@ supported with \code{design_file}.}
 \item{bootstrap_seed}{Random seed for bootstrap (default 20260824).}
 
 \item{sensitivity}{Compute decision-level sample sensitivity derivatives and leverage
-(default \code{FALSE}). Not supported with \code{design_file}.}
+(default \code{FALSE}). 2x2 designs only; not supported with \code{design_file}. The
+derivatives follow \code{integration}, and \code{d_ci_width_d_conc} is the exact derivative of
+the ratio-scale CI width.}
+
+\item{lloq, blq, missing, excluded}{Optional column names holding the lower limit of
+quantification and the logical BLQ / missing / excluded state masks, handled by the
+BLQ and missingness arguments below exactly as in \code{\link[=opnca]{opnca()}}.}
+
+\item{blq_predose, blq_postdose, blq_terminal}{Deterministic BLQ rules applied before
+exposure is computed: one of \code{"exclude"}, \code{"zero"}, \code{"half-lloq"}, or
+\code{"lloq-over-sqrt2"}. Defaults match \code{\link[=opnca]{opnca()}}.}
+
+\item{missingness}{\code{"exclude-and-bridge"} (default) or \code{"exclude-no-bridge"}.
+\code{"multiple-imputation"} is a model-assisted estimand available only in \code{\link[=opnca]{opnca()}}.}
+
+\item{integration}{AUC integration rule, shared with \code{\link[=opnca]{opnca()}}:
+\code{"linear-up-log-down"} (default), \code{"linear"}, or \code{"log-down"} (which follows the
+same linear/hybrid mapping \code{\link[=opnca]{opnca()}} uses for \code{AUClast}). \code{"cmax"} is unaffected.
+Per-profile exposure comes from the same path as \code{\link[=opnca]{opnca()}}, so the BE log-contrast
+equals the treatment contrast of the per-profile \code{AUClast} that \code{\link[=opnca]{opnca()}} reports for
+the same data and options. Releases before 0.2.4 always used a linear trapezoid for
+\code{auclast}, ignoring this choice (opnca-r issue 13); \code{integration = "linear"}
+reproduces them.}
 
 \item{engine}{Execution engine: \code{"tensor"} (default) or \code{"reference"}.}
 

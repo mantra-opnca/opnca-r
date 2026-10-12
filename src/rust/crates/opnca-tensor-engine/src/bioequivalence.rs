@@ -5,28 +5,45 @@
 //! and decision-level sensitivity derivatives.
 
 use ndarray::Array2;
+use opnca_backend_api::FusedNcaKernels;
+use opnca_policy::ExposureSpec;
 use opnca_types::{
     BatchInput, BioequivalenceCriteria, BioequivalenceSummary, BootstrapBioequivalenceSummary,
     CrossoverDesignSpec, CrossoverDesignType, DecisionSensitivityReport,
     JointBioequivalenceSummary, MetricId, SampleInfluenceEntry,
 };
 
-use crate::usable_mask;
+use crate::{usable_mask, TensorEngine};
 
 /// Evaluates bioequivalence summary for a single metric across the configured crossover design.
+///
+/// Per-profile exposure (`Cmax`, `AUClast`) comes from the production exposure kernel
+/// under `exposure` (integration rule plus conventional BLQ/missingness handling), the
+/// same path `calculate` uses, so the BE contrast is computed on the same estimand the
+/// NCA output reports. `batch` is the raw batch: BLQ/missingness policy is applied here
+/// and must not be applied beforehand.
 #[allow(
     clippy::wildcard_in_or_patterns,
     clippy::manual_range_contains,
     clippy::needless_range_loop
 )]
-pub fn evaluate_bioequivalence(
+pub fn evaluate_bioequivalence<B>(
+    engine: &TensorEngine<B>,
     batch: &BatchInput,
     design: &CrossoverDesignSpec,
     criteria: &BioequivalenceCriteria,
     metric: MetricId,
-) -> Result<BioequivalenceSummary, String> {
+    exposure: &ExposureSpec,
+) -> Result<BioequivalenceSummary, String>
+where
+    B: FusedNcaKernels<
+        FloatTensor = Array2<f64>,
+        BoolTensor = Array2<bool>,
+        IndexTensor = Array2<i64>,
+    >,
+{
     let n_profiles = batch.concentration.dim().0;
-    let log_vals = compute_log_metric_values(batch, metric)?;
+    let log_vals = compute_log_metric_values(engine, batch, metric, exposure)?;
 
     match design.design_type {
         CrossoverDesignType::TwoByTwo => {
@@ -214,9 +231,9 @@ pub fn evaluate_bioequivalence(
                 is_significantly_different: false,
             })
         }
-        CrossoverDesignType::WilliamsFourByFour => {
-            evaluate_custom_crossover_bioequivalence(batch, design, "R", "T", criteria, metric)
-        }
+        CrossoverDesignType::WilliamsFourByFour => evaluate_custom_crossover_bioequivalence(
+            engine, batch, design, "R", "T", criteria, metric, exposure,
+        ),
         CrossoverDesignType::Custom => Err(
             "Custom designs must be analyzed via evaluate_custom_crossover_bioequivalence, \
              which additionally takes an explicit reference/test treatment pair"
@@ -298,15 +315,25 @@ pub fn evaluate_bioequivalence(
 /// closed-form branches above, needs genuine period/sequence structure rather than
 /// collapsing to a plain parallel comparison). RSABE is out of scope for this path —
 /// it always reports standard ABE against `criteria.lower_limit`/`criteria.upper_limit`.
-pub fn evaluate_custom_crossover_bioequivalence(
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_custom_crossover_bioequivalence<B>(
+    engine: &TensorEngine<B>,
     batch: &BatchInput,
     design: &CrossoverDesignSpec,
     reference_treatment: &str,
     test_treatment: &str,
     criteria: &BioequivalenceCriteria,
     metric: MetricId,
-) -> Result<BioequivalenceSummary, String> {
-    let log_vals = compute_log_metric_values(batch, metric)?;
+    exposure: &ExposureSpec,
+) -> Result<BioequivalenceSummary, String>
+where
+    B: FusedNcaKernels<
+        FloatTensor = Array2<f64>,
+        BoolTensor = Array2<bool>,
+        IndexTensor = Array2<i64>,
+    >,
+{
+    let log_vals = compute_log_metric_values(engine, batch, metric, exposure)?;
 
     let fit = crate::crossover_anova::fit_treatment_contrast(
         &design.profile_subject,
@@ -356,53 +383,54 @@ pub fn evaluate_custom_crossover_bioequivalence(
     })
 }
 
-/// Computes per-profile log-transformed metric values (`Cmax` or a linear-trapezoidal
-/// AUC), shared by [`evaluate_bioequivalence`] and
-/// [`evaluate_custom_crossover_bioequivalence`].
-#[allow(
-    clippy::wildcard_in_or_patterns,
-    clippy::manual_range_contains,
-    clippy::needless_range_loop
-)]
-fn compute_log_metric_values(batch: &BatchInput, metric: MetricId) -> Result<Vec<f64>, String> {
-    let (n_profiles, n_time) = batch.concentration.dim();
-    let usable = usable_mask(batch);
-
-    let mut metric_vals = vec![0.0f64; n_profiles];
-    for p in 0..n_profiles {
-        match metric {
-            MetricId::Cmax => {
-                let mut max_c = 0.0f64;
-                for t in 0..n_time {
-                    if usable[[p, t]] {
-                        max_c = max_c.max(batch.concentration[[p, t]]);
-                    }
-                }
-                metric_vals[p] = max_c;
-            }
-            MetricId::AucLast | MetricId::AucInfObs | _ => {
-                let mut auc = 0.0f64;
-                let mut prev: Option<(f64, f64)> = None;
-                for t in 0..n_time {
-                    if usable[[p, t]] {
-                        let tm = batch.actual_time[[p, t]];
-                        let c = batch.concentration[[p, t]];
-                        if let Some((p_tm, p_c)) = prev {
-                            auc += 0.5 * (tm - p_tm) * (p_c + c);
-                        }
-                        prev = Some((tm, c));
-                    }
-                }
-                metric_vals[p] = auc;
-            }
-        }
+/// Per-profile exposure values (`Cmax` or `AUClast`) for the BE metrics, taken from the
+/// production exposure kernel under `exposure`. Every profile must have a strictly
+/// positive, finite value. Other metrics are rejected rather than silently computed as
+/// `AUClast`.
+fn positive_metric_values<B>(
+    engine: &TensorEngine<B>,
+    batch: &BatchInput,
+    metric: MetricId,
+    exposure: &ExposureSpec,
+) -> Result<Vec<f64>, String>
+where
+    B: FusedNcaKernels<
+        FloatTensor = Array2<f64>,
+        BoolTensor = Array2<bool>,
+        IndexTensor = Array2<i64>,
+    >,
+{
+    if !matches!(metric, MetricId::Cmax | MetricId::AucLast) {
+        return Err(format!(
+            "bioequivalence supports the cmax and auclast metrics, not {metric:?}"
+        ));
     }
-
-    if metric_vals.iter().any(|&v| v <= 0.0 || !v.is_finite()) {
+    let values = engine.profile_metric_values(batch, metric, exposure)?;
+    if values.iter().any(|&v| v <= 0.0 || !v.is_finite()) {
         return Err("all profiles must have strictly positive quantifiable exposure".into());
     }
+    Ok(values)
+}
 
-    Ok(metric_vals.iter().map(|&v| v.ln()).collect())
+/// Per-profile log-transformed metric values, shared by [`evaluate_bioequivalence`],
+/// [`evaluate_custom_crossover_bioequivalence`], the joint test and the bootstrap.
+fn compute_log_metric_values<B>(
+    engine: &TensorEngine<B>,
+    batch: &BatchInput,
+    metric: MetricId,
+    exposure: &ExposureSpec,
+) -> Result<Vec<f64>, String>
+where
+    B: FusedNcaKernels<
+        FloatTensor = Array2<f64>,
+        BoolTensor = Array2<bool>,
+        IndexTensor = Array2<i64>,
+    >,
+{
+    Ok(positive_metric_values(engine, batch, metric, exposure)?
+        .iter()
+        .map(|&v| v.ln())
+        .collect())
 }
 
 /// Evaluates joint multivariate bioequivalence summary across both AUC and Cmax.
@@ -414,18 +442,29 @@ fn compute_log_metric_values(batch: &BatchInput, metric: MetricId) -> Result<Vec
 /// difference-from-zero fields but for the two metrics jointly. This is a real,
 /// data-derived statistic, not a stand-in for a regulatory joint-equivalence-region
 /// decision (which `joint_passed` already covers via the marginal TOST results).
-pub fn evaluate_joint_bioequivalence(
+pub fn evaluate_joint_bioequivalence<B>(
+    engine: &TensorEngine<B>,
     batch: &BatchInput,
     design: &CrossoverDesignSpec,
     criteria: &BioequivalenceCriteria,
-) -> Result<JointBioequivalenceSummary, String> {
-    let auc_summary = evaluate_bioequivalence(batch, design, criteria, MetricId::AucLast)
-        .map_err(|e| format!("AUC bioequivalence failed: {e}"))?;
-    let cmax_summary = evaluate_bioequivalence(batch, design, criteria, MetricId::Cmax)
-        .map_err(|e| format!("Cmax bioequivalence failed: {e}"))?;
+    exposure: &ExposureSpec,
+) -> Result<JointBioequivalenceSummary, String>
+where
+    B: FusedNcaKernels<
+        FloatTensor = Array2<f64>,
+        BoolTensor = Array2<bool>,
+        IndexTensor = Array2<i64>,
+    >,
+{
+    let auc_summary =
+        evaluate_bioequivalence(engine, batch, design, criteria, MetricId::AucLast, exposure)
+            .map_err(|e| format!("AUC bioequivalence failed: {e}"))?;
+    let cmax_summary =
+        evaluate_bioequivalence(engine, batch, design, criteria, MetricId::Cmax, exposure)
+            .map_err(|e| format!("Cmax bioequivalence failed: {e}"))?;
 
-    let log_auc = compute_log_metric_values(batch, MetricId::AucLast)?;
-    let log_cmax = compute_log_metric_values(batch, MetricId::Cmax)?;
+    let log_auc = compute_log_metric_values(engine, batch, MetricId::AucLast, exposure)?;
+    let log_cmax = compute_log_metric_values(engine, batch, MetricId::Cmax, exposure)?;
     let (correlation_auc_cmax, hotelling_f_stat, joint_p_value) =
         joint_hotelling_statistic(design, &log_auc, &log_cmax)?;
 
@@ -796,53 +835,28 @@ fn incomplete_beta_continued_fraction(a: f64, b: f64, x: f64) -> f64 {
 }
 
 /// Runs fast whole-tensor Studentized wild bootstrap (Bootstrap-t) for calibrated distribution-free BE intervals.
-pub fn wild_bootstrap_bioequivalence(
+#[allow(clippy::too_many_arguments)]
+pub fn wild_bootstrap_bioequivalence<B>(
+    engine: &TensorEngine<B>,
     batch: &BatchInput,
     design: &CrossoverDesignSpec,
     criteria: &BioequivalenceCriteria,
     metric: MetricId,
     n_replicates: usize,
     seed: u64,
-) -> Result<BootstrapBioequivalenceSummary, String> {
-    let (n_profiles, n_time) = batch.concentration.dim();
+    exposure: &ExposureSpec,
+) -> Result<BootstrapBioequivalenceSummary, String>
+where
+    B: FusedNcaKernels<
+        FloatTensor = Array2<f64>,
+        BoolTensor = Array2<bool>,
+        IndexTensor = Array2<i64>,
+    >,
+{
+    let n_profiles = batch.concentration.dim().0;
     let n_subjects = design.subject_sequence.len();
-    let usable = usable_mask(batch);
-    let base_summary = evaluate_bioequivalence(batch, design, criteria, metric)?;
-
-    // Extract log metric values per profile
-    let mut log_vals = vec![0.0f64; n_profiles];
-    for p in 0..n_profiles {
-        match metric {
-            MetricId::Cmax => {
-                let mut max_c = 0.0f64;
-                for t in 0..n_time {
-                    if usable[[p, t]] {
-                        max_c = max_c.max(batch.concentration[[p, t]]);
-                    }
-                }
-                log_vals[p] = (max_c.max(1e-12)).ln();
-            }
-            _ => {
-                let mut auc = 0.0f64;
-                let mut prev_t = 0.0;
-                let mut prev_c = 0.0;
-                let mut first = true;
-                for t in 0..n_time {
-                    if usable[[p, t]] {
-                        let cur_t = batch.actual_time[[p, t]];
-                        let cur_c = batch.concentration[[p, t]];
-                        if !first {
-                            auc += 0.5 * (cur_t - prev_t) * (prev_c + cur_c);
-                        }
-                        prev_t = cur_t;
-                        prev_c = cur_c;
-                        first = false;
-                    }
-                }
-                log_vals[p] = (auc.max(1e-12)).ln();
-            }
-        }
-    }
+    let base_summary = evaluate_bioequivalence(engine, batch, design, criteria, metric, exposure)?;
+    let log_vals = compute_log_metric_values(engine, batch, metric, exposure)?;
 
     // Compute subject half-differences and residuals
     let mut subject_d = Vec::with_capacity(n_subjects);
@@ -966,139 +980,156 @@ pub fn wild_bootstrap_bioequivalence(
     })
 }
 
-/// Computes decision-level sensitivity derivatives for each individual observation.
-pub fn compute_decision_sensitivity(
+/// Computes decision-level sensitivity derivatives for each individual observation of a
+/// 2x2 crossover.
+///
+/// `d_gmr_d_conc` is `∂GMR/∂C[p, t]` and `d_ci_width_d_conc` is the exact derivative of
+/// the ratio-scale confidence-interval width `ci_upper − ci_lower` (Student-t critical
+/// value at `criteria.alpha`, including the dependence of the standard error on each
+/// concentration). The per-profile exposure derivative follows the integration rule in
+/// `exposure` (see [`crate::auc_sensitivity`]), so the report describes the same exposure
+/// `evaluate_bioequivalence` analyses. Cells flagged BLQ in the raw batch carry zero
+/// sensitivity: their value is policy-substituted, not observed.
+#[allow(clippy::needless_range_loop)]
+pub fn compute_decision_sensitivity<B>(
+    engine: &TensorEngine<B>,
     batch: &BatchInput,
     design: &CrossoverDesignSpec,
+    criteria: &BioequivalenceCriteria,
     metric: MetricId,
-) -> Result<DecisionSensitivityReport, String> {
+    exposure: &ExposureSpec,
+) -> Result<DecisionSensitivityReport, String>
+where
+    B: FusedNcaKernels<
+        FloatTensor = Array2<f64>,
+        BoolTensor = Array2<bool>,
+        IndexTensor = Array2<i64>,
+    >,
+{
+    if design.design_type != CrossoverDesignType::TwoByTwo {
+        return Err("decision sensitivity is only defined for the 2x2 crossover design".into());
+    }
     let (n_profiles, n_time) = batch.concentration.dim();
-    let usable = usable_mask(batch);
-    let base_summary =
-        evaluate_bioequivalence(batch, design, &BioequivalenceCriteria::default(), metric)?;
+    let base_summary = evaluate_bioequivalence(engine, batch, design, criteria, metric, exposure)?;
+    let metric_vals = positive_metric_values(engine, batch, metric, exposure)?;
+
+    let prepared =
+        engine.apply_conventional_policies(batch, &exposure.blq, exposure.missingness)?;
+    let usable = usable_mask(&prepared.batch);
+    // `d metric_p / d C[p, t]`.
+    let d_metric_dc = match metric {
+        MetricId::Cmax => {
+            // The derivative of a maximum is an indicator at the (first) argmax.
+            let mut d = Array2::<f64>::zeros((n_profiles, n_time));
+            for p in 0..n_profiles {
+                let mut best: Option<usize> = None;
+                for t in 0..n_time {
+                    if usable[[p, t]]
+                        && best.is_none_or(|b| {
+                            prepared.batch.concentration[[p, t]]
+                                > prepared.batch.concentration[[p, b]]
+                        })
+                    {
+                        best = Some(t);
+                    }
+                }
+                if let Some(b) = best {
+                    d[[p, b]] = 1.0;
+                }
+            }
+            d
+        }
+        _ => {
+            let integration = exposure.effective_integration();
+            engine
+                .auc_last_sensitivity(&prepared.batch, &integration)
+                .map_err(|e| e.to_string())?
+                .d_auc_dc
+        }
+    };
+
+    // Per-subject half-differences of log exposure and sequence groups (as in the
+    // closed-form 2x2 branch of `evaluate_bioequivalence`).
+    let log_vals: Vec<f64> = metric_vals.iter().map(|v| v.ln()).collect();
+    let n_subjects = design.subject_sequence.len();
+    let mut subject_d = vec![f64::NAN; n_subjects];
+    let mut group_sum = [0.0f64; 2];
+    let mut group_n = [0usize; 2];
+    for s_idx in 0..n_subjects {
+        let find = |period: usize| {
+            (0..n_profiles)
+                .find(|&p| design.profile_subject[p] == s_idx && design.profile_period[p] == period)
+        };
+        if let (Some(p0), Some(p1)) = (find(0), find(1)) {
+            let d = 0.5 * (log_vals[p1] - log_vals[p0]);
+            let g = usize::from(design.subject_sequence[s_idx] != 0);
+            subject_d[s_idx] = d;
+            group_sum[g] += d;
+            group_n[g] += 1;
+        }
+    }
+    let n_g = [group_n[0] as f64, group_n[1] as f64];
+    let group_mean = [group_sum[0] / n_g[0], group_sum[1] / n_g[1]];
+    let df = base_summary.degrees_of_freedom as f64;
+    let se = base_summary.se_log_difference;
+    let theta = base_summary.log_difference;
+    let t_crit = student_t_critical_value(base_summary.degrees_of_freedom, criteria.alpha);
+    let inv_n_sum = 1.0 / n_g[0] + 1.0 / n_g[1];
+    let upper = (theta + t_crit * se).exp();
+    let lower = (theta - t_crit * se).exp();
 
     let mut d_gmr_d_conc = Array2::<f64>::zeros((n_profiles, n_time));
     let mut d_ci_width_d_conc = Array2::<f64>::zeros((n_profiles, n_time));
     let mut top_influential_samples = Vec::new();
 
-    let mut profile_metric_vals = vec![0.0f64; n_profiles];
     for p in 0..n_profiles {
-        match metric {
-            MetricId::Cmax => {
-                let mut max_c = 0.0f64;
-                for t in 0..n_time {
-                    if usable[[p, t]] {
-                        max_c = max_c.max(batch.concentration[[p, t]]);
-                    }
-                }
-                profile_metric_vals[p] = max_c.max(1e-9);
-            }
-            _ => {
-                let mut auc = 0.0f64;
-                let mut prev: Option<(f64, f64)> = None;
-                for t in 0..n_time {
-                    if usable[[p, t]] {
-                        let tm = batch.actual_time[[p, t]];
-                        let c = batch.concentration[[p, t]];
-                        if let Some((p_tm, p_c)) = prev {
-                            auc += 0.5 * (tm - p_tm) * (p_c + c);
-                        }
-                        prev = Some((tm, c));
-                    }
-                }
-                profile_metric_vals[p] = auc.max(1e-9);
-            }
+        let s_idx = design.profile_subject[p];
+        if subject_d[s_idx].is_nan() {
+            continue;
         }
-    }
-
-    let n0 = design
-        .subject_sequence
-        .iter()
-        .filter(|&&s| s == 0)
-        .count()
-        .max(1) as f64;
-    let n1 = design
-        .subject_sequence
-        .iter()
-        .filter(|&&s| s == 1)
-        .count()
-        .max(1) as f64;
-
-    for p in 0..n_profiles {
-        let s = design.profile_subject[p];
-        let seq = design.subject_sequence[s];
-        let per = design.profile_period[p];
-        let subj_weight = if seq == 0 {
-            if per == 1 {
-                0.5 / n0
-            } else {
-                -0.5 / n0
-            }
+        let g = usize::from(design.subject_sequence[s_idx] != 0);
+        // d theta / d ln(metric_p) and d d_s / d ln(metric_p).
+        let period_sign = if design.profile_period[p] == 1 {
+            0.5
         } else {
-            if per == 1 {
-                -0.5 / n1
-            } else {
-                0.5 / n1
-            }
+            -0.5
         };
+        let group_sign = if g == 0 { 1.0 } else { -1.0 };
+        let d_theta = group_sign * period_sign / n_g[g];
+        // `se` is a square root, so its derivative is undefined at zero residual variance
+        // (perfectly log-additive data); the SE term then contributes nothing.
+        let d_se = if se > 0.0 {
+            inv_n_sum * (subject_d[s_idx] - group_mean[g]) * period_sign / (df * se)
+        } else {
+            0.0
+        };
+        let d_width = upper * (d_theta + t_crit * d_se) - lower * (d_theta - t_crit * d_se);
 
         for t in 0..n_time {
-            if usable[[p, t]] {
-                let c = batch.concentration[[p, t]].max(1e-9);
-
-                // Metric Jacobian w.r.t C[p, t]
-                let d_metric_d_c = match metric {
-                    MetricId::Cmax => {
-                        let max_c = (0..n_time)
-                            .filter(|&k| usable[[p, k]])
-                            .map(|k| batch.concentration[[p, k]])
-                            .fold(0.0f64, f64::max);
-                        if (c - max_c).abs() < 1e-12 {
-                            1.0
-                        } else {
-                            0.0
-                        }
-                    }
-                    _ => {
-                        let dt_prev = if t > 0 {
-                            batch.actual_time[[p, t]] - batch.actual_time[[p, t - 1]]
-                        } else {
-                            0.0
-                        };
-                        let dt_next = if t + 1 < n_time {
-                            batch.actual_time[[p, t + 1]] - batch.actual_time[[p, t]]
-                        } else {
-                            0.0
-                        };
-                        0.5 * (dt_prev + dt_next)
-                    }
-                };
-
-                let d_log_m_d_c = d_metric_d_c / profile_metric_vals[p];
-                let d_gmr = base_summary.geometric_mean_ratio * subj_weight * d_log_m_d_c;
-                let d_ci_w =
-                    2.0 * 1.71 * base_summary.se_log_difference * subj_weight.abs() * d_log_m_d_c;
-
-                d_gmr_d_conc[[p, t]] = d_gmr;
-                d_ci_width_d_conc[[p, t]] = d_ci_w;
-
-                let leverage = d_gmr.abs() + d_ci_w.abs();
-                top_influential_samples.push(SampleInfluenceEntry {
-                    profile_index: p,
-                    profile_id: batch.metadata.profile_ids[p].clone(),
-                    time_index: t,
-                    actual_time: batch.actual_time[[p, t]],
-                    concentration: c,
-                    d_gmr_d_conc: d_gmr,
-                    d_ci_width_d_conc: d_ci_w,
-                    leverage_score: leverage,
-                });
+            if !usable[[p, t]] || batch.blq[[p, t]] {
+                continue;
             }
+            let d_log_m_d_c = d_metric_dc[[p, t]] / metric_vals[p];
+            let d_gmr = base_summary.geometric_mean_ratio * d_theta * d_log_m_d_c;
+            let d_ci_w = d_width * d_log_m_d_c;
+
+            d_gmr_d_conc[[p, t]] = d_gmr;
+            d_ci_width_d_conc[[p, t]] = d_ci_w;
+
+            top_influential_samples.push(SampleInfluenceEntry {
+                profile_index: p,
+                profile_id: batch.metadata.profile_ids[p].clone(),
+                time_index: t,
+                actual_time: batch.actual_time[[p, t]],
+                concentration: batch.concentration[[p, t]],
+                d_gmr_d_conc: d_gmr,
+                d_ci_width_d_conc: d_ci_w,
+                leverage_score: d_gmr.abs() + d_ci_w.abs(),
+            });
         }
     }
 
-    top_influential_samples
-        .sort_by(|a, b| b.leverage_score.partial_cmp(&a.leverage_score).unwrap());
+    top_influential_samples.sort_by(|a, b| b.leverage_score.total_cmp(&a.leverage_score));
     top_influential_samples.truncate(20);
 
     Ok(DecisionSensitivityReport {

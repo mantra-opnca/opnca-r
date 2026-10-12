@@ -186,3 +186,22 @@ test_that("bias_sensitivity reports a design-independent cohort geometric/arithm
   res_off <- screen_outliers(data, bias_sensitivity = FALSE, engine = "tensor")
   expect_null(res_off$bias_sensitivity)
 })
+
+test_that("screen_outliers AUC quantities follow the integration rule and reject unsupported metrics", {
+  cohort <- utils::read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
+  values <- function(rule) {
+    fit <- screen_outliers(cohort, metrics = c("auclast", "cmax"), integration = rule)
+    fit$sensitivity_leverage[fit$sensitivity_leverage$metric == "auclast", "point_derivative"]
+  }
+  expect_false(isTRUE(all.equal(values("linear"), values("linear-up-log-down"))))
+  for (rule in c("linear", "log-down", "linear-up-log-down")) {
+    t <- screen_outliers(cohort, integration = rule, engine = "tensor")
+    r <- screen_outliers(cohort, integration = rule, engine = "reference")
+    expect_equal(t$sensitivity_leverage$point_derivative, r$sensitivity_leverage$point_derivative,
+                 tolerance = 1e-8, info = rule)
+    expect_equal(t$trajectory_outliers$max_loto_auc_swing, r$trajectory_outliers$max_loto_auc_swing,
+                 tolerance = 1e-8, info = rule)
+  }
+  expect_error(screen_outliers(cohort, metrics = "lambda_z"), "not supported")
+  expect_error(screen_outliers(cohort, missingness = "multiple-imputation"), "should be one of")
+})

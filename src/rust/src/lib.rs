@@ -195,6 +195,48 @@ fn build_raw_columns(
     })
 }
 
+/// Exposure policy shared by the analyses that consume per-profile exposure
+/// (`opnca_bioequivalence()`, `opnca_outliers()`): integration rule plus conventional BLQ and
+/// missingness handling, parsed with the same spellings `opnca()` accepts. Multiple
+/// imputation is a model-assisted estimand and is rejected here.
+fn parse_exposure_spec(
+    integration_method: &str,
+    blq_predose: &str,
+    blq_postdose: &str,
+    blq_terminal: &str,
+    missingness: &str,
+) -> extendr_api::Result<opnca_policy::ExposureSpec> {
+    let parse_rule =
+        |rule: &str| input::parse_blq_substitution(rule).map_err(|e| Error::from(e.to_string()));
+    let missingness = match missingness {
+        "exclude-and-bridge" | "bridge" => MissingnessPolicy::ExcludeAndBridge,
+        "exclude-no-bridge" | "no-bridge" => MissingnessPolicy::ExcludeNoBridge,
+        "multiple-imputation" => {
+            return Err(Error::from(
+                "missingness = \"multiple-imputation\" is a model-assisted estimand and is only \
+                 available in opnca()",
+            ))
+        }
+        other => {
+            return Err(Error::from(format!(
+                "unknown missingness policy {other:?}, expected exclude-and-bridge or exclude-no-bridge"
+            )))
+        }
+    };
+    Ok(opnca_policy::ExposureSpec {
+        integration: IntegrationPolicy {
+            method: parse_integration(integration_method)?,
+            ..IntegrationPolicy::default()
+        },
+        blq: BlqPolicy {
+            predose: parse_rule(blq_predose)?,
+            postdose: parse_rule(blq_postdose)?,
+            terminal: parse_rule(blq_terminal)?,
+        },
+        missingness,
+    })
+}
+
 /// Convenience builder converting R column vectors into a [`BatchInput`] tensor.
 #[allow(clippy::too_many_arguments)]
 fn build_batch(
@@ -1164,73 +1206,6 @@ fn rust_benchmark_opnca(
     )
 }
 
-/// `usable` mirrors the engines' own `usable_mask` (`observed && !structural && !blq &&
-/// !missing && !excluded`) — a prior version of this function checked only `!structural &&
-/// !excluded`, which would have silently let BLQ/missing points back into Cmax/AucLast.
-fn compute_profile_metric_values_r(batch: &opnca_types::BatchInput, metric: MetricId) -> Vec<f64> {
-    let (n_profiles, n_time) = batch.concentration.dim();
-    let usable = |p: usize, t: usize| {
-        batch.observed[[p, t]]
-            && !batch.structural[[p, t]]
-            && !batch.blq[[p, t]]
-            && !batch.missing[[p, t]]
-            && !batch.excluded[[p, t]]
-    };
-    let mut values = vec![0.0f64; n_profiles];
-    for p in 0..n_profiles {
-        match metric {
-            MetricId::Cmax => {
-                let mut max_c = 0.0f64;
-                for t in 0..n_time {
-                    if usable(p, t) {
-                        max_c = max_c.max(batch.concentration[[p, t]]);
-                    }
-                }
-                values[p] = max_c;
-            }
-            MetricId::Tmax => {
-                let mut max_c = -1.0f64;
-                let mut tmax = 0.0f64;
-                for t in 0..n_time {
-                    if usable(p, t) {
-                        let c = batch.concentration[[p, t]];
-                        if c > max_c {
-                            max_c = c;
-                            tmax = batch.actual_time[[p, t]];
-                        }
-                    }
-                }
-                values[p] = tmax;
-            }
-            MetricId::Clast => {
-                let mut clast = 0.0f64;
-                for t in 0..n_time {
-                    if usable(p, t) && batch.concentration[[p, t]] > 0.0 {
-                        clast = batch.concentration[[p, t]];
-                    }
-                }
-                values[p] = clast;
-            }
-            MetricId::AucLast | _ => {
-                let mut auc = 0.0f64;
-                let mut prev: Option<(f64, f64)> = None;
-                for t in 0..n_time {
-                    if usable(p, t) {
-                        let tm = batch.actual_time[[p, t]];
-                        let c = batch.concentration[[p, t]];
-                        if let Some((p_tm, p_c)) = prev {
-                            auc += 0.5 * (tm - p_tm) * (p_c + c);
-                        }
-                        prev = Some((tm, c));
-                    }
-                }
-                values[p] = auc;
-            }
-        }
-    }
-    values
-}
-
 /// `opnca_bioequivalence()`'s Rust half: single batch-level call for crossover/parallel BE.
 /// @noRd
 #[extendr]
@@ -1241,6 +1216,15 @@ fn rust_bioequivalence(
     concentration: Doubles,
     dose: Doubles,
     route: Strings,
+    lloq: Nullable<Doubles>,
+    blq: Nullable<Logicals>,
+    missing: Nullable<Logicals>,
+    excluded: Nullable<Logicals>,
+    blq_predose: &str,
+    blq_postdose: &str,
+    blq_terminal: &str,
+    missingness: &str,
+    integration_method: &str,
     periods: Doubles,
     treatments: Strings,
     sequences: Nullable<Strings>,
@@ -1260,6 +1244,13 @@ fn rust_bioequivalence(
     sensitivity: bool,
     engine: &str,
 ) -> extendr_api::Result<List> {
+    let exposure = parse_exposure_spec(
+        integration_method,
+        blq_predose,
+        blq_postdose,
+        blq_terminal,
+        missingness,
+    )?;
     let batch = build_batch(
         &ids,
         &actual_time,
@@ -1267,12 +1258,17 @@ fn rust_bioequivalence(
         &dose,
         &route,
         Nullable::Null,
+        lloq,
         Nullable::Null,
-        Nullable::Null,
-        Nullable::Null,
-        Nullable::Null,
-        Nullable::Null,
+        blq,
+        missing,
+        excluded,
     )?;
+    let tensor_engine =
+        opnca_tensor_engine::TensorEngine::new(opnca_backend_ndarray::NdarrayBackend);
+    let reference_engine = opnca_reference_engine::ReferenceEngine::new(
+        opnca_reference_engine::ReferenceTerminalMode::RollingSufficientStatistics,
+    );
 
     let design_file_path: Option<&str> = match design_file {
         Nullable::NotNull(p) => Some(p),
@@ -1427,12 +1423,12 @@ fn rust_bioequivalence(
             match engine {
                 "reference" => {
                     opnca_reference_engine::bioequivalence::evaluate_custom_crossover_bioequivalence_reference(
-                        &batch, &design, reference_treatment, test_treatment, &criteria, m,
+                        &reference_engine, &batch, &design, reference_treatment, test_treatment, &criteria, m, &exposure,
                     )
                     .map_err(|e| Error::from(e.to_string()))?
                 }
                 _ => opnca_tensor_engine::bioequivalence::evaluate_custom_crossover_bioequivalence(
-                    &batch, &design, reference_treatment, test_treatment, &criteria, m,
+                    &tensor_engine, &batch, &design, reference_treatment, test_treatment, &criteria, m, &exposure,
                 )
                 .map_err(|e| Error::from(e.to_string()))?,
             }
@@ -1440,12 +1436,22 @@ fn rust_bioequivalence(
             match engine {
                 "reference" => {
                     opnca_reference_engine::bioequivalence::evaluate_bioequivalence_reference(
-                        &batch, &design, &criteria, m,
+                        &reference_engine,
+                        &batch,
+                        &design,
+                        &criteria,
+                        m,
+                        &exposure,
                     )
                     .map_err(|e| Error::from(e.to_string()))?
                 }
                 _ => opnca_tensor_engine::bioequivalence::evaluate_bioequivalence(
-                    &batch, &design, &criteria, m,
+                    &tensor_engine,
+                    &batch,
+                    &design,
+                    &criteria,
+                    m,
+                    &exposure,
                 )
                 .map_err(|e| Error::from(e.to_string()))?,
             }
@@ -1552,7 +1558,11 @@ fn rust_bioequivalence(
 
     let joint_list = if joint {
         let j = opnca_tensor_engine::bioequivalence::evaluate_joint_bioequivalence(
-            &batch, &design, &criteria,
+            &tensor_engine,
+            &batch,
+            &design,
+            &criteria,
+            &exposure,
         )
         .map_err(|e| Error::from(e.to_string()))?;
         List::from_names_and_values(
@@ -1585,7 +1595,14 @@ fn rust_bioequivalence(
 
         for &m in &parsed_metrics {
             let b = opnca_tensor_engine::bioequivalence::wild_bootstrap_bioequivalence(
-                &batch, &design, &criteria, m, n_rep, seed,
+                &tensor_engine,
+                &batch,
+                &design,
+                &criteria,
+                m,
+                n_rep,
+                seed,
+                &exposure,
             )
             .map_err(|e| Error::from(e.to_string()))?;
             b_metric.push(metric_id::token(m).to_string());
@@ -1629,7 +1646,12 @@ fn rust_bioequivalence(
 
         for &m in &parsed_metrics {
             let rep = opnca_tensor_engine::bioequivalence::compute_decision_sensitivity(
-                &batch, &design, m,
+                &tensor_engine,
+                &batch,
+                &design,
+                &criteria,
+                m,
+                &exposure,
             )
             .map_err(|e| Error::from(e.to_string()))?;
             let m_str = metric_id::token(rep.metric).to_string();
@@ -1699,6 +1721,11 @@ fn rust_screen_outliers(
     blq: Nullable<Logicals>,
     missing: Nullable<Logicals>,
     excluded: Nullable<Logicals>,
+    integration_method: &str,
+    blq_predose: &str,
+    blq_postdose: &str,
+    blq_terminal: &str,
+    missingness: &str,
     scale: &str,
     zscore_threshold: Nullable<f64>,
     mad_threshold: Nullable<f64>,
@@ -1715,6 +1742,13 @@ fn rust_screen_outliers(
     bias_sensitivity: bool,
     engine: &str,
 ) -> extendr_api::Result<List> {
+    let exposure = parse_exposure_spec(
+        integration_method,
+        blq_predose,
+        blq_postdose,
+        blq_terminal,
+        missingness,
+    )?;
     let batch = build_batch(
         &ids,
         &actual_time,
@@ -1728,6 +1762,8 @@ fn rust_screen_outliers(
         missing,
         excluded,
     )?;
+    let tensor_engine = TensorEngine::new(NdarrayBackend);
+    let reference_engine = ReferenceEngine::new(ReferenceTerminalMode::RollingSufficientStatistics);
 
     let outlier_scale = match scale {
         "log" => opnca_types::OutlierScale::Log,
@@ -1805,15 +1841,19 @@ fn rust_screen_outliers(
     let traj_list = if run_trajectory {
         let traj_rep = match engine {
             "reference" => opnca_reference_engine::outliers::detect_trajectory_outliers_reference(
+                &reference_engine,
                 &batch,
                 trajectory_quantile,
                 outlier_scale,
+                &exposure,
             )
             .map_err(|e| Error::from(e.to_string()))?,
             _ => opnca_tensor_engine::outliers::detect_trajectory_outliers(
+                &tensor_engine,
                 &batch,
                 trajectory_quantile,
                 outlier_scale,
+                &exposure,
             )
             .map_err(|e| Error::from(e.to_string()))?,
         };
@@ -1852,6 +1892,17 @@ fn rust_screen_outliers(
     // stays unconditional: tiers 4/5 below (loto_sensitivity/bias_sensitivity)
     // read it independently of whether this tier's own list is built.
     let parsed_metrics = parse_metrics(&to_string_vec(&metrics))?;
+    if let Some(bad) = parsed_metrics.iter().find(|m| {
+        !matches!(
+            m,
+            MetricId::AucLast | MetricId::Cmax | MetricId::Clast | MetricId::Tmax
+        )
+    }) {
+        return Err(Error::from(format!(
+            "metric {} is not supported for outlier screening; use auclast, cmax, clast or tmax",
+            metric_id::token(*bad)
+        )));
+    }
     let metric_list = if run_metric {
         let mut m_metric = Vec::new();
         let mut m_pid = Vec::new();
@@ -1861,7 +1912,11 @@ fn rust_screen_outliers(
         let mut m_thresh = Vec::new();
 
         for &m in &parsed_metrics {
-            let vals = compute_profile_metric_values_r(&batch, m);
+            let vals = match engine {
+                "reference" => reference_engine.profile_metric_values(&batch, m, &exposure),
+                _ => tensor_engine.profile_metric_values(&batch, m, &exposure),
+            }
+            .map_err(Error::from)?;
             let rep = match engine {
                 "reference" => opnca_reference_engine::outliers::screen_metric_outliers_reference(
                     &vals,
@@ -1914,70 +1969,74 @@ fn rust_screen_outliers(
     };
 
     // 4. Sensitivity & LOTO
-    let sensitivity_list = if loto_sensitivity {
-        let mut sens_metric = Vec::new();
-        let mut sens_pid = Vec::new();
-        let mut sens_time = Vec::new();
-        let mut sens_conc = Vec::new();
-        let mut sens_deriv = Vec::new();
-        let mut sens_loto = Vec::new();
-        let mut sens_is_max = Vec::new();
+    let sensitivity_list =
+        if loto_sensitivity {
+            let mut sens_metric = Vec::new();
+            let mut sens_pid = Vec::new();
+            let mut sens_time = Vec::new();
+            let mut sens_conc = Vec::new();
+            let mut sens_deriv = Vec::new();
+            let mut sens_loto = Vec::new();
+            let mut sens_is_max = Vec::new();
 
-        let (n_profiles, n_time) = batch.concentration.dim();
+            let (n_profiles, n_time) = batch.concentration.dim();
 
-        for &m in &parsed_metrics {
-            let rep = match engine {
+            // Sensitivity/LOTO is defined for cmax, tmax and auclast; clast is skipped.
+            for &m in parsed_metrics.iter().filter(|m| **m != MetricId::Clast) {
+                let rep = match engine {
                 "reference" => {
                     opnca_reference_engine::outliers::compute_metric_sensitivity_and_loto_reference(
-                        &batch, m,
+                        &reference_engine, &batch, m, &exposure,
                     )
                     .map_err(|e| Error::from(e.to_string()))?
                 }
-                _ => opnca_tensor_engine::outliers::compute_metric_sensitivity_and_loto(&batch, m)
-                    .map_err(|e| Error::from(e.to_string()))?,
+                _ => opnca_tensor_engine::outliers::compute_metric_sensitivity_and_loto(
+                    &tensor_engine, &batch, m, &exposure,
+                )
+                .map_err(|e| Error::from(e.to_string()))?,
             };
-            let m_str = metric_id::token(rep.metric).to_string();
+                let m_str = metric_id::token(rep.metric).to_string();
 
-            for p in 0..n_profiles {
-                let pid_str = batch.metadata.profile_ids[p].0.clone();
-                let max_t = rep.max_leverage_time_indices.get(p).copied().unwrap_or(0);
-                for t in 0..n_time {
-                    if !batch.structural[[p, t]] {
-                        sens_metric.push(m_str.clone());
-                        sens_pid.push(pid_str.clone());
-                        sens_time.push(batch.actual_time[[p, t]]);
-                        sens_conc.push(batch.concentration[[p, t]]);
-                        sens_deriv.push(rep.point_derivatives[[p, t]]);
-                        sens_loto.push(rep.loto_delta_impacts[[p, t]]);
-                        sens_is_max.push(t == max_t);
+                for p in 0..n_profiles {
+                    let pid_str = batch.metadata.profile_ids[p].0.clone();
+                    let max_t = rep.max_leverage_time_indices.get(p).copied().unwrap_or(0);
+                    for t in 0..n_time {
+                        if !batch.structural[[p, t]] {
+                            sens_metric.push(m_str.clone());
+                            sens_pid.push(pid_str.clone());
+                            sens_time.push(batch.actual_time[[p, t]]);
+                            sens_conc.push(batch.concentration[[p, t]]);
+                            sens_deriv.push(rep.point_derivatives[[p, t]]);
+                            sens_loto.push(rep.loto_delta_impacts[[p, t]]);
+                            sens_is_max.push(t == max_t);
+                        }
                     }
                 }
             }
-        }
 
-        List::from_names_and_values(
-            [
-                "metric",
-                "profile_id",
-                "actual_time",
-                "concentration",
-                "point_derivative",
-                "loto_delta_impact",
-                "is_max_leverage",
-            ],
-            [
-                Robj::from(sens_metric),
-                Robj::from(sens_pid),
-                Robj::from(sens_time),
-                Robj::from(sens_conc),
-                Robj::from(sens_deriv),
-                Robj::from(sens_loto),
-                Robj::from(sens_is_max),
-            ],
-        )?
-    } else {
-        List::new(0)
-    };
+            List::from_names_and_values(
+                [
+                    "metric",
+                    "profile_id",
+                    "actual_time",
+                    "concentration",
+                    "point_derivative",
+                    "loto_delta_impact",
+                    "is_max_leverage",
+                ],
+                [
+                    Robj::from(sens_metric),
+                    Robj::from(sens_pid),
+                    Robj::from(sens_time),
+                    Robj::from(sens_conc),
+                    Robj::from(sens_deriv),
+                    Robj::from(sens_loto),
+                    Robj::from(sens_is_max),
+                ],
+            )?
+        } else {
+            List::new(0)
+        };
 
     // 5. Design-independent cohort bias sensitivity (Tier 6; requires >= 2 profiles)
     let bias_list = if bias_sensitivity && batch.metadata.profile_ids.len() >= 2 {
@@ -1990,16 +2049,24 @@ fn rust_screen_outliers(
         let mut b_deriv = Vec::new();
         let mut b_leverage = Vec::new();
 
-        for &m in &parsed_metrics {
+        for &m in parsed_metrics.iter().filter(|m| **m != MetricId::Clast) {
             let rep = match engine {
                 "reference" => {
                     opnca_reference_engine::outliers::compute_cohort_mean_sensitivity_reference(
-                        &batch, m,
+                        &reference_engine,
+                        &batch,
+                        m,
+                        &exposure,
                     )
                     .map_err(|e| Error::from(e.to_string()))?
                 }
-                _ => opnca_tensor_engine::outliers::compute_cohort_mean_sensitivity(&batch, m)
-                    .map_err(|e| Error::from(e.to_string()))?,
+                _ => opnca_tensor_engine::outliers::compute_cohort_mean_sensitivity(
+                    &tensor_engine,
+                    &batch,
+                    m,
+                    &exposure,
+                )
+                .map_err(|e| Error::from(e.to_string()))?,
             };
             let m_str = metric_id::token(rep.metric).to_string();
             let mean_kind_str = match rep.mean_kind {
@@ -4520,9 +4587,8 @@ fn rust_tensors(
     )?;
     let batch = input::batch_from_columns(&cols).map_err(|e| Error::from(e.to_string()))?;
 
-    let parse_rule = |rule: &str| {
-        input::parse_blq_substitution(rule).map_err(|e| Error::from(e.to_string()))
-    };
+    let parse_rule =
+        |rule: &str| input::parse_blq_substitution(rule).map_err(|e| Error::from(e.to_string()));
     let blq_policy = BlqPolicy {
         predose: parse_rule(blq_predose)?,
         postdose: parse_rule(blq_postdose)?,
@@ -4645,8 +4711,7 @@ fn rust_tensors(
             ("stage", Robj::from(snap.stage.as_str())),
             (
                 "profile_id",
-                Strings::from_values(snap.coordinates.profile_id.iter().map(String::as_str))
-                    .into(),
+                Strings::from_values(snap.coordinates.profile_id.iter().map(String::as_str)).into(),
             ),
             ("n_time", Robj::from(snap.axes[1].size as i32)),
             ("tensors", List::from_pairs(tensors).into()),
@@ -4654,7 +4719,10 @@ fn rust_tensors(
             (
                 "units",
                 List::from_pairs([
-                    ("concentration", Robj::from(snap.metadata.units.concentration.as_str())),
+                    (
+                        "concentration",
+                        Robj::from(snap.metadata.units.concentration.as_str()),
+                    ),
                     ("time", Robj::from(snap.metadata.units.time.as_str())),
                     ("dose", Robj::from(snap.metadata.units.dose.as_str())),
                 ])
@@ -4677,7 +4745,9 @@ fn rust_tensors(
     let mut out = List::from_pairs(named);
     out.set_attrib(
         "manifest_path",
-        manifest_path.map(Robj::from).unwrap_or_else(|| Robj::from(())),
+        manifest_path
+            .map(Robj::from)
+            .unwrap_or_else(|| Robj::from(())),
     )?;
     Ok(out)
 }

@@ -1,0 +1,376 @@
+//! Whole-batch sensitivity of `AUC_last` to each concentration, under the same segment
+//! rule the production exposure kernel integrates with (spec §5.1, §5.4).
+//!
+//! For a segment between the previous usable point `i` and the current point `j`, with
+//! `h = t_j - t_i`:
+//!
+//! * linear: `E = h (c_i + c_j) / 2`, so `∂E/∂c_i = ∂E/∂c_j = h/2`;
+//! * log (`LinearUpLogDown`: `c_j < c_i`, both positive): `E = h (c_i - c_j) / q` with
+//!   `q = ln c_i - ln c_j`, so `∂E/∂c_i = h·g1(q)` and `∂E/∂c_j = h·g2(q)` where
+//!   `g1(q) = (e^{-q} - 1 + q)/q²` and `g2(q) = g1(-q)`. Both tend to `1/2` as `q → 0`,
+//!   so the derivative is continuous across the linear/log boundary.
+//!
+//! At exactly `c_j = 0` the segment is linear but the log limit is zero, so the
+//! derivative is discontinuous there and large for `c_j ≈ 0`; finite-difference checks
+//! must stay away from zero.
+//!
+//! Every quantity below is a `[profile, time]` array built from whole-batch backend
+//! primitives (`previous_valid_index`, `gather_time`, `cumsum_time`) plus bounded
+//! `(profile, time)` index bookkeeping — the same shape as `exposure.rs` — with no
+//! per-profile execution unit.
+
+use ndarray::Array2;
+use opnca_backend_api::FusedNcaKernels;
+use opnca_policy::{IntegrationMethod, IntegrationPolicy};
+use opnca_types::BatchInput;
+
+use crate::{barrier_mask, usable_mask, TensorEngine};
+
+/// Per-segment exposure rule. `LogDown` follows the hybrid mapping production
+/// consumers use for AUC-last (see `ExposureMetricsBatch::auc_last_for`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SegmentRule {
+    Linear,
+    Hybrid,
+}
+
+impl From<IntegrationMethod> for SegmentRule {
+    fn from(method: IntegrationMethod) -> Self {
+        match method {
+            IntegrationMethod::Linear => SegmentRule::Linear,
+            _ => SegmentRule::Hybrid,
+        }
+    }
+}
+
+/// Sensitivity of `AUC_last` to each cell of a prepared batch.
+#[derive(Debug, Clone)]
+pub struct AucSensitivity {
+    /// `AUC_last` per profile (`NaN` when no segment forms), `[profile]`.
+    pub auc: Vec<f64>,
+    /// `∂AUC_last / ∂C[p, t]`; zero at cells that are not usable.
+    pub d_auc_dc: Array2<f64>,
+    /// `AUC_last − AUC_last(without cell [p, t])`, where removing a cell bridges across
+    /// it only when the integration policy bridges (an excluded cell is a barrier
+    /// otherwise). Zero at cells that are not usable. A profile left without a segment
+    /// counts as zero exposure.
+    pub loto_delta: Array2<f64>,
+}
+
+/// Exposure of one segment under `rule`.
+pub fn segment_exposure(rule: SegmentRule, h: f64, c0: f64, c1: f64) -> f64 {
+    if uses_log(rule, c0, c1) {
+        let q = c0.ln() - c1.ln();
+        h * (c0 - c1) / q
+    } else {
+        h * (c0 + c1) / 2.0
+    }
+}
+
+/// `(∂E/∂c0, ∂E/∂c1)` of one segment under `rule`.
+pub fn segment_partials(rule: SegmentRule, h: f64, c0: f64, c1: f64) -> (f64, f64) {
+    if uses_log(rule, c0, c1) {
+        let q = c0.ln() - c1.ln();
+        (h * g1(q), h * g1(-q))
+    } else {
+        (h / 2.0, h / 2.0)
+    }
+}
+
+fn uses_log(rule: SegmentRule, c0: f64, c1: f64) -> bool {
+    rule == SegmentRule::Hybrid && c0 > 0.0 && c1 > 0.0 && c1 < c0
+}
+
+/// `g1(q) = (e^{-q} - 1 + q) / q²`, with a series near zero where the closed form
+/// cancels.
+fn g1(q: f64) -> f64 {
+    if q.abs() < 1e-2 {
+        0.5 - q / 6.0 + q * q / 24.0 - q.powi(3) / 120.0 + q.powi(4) / 720.0
+    } else {
+        ((-q).exp_m1() + q) / (q * q)
+    }
+}
+
+impl<B> TensorEngine<B>
+where
+    B: FusedNcaKernels<
+        FloatTensor = Array2<f64>,
+        BoolTensor = Array2<bool>,
+        IndexTensor = Array2<i64>,
+    >,
+{
+    /// `∂AUC_last/∂C` and leave-one-timepoint-out `AUC_last` deltas for a batch that
+    /// already has its conventional BLQ/missingness policies applied.
+    pub fn auc_last_sensitivity(
+        &self,
+        prepared: &BatchInput,
+        integration: &IntegrationPolicy,
+    ) -> Result<AucSensitivity, B::Error> {
+        let rule = SegmentRule::from(integration.method);
+        let time = &prepared.actual_time;
+        let conc = &prepared.concentration;
+        let usable = usable_mask(prepared);
+        let barrier = barrier_mask(prepared, integration.bridge_missing);
+        let (n, t_len) = conc.dim();
+
+        // Predecessor structure: nearest earlier usable cell, and whether a semantic
+        // barrier lies between the two (barriers are counted by a time-axis cumsum).
+        let previous = self.backend.previous_valid_index(&usable)?;
+        let prev_time = self.backend.gather_time(time, &previous)?;
+        let prev_conc = self.backend.gather_time(conc, &previous)?;
+        let barrier_count = self
+            .backend
+            .cumsum_time(&barrier.map(|&b| if b { 1.0 } else { 0.0 }))?;
+        let prev_barrier_count = self.backend.gather_time(&barrier_count, &previous)?;
+
+        let mut left_valid = Array2::<bool>::from_elem((n, t_len), false);
+        let mut seg_e = Array2::<f64>::zeros((n, t_len));
+        let mut d_left = Array2::<f64>::zeros((n, t_len));
+        let mut d_right = Array2::<f64>::zeros((n, t_len));
+        let mut next = Array2::<i64>::from_elem((n, t_len), -1);
+        for p in 0..n {
+            for t in 0..t_len {
+                if !usable[[p, t]] || previous[[p, t]] < 0 {
+                    continue;
+                }
+                next[[p, previous[[p, t]] as usize]] = t as i64;
+                if barrier_count[[p, t]] - prev_barrier_count[[p, t]] != 0.0 {
+                    continue;
+                }
+                left_valid[[p, t]] = true;
+                let h = time[[p, t]] - prev_time[[p, t]];
+                let (c0, c1) = (prev_conc[[p, t]], conc[[p, t]]);
+                seg_e[[p, t]] = segment_exposure(rule, h, c0, c1);
+                let (dc0, dc1) = segment_partials(rule, h, c0, c1);
+                d_right[[p, t]] = dc0;
+                d_left[[p, t]] = dc1;
+            }
+        }
+
+        let next_time = self.backend.gather_time(time, &next)?;
+        let next_conc = self.backend.gather_time(conc, &next)?;
+
+        let mut auc = vec![f64::NAN; n];
+        let mut d_auc_dc = Array2::<f64>::zeros((n, t_len));
+        let mut loto_delta = Array2::<f64>::zeros((n, t_len));
+        for p in 0..n {
+            let mut total = 0.0;
+            let mut any = false;
+            for t in 0..t_len {
+                if left_valid[[p, t]] {
+                    total += seg_e[[p, t]];
+                    any = true;
+                }
+            }
+            if any {
+                auc[p] = total;
+            }
+            for t in 0..t_len {
+                if !usable[[p, t]] {
+                    continue;
+                }
+                let right_t = next[[p, t]];
+                let right = right_t >= 0 && left_valid[[p, right_t as usize]];
+                let left = left_valid[[p, t]];
+                if left {
+                    d_auc_dc[[p, t]] += d_left[[p, t]];
+                    loto_delta[[p, t]] += seg_e[[p, t]];
+                }
+                if right {
+                    let r = right_t as usize;
+                    d_auc_dc[[p, t]] += d_right[[p, r]];
+                    loto_delta[[p, t]] += seg_e[[p, r]];
+                    if left && integration.bridge_missing {
+                        let h = next_time[[p, t]] - prev_time[[p, t]];
+                        loto_delta[[p, t]] -=
+                            segment_exposure(rule, h, prev_conc[[p, t]], next_conc[[p, t]]);
+                    }
+                }
+            }
+        }
+
+        Ok(AucSensitivity {
+            auc,
+            d_auc_dc,
+            loto_delta,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opnca_backend_ndarray::NdarrayBackend;
+    use opnca_policy::AumcLinearRule;
+    use opnca_types::{AxisLayout, BatchMetadata, ProfileId, Route, UnitSpecification};
+
+    /// One profile per row of `conc`, shared sample times.
+    fn batch(times: &[f64], conc: &[&[f64]]) -> BatchInput {
+        let (n, t) = (conc.len(), times.len());
+        BatchInput {
+            concentration: Array2::from_shape_fn((n, t), |(p, j)| conc[p][j]),
+            actual_time: Array2::from_shape_fn((n, t), |(_, j)| times[j]),
+            nominal_time: None,
+            structural: Array2::from_elem((n, t), false),
+            observed: Array2::from_elem((n, t), true),
+            blq: Array2::from_elem((n, t), false),
+            missing: Array2::from_elem((n, t), false),
+            excluded: Array2::from_elem((n, t), false),
+            lloq: None,
+            layout: AxisLayout::DenseRectangular,
+            metadata: BatchMetadata {
+                profile_ids: (0..n).map(|p| ProfileId(format!("P{p}"))).collect(),
+                dose: Array2::from_elem((n, 1), 100.0),
+                route: vec![Route::Extravascular; n],
+                infusion_duration: None,
+                interval_bounds: None,
+                urine: None,
+                first_dose_profile_index: None,
+                units: UnitSpecification {
+                    concentration: "ng/mL".into(),
+                    time: "h".into(),
+                    dose: "mg".into(),
+                },
+            },
+        }
+    }
+
+    fn policy(method: IntegrationMethod, bridge_missing: bool) -> IntegrationPolicy {
+        IntegrationPolicy {
+            method,
+            bridge_missing,
+            actual_time_required: true,
+            aumc_linear_rule: AumcLinearRule::default(),
+        }
+    }
+
+    const TIMES: [f64; 7] = [0.0, 0.5, 1.0, 2.0, 4.0, 8.0, 12.0];
+    // Rise then decline, with a plateau-ish pair and a steep drop, so linear and
+    // log-down differ and every branch (rising, declining) is exercised.
+    const CONC: [f64; 7] = [0.0, 6.0, 9.0, 7.0, 4.0, 1.5, 0.4];
+
+    fn auc_via_kernel(
+        engine: &TensorEngine<NdarrayBackend>,
+        b: &BatchInput,
+        pol: &IntegrationPolicy,
+    ) -> Vec<f64> {
+        let m = engine.compute_exposure_metrics(b, pol).unwrap();
+        m.auc_last_for(pol.method).column(0).to_vec()
+    }
+
+    #[test]
+    fn auc_matches_production_kernel_and_euler_identity_holds() {
+        let engine = TensorEngine::new(NdarrayBackend);
+        let b = batch(&TIMES, &[&CONC]);
+        for method in [
+            IntegrationMethod::Linear,
+            IntegrationMethod::LinearUpLogDown,
+            IntegrationMethod::LogDown,
+        ] {
+            let pol = policy(method, true);
+            let s = engine.auc_last_sensitivity(&b, &pol).unwrap();
+            let kernel = auc_via_kernel(&engine, &b, &pol)[0];
+            assert!((s.auc[0] - kernel).abs() < 1e-12, "{method:?}");
+            // AUC is homogeneous of degree one in C: sum_k c_k dAUC/dc_k = AUC.
+            let euler: f64 = (0..TIMES.len()).map(|t| CONC[t] * s.d_auc_dc[[0, t]]).sum();
+            assert!(
+                (euler - kernel).abs() < 1e-9,
+                "{method:?}: {euler} vs {kernel}"
+            );
+        }
+    }
+
+    #[test]
+    fn hybrid_differs_from_linear_on_declining_profile() {
+        let engine = TensorEngine::new(NdarrayBackend);
+        let b = batch(&TIMES, &[&CONC]);
+        let lin = auc_via_kernel(&engine, &b, &policy(IntegrationMethod::Linear, true))[0];
+        let hyb = auc_via_kernel(
+            &engine,
+            &b,
+            &policy(IntegrationMethod::LinearUpLogDown, true),
+        )[0];
+        assert!((lin - hyb).abs() > 1e-3);
+    }
+
+    #[test]
+    #[allow(clippy::needless_range_loop)]
+    fn jacobian_matches_central_finite_differences() {
+        let engine = TensorEngine::new(NdarrayBackend);
+        let eps = 1e-6;
+        // Include an unusable interior cell and a barrier under no-bridge.
+        for (bridge, gap) in [(true, None), (true, Some(3)), (false, Some(3))] {
+            for method in [
+                IntegrationMethod::Linear,
+                IntegrationMethod::LinearUpLogDown,
+                IntegrationMethod::LogDown,
+            ] {
+                let mut base = batch(&TIMES, &[&CONC]);
+                if let Some(g) = gap {
+                    base.excluded[[0, g]] = true;
+                }
+                let pol = policy(method, bridge);
+                let s = engine.auc_last_sensitivity(&base, &pol).unwrap();
+                for t in 0..TIMES.len() {
+                    if gap == Some(t) || CONC[t] == 0.0 {
+                        continue;
+                    }
+                    let mut up = base.clone();
+                    up.concentration[[0, t]] += eps;
+                    let mut dn = base.clone();
+                    dn.concentration[[0, t]] -= eps;
+                    let fd = (auc_via_kernel(&engine, &up, &pol)[0]
+                        - auc_via_kernel(&engine, &dn, &pol)[0])
+                        / (2.0 * eps);
+                    let an = s.d_auc_dc[[0, t]];
+                    assert!(
+                        (fd - an).abs() < 1e-6 * (1.0 + an.abs()),
+                        "{method:?} bridge={bridge} gap={gap:?} t={t}: fd {fd} vs analytic {an}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn loto_delta_matches_brute_force_exclusion() {
+        let engine = TensorEngine::new(NdarrayBackend);
+        for bridge in [true, false] {
+            for method in [
+                IntegrationMethod::Linear,
+                IntegrationMethod::LinearUpLogDown,
+            ] {
+                let mut base = batch(&TIMES, &[&CONC]);
+                base.missing[[0, 4]] = true;
+                let pol = policy(method, bridge);
+                let s = engine.auc_last_sensitivity(&base, &pol).unwrap();
+                let full = auc_via_kernel(&engine, &base, &pol)[0];
+                for t in 0..TIMES.len() {
+                    if base.missing[[0, t]] {
+                        assert_eq!(s.loto_delta[[0, t]], 0.0);
+                        continue;
+                    }
+                    let mut without = base.clone();
+                    without.excluded[[0, t]] = true;
+                    let w = auc_via_kernel(&engine, &without, &pol)[0];
+                    let expected = full - if w.is_nan() { 0.0 } else { w };
+                    assert!(
+                        (s.loto_delta[[0, t]] - expected).abs() < 1e-10,
+                        "{method:?} bridge={bridge} t={t}: {} vs {expected}",
+                        s.loto_delta[[0, t]]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn g1_series_joins_closed_form() {
+        // Just inside the series branch must agree with the closed form at the same q.
+        for q in [9.99e-3_f64, -9.99e-3, 1e-3, -1e-3] {
+            let closed = ((-q).exp_m1() + q) / (q * q);
+            assert!((g1(q) - closed).abs() < 1e-8, "q={q}");
+        }
+        assert!((g1(0.0) - 0.5).abs() < 1e-15);
+    }
+}

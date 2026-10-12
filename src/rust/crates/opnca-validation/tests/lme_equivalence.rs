@@ -11,7 +11,10 @@
 //! closed-form projections to within < 1e-12 relative difference across randomized datasets.
 
 use ndarray::Array2;
+use opnca_backend_ndarray::NdarrayBackend;
+use opnca_policy::ExposureSpec;
 use opnca_tensor_engine::bioequivalence::evaluate_bioequivalence;
+use opnca_tensor_engine::TensorEngine;
 use opnca_types::{
     AxisLayout, BatchInput, BatchMetadata, BioequivalenceCriteria, CrossoverDesignSpec,
     CrossoverDesignType, MetricId, ProfileId, Route, UnitSpecification,
@@ -300,7 +303,15 @@ fn tensor_crossover_projection_is_algebraically_identical_to_conventional_lme_an
     let criteria = BioequivalenceCriteria::default();
 
     // 1. Evaluate via Tensor Crossover Projection
-    let tensor_be = evaluate_bioequivalence(&batch, &design, &criteria, MetricId::AucLast).unwrap();
+    let tensor_be = evaluate_bioequivalence(
+        &te(),
+        &batch,
+        &design,
+        &criteria,
+        MetricId::AucLast,
+        &ExposureSpec::default(),
+    )
+    .unwrap();
 
     // 2. Extract profile metric values and evaluate via Conventional LME ANOVA
     let mut log_auc = Vec::with_capacity(n_profiles);
@@ -371,4 +382,8 @@ fn tensor_crossover_projection_is_algebraically_identical_to_conventional_lme_an
     );
     assert_eq!(tensor_be.degrees_of_freedom, lme_be.degrees_of_freedom);
     assert_eq!(tensor_be.is_be_regulatory, lme_be.is_bioequivalent);
+}
+
+fn te() -> TensorEngine<NdarrayBackend> {
+    TensorEngine::new(NdarrayBackend)
 }

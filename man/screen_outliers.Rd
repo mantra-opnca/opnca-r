@@ -17,6 +17,11 @@ screen_outliers(
   blq_col = NULL,
   missing_col = NULL,
   excluded_col = NULL,
+  integration = c("linear-up-log-down", "linear", "log-down"),
+  blq_predose = "zero",
+  blq_postdose = "exclude",
+  blq_terminal = "exclude",
+  missingness = c("exclude-and-bridge", "exclude-no-bridge"),
   scale = c("identity", "log"),
   rules = point_outlier_rules(),
   trajectory_quantile = 0.9,
@@ -57,6 +62,17 @@ screen_outliers(
 observations are left out of the screening statistics and of the exposures derived
 from the remaining points (an interior exclusion is bridged, as in \code{\link[=opnca]{opnca()}}).}
 
+\item{integration}{AUC integration rule for every AUC-based quantity (the screened
+\code{auclast} values, LOTO swings and impacts, and derivatives), shared with \code{\link[=opnca]{opnca()}}:
+\code{"linear-up-log-down"} (default), \code{"linear"}, or \code{"log-down"}. Releases before
+0.2.4 always used a linear trapezoid here.}
+
+\item{blq_predose, blq_postdose, blq_terminal}{Deterministic BLQ rules applied before
+exposure is computed (Tier 1/2 point rules still screen the raw observations): one
+of \code{"exclude"}, \code{"zero"}, \code{"half-lloq"}, or \code{"lloq-over-sqrt2"}. Defaults match \code{\link[=opnca]{opnca()}}.}
+
+\item{missingness}{\code{"exclude-and-bridge"} (default) or \code{"exclude-no-bridge"}.}
+
 \item{scale}{Scale for Tier 1/2/3 screening statistics: \code{"identity"} (default) or
 \code{"log"}. Under \code{"log"}, a non-positive (true zero or BLQ) point is excluded from
 that run's fence-fitting rather than logged, and never flagged.}
@@ -65,7 +81,10 @@ that run's fence-fitting rather than logged, and never flagged.}
 
 \item{trajectory_quantile}{Quantile threshold for trajectory Mahalanobis outlier detection (default 0.90).}
 
-\item{metrics}{Character vector of scalar metrics to screen (default \code{c("auclast", "cmax")}).}
+\item{metrics}{Character vector of scalar metrics to screen (default
+\code{c("auclast", "cmax")}); \code{"auclast"}, \code{"cmax"}, \code{"clast"} and \code{"tmax"} are supported
+(\code{"aucinf_obs"} and \code{"lambda_z"} are rejected). Sensitivity and bias sensitivity cover
+\code{"auclast"}, \code{"cmax"} and \code{"tmax"}.}
 
 \item{run_observation}{Run Tier 1 observation-level point-rule screening (default \code{TRUE}).}
 

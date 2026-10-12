@@ -462,6 +462,7 @@ dependencies = [
  "opnca-backend-api",
  "opnca-backend-ndarray",
  "opnca-likelihood",
+ "opnca-metric-graph",
  "opnca-policy",
  "opnca-reference-engine",
  "opnca-tensor-engine",

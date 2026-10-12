@@ -594,6 +594,16 @@ fn read_crossover_csv_raw(
     let treatment_idx = index_of(&columns.treatment)?;
     let seq_idx = columns.sequence.as_deref().map(index_of).transpose()?;
     let subj_idx = columns.subject.as_deref().map(index_of).transpose()?;
+    let duration_idx = columns
+        .base
+        .infusion_duration
+        .as_deref()
+        .map(index_of)
+        .transpose()?;
+    let lloq_idx = columns.base.lloq.as_deref().map(index_of).transpose()?;
+    let blq_idx = columns.base.blq.as_deref().map(index_of).transpose()?;
+    let missing_idx = columns.base.missing.as_deref().map(index_of).transpose()?;
+    let excluded_idx = columns.base.excluded.as_deref().map(index_of).transpose()?;
 
     let mut ids = Vec::new();
     let mut actual_time = Vec::new();
@@ -605,6 +615,11 @@ fn read_crossover_csv_raw(
     let mut raw_treatments = Vec::new();
     let mut raw_sequences = seq_idx.map(|_| Vec::new());
     let mut raw_subjects = Vec::new();
+    let mut infusion_duration = duration_idx.map(|_| Vec::new());
+    let mut lloq = lloq_idx.map(|_| Vec::new());
+    let mut blq = blq_idx.map(|_| Vec::new());
+    let mut missing = missing_idx.map(|_| Vec::new());
+    let mut excluded = excluded_idx.map(|_| Vec::new());
 
     for (row_num, record) in reader.records().enumerate() {
         let record = record.map_err(|source| IoError::Csv {
@@ -634,6 +649,31 @@ fn read_crossover_csv_raw(
                 })
         };
 
+        let parse_bool = |col: &str, idx: usize| -> Result<bool, IoError> {
+            match record[idx].trim().to_ascii_lowercase().as_str() {
+                "1" | "true" | "t" | "yes" | "y" => Ok(true),
+                "0" | "false" | "f" | "no" | "n" | "" => Ok(false),
+                _ => Err(IoError::InvalidValue {
+                    column: col.to_string(),
+                    row: row_num,
+                    value: record[idx].to_string(),
+                    reason: "expected boolean (true/false, 1/0, yes/no)".into(),
+                }),
+            }
+        };
+        let row_blq = blq_idx
+            .map(|idx| parse_bool(columns.base.blq.as_deref().unwrap_or("BLQ"), idx))
+            .transpose()?
+            .unwrap_or(false);
+        let row_missing = missing_idx
+            .map(|idx| parse_bool(columns.base.missing.as_deref().unwrap_or("MISSING"), idx))
+            .transpose()?
+            .unwrap_or(false);
+        let row_excluded = excluded_idx
+            .map(|idx| parse_bool(columns.base.excluded.as_deref().unwrap_or("EXCLUDED"), idx))
+            .transpose()?
+            .unwrap_or(false);
+
         let subj_str = if let Some(s_idx) = subj_idx {
             record[s_idx].trim().to_string()
         } else {
@@ -656,9 +696,38 @@ fn read_crossover_csv_raw(
                 idx,
             )?);
         }
-        concentration.push(parse_f64(&columns.base.concentration, conc_idx)?);
+        if record[conc_idx].trim().is_empty() && (row_missing || row_blq) {
+            concentration.push(0.0);
+        } else {
+            concentration.push(parse_f64(&columns.base.concentration, conc_idx)?);
+        }
         dose.push(parse_f64(&columns.base.dose, dose_idx)?);
         route.push(record[route_idx].trim().to_string());
+        if let (Some(idx), Some(values)) = (duration_idx, infusion_duration.as_mut()) {
+            values.push(parse_f64(
+                columns
+                    .base
+                    .infusion_duration
+                    .as_deref()
+                    .unwrap_or("INFUSION_DURATION"),
+                idx,
+            )?);
+        }
+        if let (Some(idx), Some(values)) = (lloq_idx, lloq.as_mut()) {
+            values.push(parse_f64(
+                columns.base.lloq.as_deref().unwrap_or("LLOQ"),
+                idx,
+            )?);
+        }
+        if let Some(values) = blq.as_mut() {
+            values.push(row_blq);
+        }
+        if let Some(values) = missing.as_mut() {
+            values.push(row_missing);
+        }
+        if let Some(values) = excluded.as_mut() {
+            values.push(row_excluded);
+        }
         raw_periods.push(per_val);
         raw_treatments.push(trt_str);
         raw_subjects.push(subj_str);
@@ -674,11 +743,11 @@ fn read_crossover_csv_raw(
         concentration,
         dose,
         route,
-        infusion_duration: None,
-        lloq: None,
-        blq: None,
-        missing: None,
-        excluded: None,
+        infusion_duration,
+        lloq,
+        blq,
+        missing,
+        excluded,
         interval: None,
     };
 

@@ -164,6 +164,16 @@ format conventions" article. \code{\link[=opnca_morphometry]{opnca_morphometry()
 same rule.
 }
 
+\section{Intended use}{
+
+opnca is a research tool, for research use only. It has not been validated for
+clinical, diagnostic, or regulatory use. Its own validation covers a selection of
+synthetic cases, not any particular dataset or intended use, so it is the
+responsibility of the user to verify that results are accurate and suitable for
+their application. The software is provided "as is", without warranty of any kind.
+This applies to every function in the package.
+}
+
 \examples{
 theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
 fit <- opnca(theoph, metrics = c("cmax", "tmax", "auclast", "lambda_z", "half_life"))

@@ -11,6 +11,11 @@ vignette: >
 knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 ```
 
+> **Research use only.** opnca is a research tool. It has not been validated for
+> clinical, diagnostic, or regulatory use, and its own validation covers a selection
+> of synthetic cases. Verifying that results are accurate and suitable for your
+> application is your responsibility.
+
 ## What opnca does
 
 `opnca` runs pharmacokinetic noncompartmental analysis (NCA) as a single

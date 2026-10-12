@@ -4,12 +4,135 @@
 //! explicit profile-wise loops for differential testing against the tensor engine.
 
 use ndarray::{Array1, Array2};
+use opnca_policy::{ExposureSpec, IntegrationMethod, IntegrationPolicy};
 use opnca_types::{
     default_mean_kind_for_metric, BatchInput, CohortMeanSensitivityReport,
     CrossoverDeltaOutlierReport, CrossoverDesignSpec, MeanKind, MetricId, MetricOutlierReport,
     MetricOutlierTrigger, MetricSensitivityReport, ObservationOutlierReport, OutlierScale,
     PointOutlierRule, PointRuleTrigger, ProfileId, SampleInfluenceEntry, TrajectoryOutlierReport,
 };
+
+use crate::ReferenceEngine;
+
+/// One-profile copy of `batch` (row `p`), so exposure can be recomputed for a single
+/// profile under a hypothetical exclusion without touching the rest of the batch.
+fn single_profile_batch(batch: &BatchInput, p: usize) -> BatchInput {
+    use ndarray::s;
+    let row = |a: &Array2<f64>| a.slice(s![p..p + 1, ..]).to_owned();
+    let mask = |a: &Array2<bool>| a.slice(s![p..p + 1, ..]).to_owned();
+    let mut metadata = batch.metadata.clone();
+    metadata.profile_ids = vec![batch.metadata.profile_ids[p].clone()];
+    metadata.dose = batch.metadata.dose.slice(s![p..p + 1, ..]).to_owned();
+    metadata.route = vec![batch.metadata.route[p]];
+    metadata.infusion_duration = None;
+    metadata.interval_bounds = None;
+    metadata.urine = None;
+    metadata.first_dose_profile_index = None;
+    BatchInput {
+        concentration: row(&batch.concentration),
+        actual_time: row(&batch.actual_time),
+        nominal_time: None,
+        structural: mask(&batch.structural),
+        observed: mask(&batch.observed),
+        blq: mask(&batch.blq),
+        missing: mask(&batch.missing),
+        excluded: mask(&batch.excluded),
+        lloq: None,
+        layout: batch.layout,
+        metadata,
+    }
+}
+
+/// `AUC_last` of a one-profile batch under `integration`, by this engine's own exposure
+/// integration (`None` when no segment forms).
+fn single_profile_auc(
+    engine: &ReferenceEngine,
+    one: &BatchInput,
+    integration: &IntegrationPolicy,
+) -> Option<f64> {
+    let m = engine.compute_exposure_metrics_with_policy(one, integration);
+    match integration.method {
+        IntegrationMethod::Linear => m[0].auc_last_linear,
+        _ => m[0].auc_last_hybrid,
+    }
+}
+
+/// `∂AUC_last/∂C` per usable cell of a prepared batch, by walking each profile's usable
+/// points with this engine's own barrier handling. A log segment `E = h (c0 − c1)/L`
+/// with `L = ln(c0/c1)` differentiates by the quotient rule to
+/// `∂E/∂c0 = h (L − (c0 − c1)/c0)/L²` and `∂E/∂c1 = h (−L + (c0 − c1)/c1)/L²`.
+fn auc_derivatives_reference(batch: &BatchInput, integration: &IntegrationPolicy) -> Array2<f64> {
+    let (n_profiles, n_time) = batch.concentration.dim();
+    let mut d = Array2::<f64>::zeros((n_profiles, n_time));
+    for p in 0..n_profiles {
+        let mut previous: Option<usize> = None;
+        for t in 0..n_time {
+            let usable = batch.observed[[p, t]]
+                && !batch.structural[[p, t]]
+                && !batch.blq[[p, t]]
+                && !batch.missing[[p, t]]
+                && !batch.excluded[[p, t]];
+            if !usable {
+                if batch.structural[[p, t]]
+                    || (!integration.bridge_missing
+                        && (batch.excluded[[p, t]] || batch.missing[[p, t]]))
+                {
+                    previous = None;
+                }
+                continue;
+            }
+            if let Some(i) = previous {
+                let h = batch.actual_time[[p, t]] - batch.actual_time[[p, i]];
+                let (c0, c1) = (batch.concentration[[p, i]], batch.concentration[[p, t]]);
+                let log_segment = integration.method != IntegrationMethod::Linear
+                    && c0 > 0.0
+                    && c1 > 0.0
+                    && c1 < c0;
+                let l = if log_segment { (c0 / c1).ln() } else { 0.0 };
+                if log_segment && l > 1e-6 {
+                    d[[p, i]] += h * (l - (c0 - c1) / c0) / (l * l);
+                    d[[p, t]] += h * (-l + (c0 - c1) / c1) / (l * l);
+                } else {
+                    d[[p, i]] += 0.5 * h;
+                    d[[p, t]] += 0.5 * h;
+                }
+            }
+            previous = Some(t);
+        }
+    }
+    d
+}
+
+/// `AUC_last − AUC_last(without cell)` per usable cell, by brute-force recomputation with
+/// the cell marked excluded (so `bridge_missing` decides whether the gap is bridged).
+/// A profile left without a segment counts as zero exposure.
+fn auc_loto_reference(
+    engine: &ReferenceEngine,
+    batch: &BatchInput,
+    integration: &IntegrationPolicy,
+) -> Array2<f64> {
+    let (n_profiles, n_time) = batch.concentration.dim();
+    let mut out = Array2::<f64>::zeros((n_profiles, n_time));
+    for p in 0..n_profiles {
+        let one = single_profile_batch(batch, p);
+        let full = single_profile_auc(engine, &one, integration).unwrap_or(0.0);
+        for t in 0..n_time {
+            let usable = one.observed[[0, t]]
+                && !one.structural[[0, t]]
+                && !one.blq[[0, t]]
+                && !one.missing[[0, t]]
+                && !one.excluded[[0, t]];
+            if !usable {
+                continue;
+            }
+            let mut without = one.clone();
+            without.excluded[[0, t]] = true;
+            let loo = single_profile_auc(engine, &without, integration).unwrap_or(0.0);
+            out[[p, t]] = full - loo;
+        }
+    }
+    out
+}
 
 /// Transforms a raw concentration/metric value for outlier screening under `scale`.
 /// Returns `None` under `Log` scale for a non-positive value (true zero, or a BLQ point not
@@ -396,9 +519,11 @@ pub fn screen_observation_outliers_reference(
 /// covariance untouched; fixed here alongside the scale-aware handling below since it's the
 /// same "BLQ/zero must be properly excluded" concern this change is making explicit.
 pub fn detect_trajectory_outliers_reference(
+    engine: &ReferenceEngine,
     batch: &BatchInput,
     threshold_quantile: f64,
     scale: OutlierScale,
+    exposure: &ExposureSpec,
 ) -> Result<TrajectoryOutlierReport, String> {
     let (n_profiles, n_time) = batch.concentration.dim();
     if n_profiles < 3 {
@@ -504,34 +629,27 @@ pub fn detect_trajectory_outliers_reference(
     };
     let flagged_profiles: Vec<bool> = mahalanobis_distance.iter().map(|&d| d > cutoff).collect();
 
+    // LOTO max AUC swing under the exposure policy, by brute-force recomputation.
+    let prepared =
+        engine.apply_conventional_policies(batch, &exposure.blq, exposure.missingness)?;
+    let integration = exposure.effective_integration();
+    let loto = auc_loto_reference(engine, &prepared.batch, &integration);
     let mut max_loto_auc_swing = Vec::with_capacity(n_profiles);
     for p in 0..n_profiles {
-        let mut pts: Vec<(f64, f64)> = Vec::new();
-        for t in 0..n_time {
-            if usable[[p, t]] {
-                pts.push((batch.actual_time[[p, t]], batch.concentration[[p, t]]));
-            }
-        }
-        let mut full_auc = 0.0;
-        for w in pts.windows(2) {
-            full_auc += 0.5 * (w[1].0 - w[0].0) * (w[0].1 + w[1].1);
-        }
-
+        let usable_cells: Vec<usize> = (0..n_time)
+            .filter(|&t| {
+                let b = &prepared.batch;
+                b.observed[[p, t]]
+                    && !b.structural[[p, t]]
+                    && !b.blq[[p, t]]
+                    && !b.missing[[p, t]]
+                    && !b.excluded[[p, t]]
+            })
+            .collect();
         let mut max_swing = 0.0f64;
-        if pts.len() > 2 {
-            for k in 0..pts.len() {
-                let mut loo_auc = 0.0;
-                let mut prev: Option<(f64, f64)> = None;
-                for (idx, &pt) in pts.iter().enumerate() {
-                    if idx == k {
-                        continue;
-                    }
-                    if let Some(p_pt) = prev {
-                        loo_auc += 0.5 * (pt.0 - p_pt.0) * (p_pt.1 + pt.1);
-                    }
-                    prev = Some(pt);
-                }
-                max_swing = max_swing.max((full_auc - loo_auc).abs());
+        if usable_cells.len() > 2 {
+            for &t in &usable_cells {
+                max_swing = max_swing.max(loto[[p, t]].abs());
             }
         }
         max_loto_auc_swing.push(max_swing);
@@ -924,57 +1042,25 @@ pub fn screen_metric_outliers_reference(
 /// Profile-wise reference implementation of crossover delta outlier screening.
 #[allow(clippy::needless_range_loop)]
 pub fn screen_crossover_delta_outliers_reference(
+    engine: &ReferenceEngine,
     batch: &BatchInput,
     design: &CrossoverDesignSpec,
     metric: MetricId,
     rules: &[PointOutlierRule],
+    exposure: &ExposureSpec,
 ) -> Result<CrossoverDeltaOutlierReport, String> {
-    let (n_profiles, n_time) = batch.concentration.dim();
+    let n_profiles = batch.concentration.dim().0;
     let n_subjects = design.subject_sequence.len();
-
-    let mut log_vals = vec![0.0f64; n_profiles];
-    for p in 0..n_profiles {
-        match metric {
-            MetricId::Cmax => {
-                let mut max_c = 0.0f64;
-                for t in 0..n_time {
-                    let usable = batch.observed[[p, t]]
-                        && !batch.structural[[p, t]]
-                        && !batch.blq[[p, t]]
-                        && !batch.missing[[p, t]]
-                        && !batch.excluded[[p, t]];
-                    if usable {
-                        max_c = max_c.max(batch.concentration[[p, t]]);
-                    }
-                }
-                log_vals[p] = (max_c.max(1e-12)).ln();
-            }
-            _ => {
-                let mut auc = 0.0f64;
-                let mut prev_t = 0.0;
-                let mut prev_c = 0.0;
-                let mut first = true;
-                for t in 0..n_time {
-                    let usable = batch.observed[[p, t]]
-                        && !batch.structural[[p, t]]
-                        && !batch.blq[[p, t]]
-                        && !batch.missing[[p, t]]
-                        && !batch.excluded[[p, t]];
-                    if usable {
-                        let cur_t = batch.actual_time[[p, t]];
-                        let cur_c = batch.concentration[[p, t]];
-                        if !first {
-                            auc += 0.5 * (cur_t - prev_t) * (prev_c + cur_c);
-                        }
-                        prev_t = cur_t;
-                        prev_c = cur_c;
-                        first = false;
-                    }
-                }
-                log_vals[p] = (auc.max(1e-12)).ln();
-            }
-        }
+    if !matches!(metric, MetricId::Cmax | MetricId::AucLast) {
+        return Err(format!(
+            "crossover delta screening supports the cmax and auclast metrics, not {metric:?}"
+        ));
     }
+    let values = engine.profile_metric_values(batch, metric, exposure)?;
+    if values.iter().any(|&v| v <= 0.0 || !v.is_finite()) {
+        return Err("all profiles must have strictly positive quantifiable exposure".into());
+    }
+    let log_vals: Vec<f64> = values.iter().map(|v| v.ln()).collect();
 
     let mut subject_deltas = Vec::with_capacity(n_subjects);
     let mut seq0_subj = Vec::new();
@@ -1036,132 +1122,99 @@ pub fn screen_crossover_delta_outliers_reference(
     })
 }
 
-/// Profile-wise reference implementation of metric sensitivity and LOTO impacts.
+/// Profile-wise reference implementation of metric sensitivity and LOTO impacts for
+/// `Cmax`, `Tmax` or `AUClast`, independently mirroring
+/// `opnca_tensor_engine::outliers::compute_metric_sensitivity_and_loto`. `AUClast`
+/// derivatives come from a per-profile segment walk and its LOTO deltas from brute-force
+/// recomputation under `exposure`. Cells flagged BLQ in the raw batch carry zero
+/// sensitivity.
 pub fn compute_metric_sensitivity_and_loto_reference(
+    engine: &ReferenceEngine,
     batch: &BatchInput,
     metric: MetricId,
+    exposure: &ExposureSpec,
 ) -> Result<MetricSensitivityReport, String> {
-    let (n_profiles, n_time) = batch.concentration.dim();
+    if !matches!(metric, MetricId::Cmax | MetricId::Tmax | MetricId::AucLast) {
+        return Err(format!(
+            "sensitivity analysis supports the cmax, tmax and auclast metrics, not {metric:?}"
+        ));
+    }
+    let prepared =
+        engine.apply_conventional_policies(batch, &exposure.blq, exposure.missingness)?;
+    let pb = &prepared.batch;
+    let integration = exposure.effective_integration();
+    let (n_profiles, n_time) = pb.concentration.dim();
     let mut point_derivs = Array2::<f64>::zeros((n_profiles, n_time));
     let mut loto_impacts = Array2::<f64>::zeros((n_profiles, n_time));
     let mut max_lev_time_indices = Vec::with_capacity(n_profiles);
 
+    if metric == MetricId::AucLast {
+        point_derivs = auc_derivatives_reference(pb, &integration);
+        loto_impacts = auc_loto_reference(engine, pb, &integration);
+    }
+
     for p in 0..n_profiles {
         let mut active = Vec::new();
         for t in 0..n_time {
-            let usable = batch.observed[[p, t]]
-                && !batch.structural[[p, t]]
-                && !batch.blq[[p, t]]
-                && !batch.missing[[p, t]]
-                && !batch.excluded[[p, t]];
+            let usable = pb.observed[[p, t]]
+                && !pb.structural[[p, t]]
+                && !pb.blq[[p, t]]
+                && !pb.missing[[p, t]]
+                && !pb.excluded[[p, t]];
             if usable {
                 active.push(t);
             }
         }
-        let k_len = active.len();
-        if k_len == 0 {
+        if active.is_empty() {
             max_lev_time_indices.push(0);
             continue;
         }
 
-        match metric {
-            MetricId::Cmax => {
-                let mut max_c = -1.0;
-                let mut max_t = active[0];
-                for &t in &active {
-                    let c = batch.concentration[[p, t]];
-                    if c > max_c {
-                        max_c = c;
-                        max_t = t;
-                    }
+        if metric == MetricId::AucLast {
+            let mut best_t = active[0];
+            let mut max_val = 0.0f64;
+            for &t in &active {
+                if batch.blq[[p, t]] {
+                    point_derivs[[p, t]] = 0.0;
+                    loto_impacts[[p, t]] = 0.0;
                 }
-                point_derivs[[p, max_t]] = 1.0;
-
-                for &t in &active {
-                    let mut other_max = 0.0f64;
-                    for &j in &active {
-                        if j != t {
-                            other_max = other_max.max(batch.concentration[[p, j]]);
-                        }
-                    }
-                    loto_impacts[[p, t]] = max_c - other_max;
+                if loto_impacts[[p, t]].abs() > max_val {
+                    max_val = loto_impacts[[p, t]].abs();
+                    best_t = t;
                 }
-                max_lev_time_indices.push(max_t);
             }
-            MetricId::Tmax => {
-                // Tmax is a selection (argmax time), not a smooth function of every
-                // concentration: per-point derivatives and LOTO deltas stay at their zero
-                // default. The argmax index is still reported for reference.
-                let mut max_c = -1.0;
-                let mut max_t = active[0];
-                for &t in &active {
-                    let c = batch.concentration[[p, t]];
-                    if c > max_c {
-                        max_c = c;
-                        max_t = t;
-                    }
-                }
-                max_lev_time_indices.push(max_t);
-            }
-            _ => {
-                for (k, &t) in active.iter().enumerate() {
-                    let dt = if k == 0 {
-                        if k_len > 1 {
-                            0.5 * (batch.actual_time[[p, active[1]]] - batch.actual_time[[p, t]])
-                        } else {
-                            0.0
-                        }
-                    } else if k == k_len - 1 {
-                        0.5 * (batch.actual_time[[p, t]] - batch.actual_time[[p, active[k - 1]]])
-                    } else {
-                        0.5 * (batch.actual_time[[p, active[k + 1]]]
-                            - batch.actual_time[[p, active[k - 1]]])
-                    };
-                    point_derivs[[p, t]] = dt;
-                }
+            max_lev_time_indices.push(best_t);
+            continue;
+        }
 
-                let mut best_t = active[0];
-                let mut max_val = 0.0f64;
-
-                for (k, &t) in active.iter().enumerate() {
-                    let delta = if k == 0 {
-                        if k_len > 1 {
-                            let t1 = batch.actual_time[[p, active[1]]];
-                            let t0 = batch.actual_time[[p, t]];
-                            let c0 = batch.concentration[[p, t]];
-                            let c1 = batch.concentration[[p, active[1]]];
-                            0.5 * (t1 - t0) * (c0 + c1)
-                        } else {
-                            0.0
-                        }
-                    } else if k == k_len - 1 {
-                        let t_k = batch.actual_time[[p, t]];
-                        let t_prev = batch.actual_time[[p, active[k - 1]]];
-                        let c_k = batch.concentration[[p, t]];
-                        let c_prev = batch.concentration[[p, active[k - 1]]];
-                        0.5 * (t_k - t_prev) * (c_prev + c_k)
-                    } else {
-                        let t_prev = batch.actual_time[[p, active[k - 1]]];
-                        let t_k = batch.actual_time[[p, t]];
-                        let t_next = batch.actual_time[[p, active[k + 1]]];
-                        let c_prev = batch.concentration[[p, active[k - 1]]];
-                        let c_k = batch.concentration[[p, t]];
-                        let c_next = batch.concentration[[p, active[k + 1]]];
-
-                        0.5 * ((t_next - t_prev) * c_k
-                            - (t_next - t_k) * c_prev
-                            - (t_k - t_prev) * c_next)
-                    };
-
-                    loto_impacts[[p, t]] = delta;
-                    if delta.abs() > max_val {
-                        max_val = delta.abs();
-                        best_t = t;
-                    }
-                }
-                max_lev_time_indices.push(best_t);
+        let mut max_c = -1.0;
+        let mut max_t = active[0];
+        for &t in &active {
+            let c = pb.concentration[[p, t]];
+            if c > max_c {
+                max_c = c;
+                max_t = t;
             }
         }
+        // Tmax is a selection (argmax time), not a smooth function of every
+        // concentration: per-point derivatives and LOTO deltas stay at their zero
+        // default. The argmax index is still reported for reference.
+        if metric == MetricId::Cmax && !batch.blq[[p, max_t]] {
+            point_derivs[[p, max_t]] = 1.0;
+            for &t in &active {
+                if batch.blq[[p, t]] {
+                    continue;
+                }
+                let mut other_max = 0.0f64;
+                for &j in &active {
+                    if j != t {
+                        other_max = other_max.max(pb.concentration[[p, j]]);
+                    }
+                }
+                loto_impacts[[p, t]] = max_c - other_max;
+            }
+        }
+        max_lev_time_indices.push(max_t);
     }
 
     Ok(MetricSensitivityReport {
@@ -1172,76 +1225,24 @@ pub fn compute_metric_sensitivity_and_loto_reference(
     })
 }
 
-/// Per-profile scalar metric value used by [`compute_cohort_mean_sensitivity_reference`],
-/// independently mirroring `opnca_tensor_engine::outliers::cohort_profile_metric_values`.
-fn cohort_profile_metric_values_reference(batch: &BatchInput, metric: MetricId) -> Vec<f64> {
-    let (n_profiles, n_time) = batch.concentration.dim();
-    let mut vals = vec![0.0f64; n_profiles];
-    for (p, val) in vals.iter_mut().enumerate() {
-        let usable = |t: usize| {
-            batch.observed[[p, t]]
-                && !batch.structural[[p, t]]
-                && !batch.blq[[p, t]]
-                && !batch.missing[[p, t]]
-                && !batch.excluded[[p, t]]
-        };
-        match metric {
-            MetricId::Cmax => {
-                let mut max_c = 0.0f64;
-                for t in 0..n_time {
-                    if usable(t) {
-                        max_c = max_c.max(batch.concentration[[p, t]]);
-                    }
-                }
-                *val = max_c;
-            }
-            MetricId::Tmax => {
-                let mut max_c = -1.0f64;
-                let mut tmax = 0.0f64;
-                for t in 0..n_time {
-                    if usable(t) {
-                        let c = batch.concentration[[p, t]];
-                        if c > max_c {
-                            max_c = c;
-                            tmax = batch.actual_time[[p, t]];
-                        }
-                    }
-                }
-                *val = tmax;
-            }
-            _ => {
-                let mut auc = 0.0f64;
-                let mut prev: Option<(f64, f64)> = None;
-                for t in 0..n_time {
-                    if usable(t) {
-                        let tm = batch.actual_time[[p, t]];
-                        let c = batch.concentration[[p, t]];
-                        if let Some((p_tm, p_c)) = prev {
-                            auc += 0.5 * (tm - p_tm) * (p_c + c);
-                        }
-                        prev = Some((tm, c));
-                    }
-                }
-                *val = auc;
-            }
-        }
-    }
-    vals
-}
-
 /// Profile-wise reference implementation of design-independent cohort bias-sensitivity,
 /// independently mirroring `opnca_tensor_engine::outliers::compute_cohort_mean_sensitivity`.
 pub fn compute_cohort_mean_sensitivity_reference(
+    engine: &ReferenceEngine,
     batch: &BatchInput,
     metric: MetricId,
+    exposure: &ExposureSpec,
 ) -> Result<CohortMeanSensitivityReport, String> {
     let (n_profiles, n_time) = batch.concentration.dim();
     if n_profiles < 2 {
         return Err("cohort mean sensitivity requires at least 2 profiles".into());
     }
     let mean_kind = default_mean_kind_for_metric(metric);
-    let sens = compute_metric_sensitivity_and_loto_reference(batch, metric)?;
-    let profile_vals = cohort_profile_metric_values_reference(batch, metric);
+    let sens = compute_metric_sensitivity_and_loto_reference(engine, batch, metric, exposure)?;
+    let profile_vals = engine.profile_metric_values(batch, metric, exposure)?;
+    if profile_vals.iter().any(|v| !v.is_finite()) {
+        return Err("every profile needs a quantifiable value for cohort sensitivity".into());
+    }
 
     if mean_kind == MeanKind::Geometric && profile_vals.iter().any(|&v| v <= 0.0 || !v.is_finite())
     {

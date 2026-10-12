@@ -111,9 +111,8 @@ where
         .map_err(|e| GraphError::Backend(e.to_string()))?;
     let batch = &prepared.batch;
 
-    let mut effective_integration = plan.integration;
-    effective_integration.bridge_missing =
-        plan.missingness == opnca_policy::MissingnessPolicy::ExcludeAndBridge;
+    let effective_integration =
+        opnca_policy::effective_integration(plan.integration, plan.missingness);
     let integration = &effective_integration;
 
     let n_profiles = batch.concentration.dim().0;
@@ -466,9 +465,8 @@ pub fn execute_reference_plan(
         .map_err(|e| GraphError::Backend(e.to_string()))?;
     let batch = &prepared.batch;
 
-    let mut effective_integration = plan.integration;
-    effective_integration.bridge_missing =
-        plan.missingness == opnca_policy::MissingnessPolicy::ExcludeAndBridge;
+    let effective_integration =
+        opnca_policy::effective_integration(plan.integration, plan.missingness);
     let integration = &effective_integration;
 
     let n_profiles = batch.concentration.dim().0;

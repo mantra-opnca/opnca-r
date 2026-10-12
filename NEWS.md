@@ -1,5 +1,34 @@
 # opnca
 
+# opnca (development version)
+
+## Bioequivalence and outlier screening follow `opnca()`'s exposure (core opnca#56, opnca-r#13)
+
+* **Fix:** `opnca_bioequivalence()` and `screen_outliers()` integrated `AUClast` with a
+  hard-coded linear trapezoid, ignoring `opnca()`'s default linear-up/log-down rule, so
+  they analysed a different exposure than `opnca()` reports for the same data. They now
+  take per-profile exposure from the same path as `opnca()`. On the shipped
+  `be_2x2_sample.csv`, the `auclast` GMR changes from 0.966567 to 0.966104, which is the
+  contrast of the per-profile `AUClast` `opnca()` reports. **Results for `auclast` (and
+  the AUC-based outlier quantities) change under the default; pass
+  `integration = "linear"` to reproduce earlier releases.** `cmax` is unaffected.
+* New `integration` argument (`"linear-up-log-down"` default, `"linear"`, `"log-down"`)
+  on both functions, shared with `opnca()`. Both also gain `blq_predose`, `blq_postdose`,
+  `blq_terminal` and `missingness` (`"exclude-and-bridge"` or `"exclude-no-bridge"`).
+  `opnca_bioequivalence()` gains `lloq`, `blq`, `missing` and `excluded` column
+  arguments, which it previously could not read.
+* Decision sensitivity (`sensitivity = TRUE`) now differentiates the integration rule
+  actually used, including log segments and gaps, and `d_ci_width_d_conc` is the exact
+  derivative of the ratio-scale CI width. It is defined for 2x2 designs only.
+* `opnca_bioequivalence()` supports the `auclast` and `cmax` metrics; `aucinf_obs`
+  (formerly silently analysed as `AUClast`) is rejected. `screen_outliers()` rejects
+  `aucinf_obs` and `lambda_z` the same way.
+* The crates are re-synced to the core with these fixes.
+
+## Documentation
+
+* The README, `DESCRIPTION`, `?opnca` (new "Intended use" section) and the getting-started and bioequivalence articles now state that opnca is a research tool, not validated for clinical, diagnostic or regulatory use, and that verifying results for a given application is the user's responsibility (core opnca#45).
+
 # opnca 0.2.3
 
 ## Analysis tensors

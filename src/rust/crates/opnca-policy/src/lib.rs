@@ -147,6 +147,52 @@ impl MissingnessPolicy {
     }
 }
 
+/// Returns `integration` with `bridge_missing` set from the missingness policy, which is
+/// the single definition of that derivation shared by plan execution and the
+/// bioequivalence/outlier paths.
+pub fn effective_integration(
+    integration: IntegrationPolicy,
+    missingness: MissingnessPolicy,
+) -> IntegrationPolicy {
+    IntegrationPolicy {
+        bridge_missing: missingness == MissingnessPolicy::ExcludeAndBridge,
+        ..integration
+    }
+}
+
+/// Exposure-calculation policy bundle for analyses that consume per-profile exposure
+/// (bioequivalence, outlier screening): integration rule plus the conventional BLQ and
+/// missingness handling applied to the raw batch before integration. Defaults match the
+/// `calculate` defaults (linear-up/log-down, predose BLQ = 0, other BLQ excluded,
+/// missing values bridged).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExposureSpec {
+    pub integration: IntegrationPolicy,
+    pub blq: BlqPolicy,
+    pub missingness: MissingnessPolicy,
+}
+
+impl Default for ExposureSpec {
+    fn default() -> Self {
+        Self {
+            integration: IntegrationPolicy::default(),
+            blq: BlqPolicy {
+                predose: BlqSubstitution::Zero,
+                postdose: BlqSubstitution::Exclude,
+                terminal: BlqSubstitution::Exclude,
+            },
+            missingness: MissingnessPolicy::ExcludeAndBridge,
+        }
+    }
+}
+
+impl ExposureSpec {
+    /// Integration policy with `bridge_missing` derived from [`Self::missingness`].
+    pub fn effective_integration(&self) -> IntegrationPolicy {
+        effective_integration(self.integration, self.missingness)
+    }
+}
+
 /// What happens when a requested partial-interval boundary falls outside observed
 /// support (spec §5.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

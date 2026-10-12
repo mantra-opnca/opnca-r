@@ -1,11 +1,15 @@
 //! Differential and analytical validation tests for bioequivalence, joint TOST, and decision sensitivities.
 
 use ndarray::Array2;
+use opnca_backend_ndarray::NdarrayBackend;
+use opnca_policy::ExposureSpec;
 use opnca_reference_engine::bioequivalence::evaluate_bioequivalence_reference;
+use opnca_reference_engine::{ReferenceEngine, ReferenceTerminalMode};
 use opnca_tensor_engine::bioequivalence::{
     compute_decision_sensitivity, evaluate_bioequivalence, evaluate_joint_bioequivalence,
     wild_bootstrap_bioequivalence,
 };
+use opnca_tensor_engine::TensorEngine;
 use opnca_types::{
     AxisLayout, BatchInput, BatchMetadata, BioequivalenceCriteria, CrossoverDesignSpec,
     CrossoverDesignType, MetricId, ProfileId, Route, UnitSpecification,
@@ -100,10 +104,24 @@ fn two_by_two_crossover_bioequivalence_matches_reference_engine() {
     let (batch, design) = create_crossover_batch(1.05, 24);
     let criteria = BioequivalenceCriteria::default();
 
-    let tensor_summary =
-        evaluate_bioequivalence(&batch, &design, &criteria, MetricId::AucLast).unwrap();
-    let ref_summary =
-        evaluate_bioequivalence_reference(&batch, &design, &criteria, MetricId::AucLast).unwrap();
+    let tensor_summary = evaluate_bioequivalence(
+        &te(),
+        &batch,
+        &design,
+        &criteria,
+        MetricId::AucLast,
+        &ExposureSpec::default(),
+    )
+    .unwrap();
+    let ref_summary = evaluate_bioequivalence_reference(
+        &re(),
+        &batch,
+        &design,
+        &criteria,
+        MetricId::AucLast,
+        &ExposureSpec::default(),
+    )
+    .unwrap();
 
     assert!((tensor_summary.geometric_mean_ratio - ref_summary.geometric_mean_ratio).abs() < 1e-10);
     assert!((tensor_summary.ci_lower - ref_summary.ci_lower).abs() < 1e-10);
@@ -237,7 +255,9 @@ fn joint_bivariate_bioequivalence_evaluates_simultaneous_acceptance() {
     let (batch, design) = create_crossover_batch_with_shape_variation(1.02, 24, 20260828);
     let criteria = BioequivalenceCriteria::default();
 
-    let joint = evaluate_joint_bioequivalence(&batch, &design, &criteria).unwrap();
+    let joint =
+        evaluate_joint_bioequivalence(&te(), &batch, &design, &criteria, &ExposureSpec::default())
+            .unwrap();
     assert!(joint.joint_passed);
     assert!(joint.auc_summary.is_be_regulatory);
     assert!(joint.cmax_summary.is_be_regulatory);
@@ -255,10 +275,24 @@ fn joint_bivariate_bioequivalence_p_value_responds_to_a_real_treatment_differenc
     let criteria = BioequivalenceCriteria::default();
 
     let (batch_null, design_null) = create_crossover_batch_with_shape_variation(1.0, 30, 20260828);
-    let joint_null = evaluate_joint_bioequivalence(&batch_null, &design_null, &criteria).unwrap();
+    let joint_null = evaluate_joint_bioequivalence(
+        &te(),
+        &batch_null,
+        &design_null,
+        &criteria,
+        &ExposureSpec::default(),
+    )
+    .unwrap();
 
     let (batch_diff, design_diff) = create_crossover_batch_with_shape_variation(1.6, 30, 20260828);
-    let joint_diff = evaluate_joint_bioequivalence(&batch_diff, &design_diff, &criteria).unwrap();
+    let joint_diff = evaluate_joint_bioequivalence(
+        &te(),
+        &batch_diff,
+        &design_diff,
+        &criteria,
+        &ExposureSpec::default(),
+    )
+    .unwrap();
 
     assert!(joint_null.joint_p_value > 0.05);
     assert!(joint_diff.joint_p_value < 0.01);
@@ -276,7 +310,9 @@ fn joint_bivariate_bioequivalence_rejects_perfectly_collinear_metrics() {
     let (batch, design) = create_crossover_batch(1.02, 24);
     let criteria = BioequivalenceCriteria::default();
 
-    let err = evaluate_joint_bioequivalence(&batch, &design, &criteria).unwrap_err();
+    let err =
+        evaluate_joint_bioequivalence(&te(), &batch, &design, &criteria, &ExposureSpec::default())
+            .unwrap_err();
     assert!(err.contains("no meaningful variation") || err.contains("collinear"));
 }
 
@@ -286,12 +322,14 @@ fn wild_bootstrap_recovers_consistent_confidence_interval() {
     let criteria = BioequivalenceCriteria::default();
 
     let boot = wild_bootstrap_bioequivalence(
+        &te(),
         &batch,
         &design,
         &criteria,
         MetricId::AucLast,
         1000,
         20_260_827,
+        &ExposureSpec::default(),
     )
     .unwrap();
 
@@ -306,7 +344,15 @@ fn decision_sensitivity_matches_numerical_finite_difference() {
     let (mut batch, design) = create_crossover_batch(1.00, 12);
     let metric = MetricId::AucLast;
 
-    let sens_report = compute_decision_sensitivity(&batch, &design, metric).unwrap();
+    let sens_report = compute_decision_sensitivity(
+        &te(),
+        &batch,
+        &design,
+        &BioequivalenceCriteria::default(),
+        metric,
+        &ExposureSpec::default(),
+    )
+    .unwrap();
 
     // Finite difference check on profile 0, timepoint 3
     let p = 0;
@@ -315,16 +361,28 @@ fn decision_sensitivity_matches_numerical_finite_difference() {
     let orig_c = batch.concentration[[p, t]];
 
     batch.concentration[[p, t]] = orig_c + eps;
-    let gmr_plus =
-        evaluate_bioequivalence(&batch, &design, &BioequivalenceCriteria::default(), metric)
-            .unwrap()
-            .geometric_mean_ratio;
+    let gmr_plus = evaluate_bioequivalence(
+        &te(),
+        &batch,
+        &design,
+        &BioequivalenceCriteria::default(),
+        metric,
+        &ExposureSpec::default(),
+    )
+    .unwrap()
+    .geometric_mean_ratio;
 
     batch.concentration[[p, t]] = orig_c - eps;
-    let gmr_minus =
-        evaluate_bioequivalence(&batch, &design, &BioequivalenceCriteria::default(), metric)
-            .unwrap()
-            .geometric_mean_ratio;
+    let gmr_minus = evaluate_bioequivalence(
+        &te(),
+        &batch,
+        &design,
+        &BioequivalenceCriteria::default(),
+        metric,
+        &ExposureSpec::default(),
+    )
+    .unwrap()
+    .geometric_mean_ratio;
 
     batch.concentration[[p, t]] = orig_c; // Restore
 
@@ -337,4 +395,12 @@ fn decision_sensitivity_matches_numerical_finite_difference() {
         num_d_gmr,
         ana_d_gmr
     );
+}
+
+fn te() -> TensorEngine<NdarrayBackend> {
+    TensorEngine::new(NdarrayBackend)
+}
+
+fn re() -> ReferenceEngine {
+    ReferenceEngine::new(ReferenceTerminalMode::RollingSufficientStatistics)
 }

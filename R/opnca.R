@@ -333,6 +333,14 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #' [opnca_bioequivalence()], [validate_engines()] and [opnca_fim()] apply the
 #' same rule.
 #'
+#' @section Intended use:
+#' opnca is a research tool, for research use only. It has not been validated for
+#' clinical, diagnostic, or regulatory use. Its own validation covers a selection of
+#' synthetic cases, not any particular dataset or intended use, so it is the
+#' responsibility of the user to verify that results are accurate and suitable for
+#' their application. The software is provided "as is", without warranty of any kind.
+#' This applies to every function in the package.
+#'
 #' @details
 #' `opnca()` ingests whole batches of concentration-time profiles and executes all
 #' NCA operators simultaneously in compiled Rust tensors with zero per-profile R looping.
@@ -739,7 +747,25 @@ point_outlier_rules <- function(zscore = 3.0,
 #' @param bootstrap_replicates Number of bootstrap iterations (default 1000L).
 #' @param bootstrap_seed Random seed for bootstrap (default 20260824).
 #' @param sensitivity Compute decision-level sample sensitivity derivatives and leverage
-#'   (default `FALSE`). Not supported with `design_file`.
+#'   (default `FALSE`). 2x2 designs only; not supported with `design_file`. The
+#'   derivatives follow `integration`, and `d_ci_width_d_conc` is the exact derivative of
+#'   the ratio-scale CI width.
+#' @param lloq,blq,missing,excluded Optional column names holding the lower limit of
+#'   quantification and the logical BLQ / missing / excluded state masks, handled by the
+#'   BLQ and missingness arguments below exactly as in [opnca()].
+#' @param blq_predose,blq_postdose,blq_terminal Deterministic BLQ rules applied before
+#'   exposure is computed: one of `"exclude"`, `"zero"`, `"half-lloq"`, or
+#'   `"lloq-over-sqrt2"`. Defaults match [opnca()].
+#' @param missingness `"exclude-and-bridge"` (default) or `"exclude-no-bridge"`.
+#'   `"multiple-imputation"` is a model-assisted estimand available only in [opnca()].
+#' @param integration AUC integration rule, shared with [opnca()]:
+#'   `"linear-up-log-down"` (default), `"linear"`, or `"log-down"` (which follows the
+#'   same linear/hybrid mapping [opnca()] uses for `AUClast`). `"cmax"` is unaffected.
+#'   Per-profile exposure comes from the same path as [opnca()], so the BE log-contrast
+#'   equals the treatment contrast of the per-profile `AUClast` that [opnca()] reports for
+#'   the same data and options. Releases before 0.2.4 always used a linear trapezoid for
+#'   `auclast`, ignoring this choice (opnca-r issue 13); `integration = "linear"`
+#'   reproduces them.
 #' @param engine Execution engine: `"tensor"` (default) or `"reference"`.
 #' @return An `opnca_be` object. Use `as.data.frame()` or `print()` to inspect.
 #' @examples
@@ -770,9 +796,21 @@ opnca_bioequivalence <- function(data,
                                  bootstrap_replicates = 1000L,
                                  bootstrap_seed = 20260824,
                                  sensitivity = FALSE,
+                                 lloq = NULL,
+                                 blq = NULL,
+                                 missing = NULL,
+                                 excluded = NULL,
+                                 blq_predose = "zero",
+                                 blq_postdose = "exclude",
+                                 blq_terminal = "exclude",
+                                 missingness = c("exclude-and-bridge", "exclude-no-bridge"),
+                                 integration = c("linear-up-log-down", "linear", "log-down"),
                                  engine = c("tensor", "reference")) {
   design <- match.arg(design)
   engine <- match.arg(engine)
+  missingness <- match.arg(missingness)
+  integration <- match.arg(integration)
+  optional <- .opnca_optional_columns(data, lloq = lloq, blq = blq, missing = missing, excluded = excluded)
 
   seq_vec <- if (is.null(sequence)) NULL else as.character(data[[sequence]])
   subj_vec <- if (is.null(subject)) NULL else as.character(data[[subject]])
@@ -794,6 +832,15 @@ opnca_bioequivalence <- function(data,
     concentration = as.double(data[[concentration]]),
     dose = as.double(data[[dose]]),
     route = as.character(data[[route]]),
+    lloq = optional$lloq,
+    blq = optional$blq,
+    missing = optional$missing,
+    excluded = optional$excluded,
+    blq_predose = blq_predose,
+    blq_postdose = blq_postdose,
+    blq_terminal = blq_terminal,
+    missingness = missingness,
+    integration_method = integration,
     periods = pers_raw,
     treatments = as.character(data[[treatment]]),
     sequences = seq_vec,
@@ -822,7 +869,8 @@ opnca_bioequivalence <- function(data,
       sensitivity = if (length(raw_res$sensitivity_report) > 0) as.data.frame(raw_res$sensitivity_report, stringsAsFactors = FALSE) else NULL,
       call_args = list(
         design = design, design_file = design_file, engine = engine, metrics = metrics,
-        alpha = alpha, lower_limit = lower_limit, upper_limit = upper_limit, rba_alpha = rba_alpha
+        alpha = alpha, lower_limit = lower_limit, upper_limit = upper_limit, rba_alpha = rba_alpha,
+        integration = integration, missingness = missingness
       )
     ),
     class = "opnca_be"
@@ -886,12 +934,23 @@ print.opnca_be <- function(x, ...) {
 #' @param excluded_col Optional analytical-exclusion logical column name. Excluded
 #'   observations are left out of the screening statistics and of the exposures derived
 #'   from the remaining points (an interior exclusion is bridged, as in [opnca()]).
+#' @param integration AUC integration rule for every AUC-based quantity (the screened
+#'   `auclast` values, LOTO swings and impacts, and derivatives), shared with [opnca()]:
+#'   `"linear-up-log-down"` (default), `"linear"`, or `"log-down"`. Releases before
+#'   0.2.4 always used a linear trapezoid here.
+#' @param blq_predose,blq_postdose,blq_terminal Deterministic BLQ rules applied before
+#'   exposure is computed (Tier 1/2 point rules still screen the raw observations): one
+#'   of `"exclude"`, `"zero"`, `"half-lloq"`, or `"lloq-over-sqrt2"`. Defaults match [opnca()].
+#' @param missingness `"exclude-and-bridge"` (default) or `"exclude-no-bridge"`.
 #' @param scale Scale for Tier 1/2/3 screening statistics: `"identity"` (default) or
 #'   `"log"`. Under `"log"`, a non-positive (true zero or BLQ) point is excluded from
 #'   that run's fence-fitting rather than logged, and never flagged.
 #' @param rules An [point_outlier_rules()] object configuring statistical thresholds.
 #' @param trajectory_quantile Quantile threshold for trajectory Mahalanobis outlier detection (default 0.90).
-#' @param metrics Character vector of scalar metrics to screen (default `c("auclast", "cmax")`).
+#' @param metrics Character vector of scalar metrics to screen (default
+#'   `c("auclast", "cmax")`); `"auclast"`, `"cmax"`, `"clast"` and `"tmax"` are supported
+#'   (`"aucinf_obs"` and `"lambda_z"` are rejected). Sensitivity and bias sensitivity cover
+#'   `"auclast"`, `"cmax"` and `"tmax"`.
 #' @param run_observation Run Tier 1 observation-level point-rule screening (default `TRUE`).
 #' @param run_trajectory Run Tier 2 trajectory-level Mahalanobis screening (default `TRUE`).
 #'   Requires at least 3 profiles; set `FALSE` to screen a smaller cohort with only the
@@ -919,6 +978,11 @@ screen_outliers <- function(data,
                             blq_col = NULL,
                             missing_col = NULL,
                             excluded_col = NULL,
+                            integration = c("linear-up-log-down", "linear", "log-down"),
+                            blq_predose = "zero",
+                            blq_postdose = "exclude",
+                            blq_terminal = "exclude",
+                            missingness = c("exclude-and-bridge", "exclude-no-bridge"),
                             scale = c("identity", "log"),
                             rules = point_outlier_rules(),
                             trajectory_quantile = 0.90,
@@ -931,6 +995,8 @@ screen_outliers <- function(data,
                             engine = c("tensor", "reference")) {
   engine <- match.arg(engine)
   scale <- match.arg(scale)
+  integration <- match.arg(integration)
+  missingness <- match.arg(missingness)
   if (!inherits(rules, "opnca_outlier_rules")) {
     stop("rules must be constructed with point_outlier_rules()", call. = FALSE)
   }
@@ -946,6 +1012,11 @@ screen_outliers <- function(data,
     blq = if (is.null(blq_col)) NULL else as.logical(data[[blq_col]]),
     missing = if (is.null(missing_col)) NULL else as.logical(data[[missing_col]]),
     excluded = if (is.null(excluded_col)) NULL else as.logical(data[[excluded_col]]),
+    integration_method = integration,
+    blq_predose = blq_predose,
+    blq_postdose = blq_postdose,
+    blq_terminal = blq_terminal,
+    missingness = missingness,
     scale = scale,
     zscore_threshold = rules$zscore,
     mad_threshold = rules$mad,
@@ -971,7 +1042,8 @@ screen_outliers <- function(data,
       sensitivity_leverage = if (length(raw_res$sensitivity_leverage) > 0) as.data.frame(raw_res$sensitivity_leverage, stringsAsFactors = FALSE) else NULL,
       bias_sensitivity = if (length(raw_res$bias_sensitivity) > 0) as.data.frame(raw_res$bias_sensitivity, stringsAsFactors = FALSE) else NULL,
       call_args = list(
-        engine = engine, scale = scale, trajectory_quantile = trajectory_quantile, metrics = metrics
+        engine = engine, scale = scale, trajectory_quantile = trajectory_quantile, metrics = metrics,
+        integration = integration, missingness = missingness
       )
     ),
     class = "opnca_outliers"

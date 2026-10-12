@@ -15,6 +15,7 @@
 //! reference engine against.
 
 pub mod apso;
+pub mod auc_sensitivity;
 pub mod bioequivalence;
 pub mod conventional;
 pub mod crossover_anova;

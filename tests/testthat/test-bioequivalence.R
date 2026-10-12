@@ -207,3 +207,93 @@ test_that("opnca_bioequivalence joint/bootstrap/sensitivity populate their outpu
   expect_true(is.data.frame(fit$sensitivity))
   expect_true(nrow(fit$sensitivity) > 0)
 })
+
+# opnca-r issue 13 / opnca issue 56: BE must analyse the exposure opnca() reports.
+be_sample <- function() {
+  utils::read.csv(system.file("extdata", "be_2x2_sample.csv", package = "opnca"))
+}
+
+# Treatment contrast of the per-profile AUClast opnca() reports for the same data and
+# options: mean over the RT sequence minus mean over the TR sequence of the
+# half-difference in log exposure (the 2x2 crossover estimator).
+calculate_contrast <- function(d, ...) {
+  d$PID <- paste(d$USUBJID, d$PERIOD, sep = "_P")
+  o <- as.data.frame(opnca(d, id = "PID", metrics = "auclast", ...))
+  prof <- unique(d[c("PID", "USUBJID", "PERIOD", "TREATMENT")])
+  prof$y <- o$value[match(prof$PID, o$profile_id)]
+  w <- stats::reshape(
+    transform(prof, per = paste0("p", PERIOD))[c("USUBJID", "TREATMENT", "per", "y")],
+    idvar = "USUBJID", timevar = "per", direction = "wide"
+  )
+  w$d <- 0.5 * (log(w$y.p2) - log(w$y.p1))
+  m <- tapply(w$d, w$TREATMENT.p1 == "R", mean)
+  unname(m["TRUE"] - m["FALSE"])
+}
+
+test_that("opnca_bioequivalence auclast equals the opnca() AUClast contrast for every integration rule", {
+  d <- be_sample()
+  for (rule in c("linear-up-log-down", "linear", "log-down")) {
+    be <- as.data.frame(opnca_bioequivalence(
+      d, design = "2x2", metrics = "auclast", integration = rule
+    ))
+    expect_equal(be$log_diff, calculate_contrast(d, integration = rule), tolerance = 1e-10, info = rule)
+  }
+  # The reproducer from the issue: default now follows opnca()'s linear-up/log-down rule.
+  default <- as.data.frame(opnca_bioequivalence(d, design = "2x2", metrics = "auclast"))
+  expect_equal(default$gmr, 0.966104, tolerance = 1e-6)
+  linear <- as.data.frame(opnca_bioequivalence(d, design = "2x2", metrics = "auclast", integration = "linear"))
+  expect_equal(linear$gmr, 0.966567, tolerance = 1e-6)
+})
+
+test_that("opnca_bioequivalence cmax ignores the integration rule and engines agree", {
+  d <- be_sample()
+  cmax <- function(rule) {
+    as.data.frame(opnca_bioequivalence(d, design = "2x2", metrics = "cmax", integration = rule))$gmr
+  }
+  expect_equal(cmax("linear"), cmax("linear-up-log-down"))
+  for (rule in c("linear", "log-down", "linear-up-log-down")) {
+    t <- as.data.frame(opnca_bioequivalence(d, metrics = "auclast", integration = rule, engine = "tensor"))
+    r <- as.data.frame(opnca_bioequivalence(d, metrics = "auclast", integration = rule, engine = "reference"))
+    expect_equal(t$gmr, r$gmr, tolerance = 1e-9, info = rule)
+  }
+})
+
+test_that("opnca_bioequivalence applies the BLQ columns and policy like opnca()", {
+  d <- be_sample()
+  d$LLOQ <- 0.5
+  # Flag the last two samples of every period-1 Reference profile as BLQ.
+  key <- paste(d$USUBJID, d$PERIOD)
+  d$BLQ <- ave(seq_len(nrow(d)), key, FUN = function(i) seq_along(i) > length(i) - 2) == 1 &
+    d$PERIOD == 1 & d$TREATMENT == "R"
+  ignored <- as.data.frame(opnca_bioequivalence(d, metrics = "auclast"))$gmr
+  honoured <- as.data.frame(opnca_bioequivalence(d, metrics = "auclast", lloq = "LLOQ", blq = "BLQ"))
+  expect_false(isTRUE(all.equal(ignored, honoured$gmr, tolerance = 1e-6)))
+  half <- as.data.frame(opnca_bioequivalence(
+    d, metrics = "auclast", lloq = "LLOQ", blq = "BLQ",
+    blq_postdose = "half-lloq", blq_terminal = "half-lloq"
+  ))
+  expect_false(isTRUE(all.equal(honoured$gmr, half$gmr, tolerance = 1e-9)))
+  expect_equal(
+    honoured$log_diff,
+    calculate_contrast(d, lloq = "LLOQ", blq = "BLQ"),
+    tolerance = 1e-10
+  )
+})
+
+test_that("opnca_bioequivalence rejects unsupported metrics and multiple imputation", {
+  d <- be_sample()
+  expect_error(opnca_bioequivalence(d, metrics = "aucinf_obs"), "auclast or cmax|cmax and auclast")
+  expect_error(opnca_bioequivalence(d, missingness = "multiple-imputation"), "should be one of")
+})
+
+test_that("opnca_bioequivalence sensitivity follows the integration rule", {
+  d <- be_sample()
+  for (rule in c("linear", "linear-up-log-down")) {
+    fit <- opnca_bioequivalence(d, metrics = "auclast", sensitivity = TRUE, integration = rule)
+    expect_true(nrow(fit$sensitivity) > 0)
+    expect_true(all(is.finite(fit$sensitivity$d_gmr_d_conc)))
+  }
+  a <- opnca_bioequivalence(d, metrics = "auclast", sensitivity = TRUE, integration = "linear")$sensitivity
+  b <- opnca_bioequivalence(d, metrics = "auclast", sensitivity = TRUE)$sensitivity
+  expect_false(isTRUE(all.equal(a$d_gmr_d_conc, b$d_gmr_d_conc)))
+})

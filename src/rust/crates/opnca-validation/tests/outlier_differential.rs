@@ -1,13 +1,17 @@
 //! Differential tests for observation and trajectory outlier detection.
 
 use ndarray::array;
+use opnca_backend_ndarray::NdarrayBackend;
+use opnca_policy::ExposureSpec;
 use opnca_reference_engine::outliers::{
     compute_cohort_mean_sensitivity_reference, detect_trajectory_outliers_reference,
     screen_observation_outliers_reference,
 };
+use opnca_reference_engine::{ReferenceEngine, ReferenceTerminalMode};
 use opnca_tensor_engine::outliers::{
     compute_cohort_mean_sensitivity, detect_trajectory_outliers, screen_observation_outliers,
 };
+use opnca_tensor_engine::TensorEngine;
 use opnca_types::{
     AxisLayout, BatchInput, BatchMetadata, MeanKind, MetricId, OutlierScale, PointOutlierRule,
     ProfileId, Route, UnitSpecification,
@@ -94,9 +98,22 @@ fn zscore_and_grubbs_detect_known_spike() {
 fn trajectory_mahalanobis_flags_anomalous_profile() {
     let batch = create_test_batch();
 
-    let tensor_rep = detect_trajectory_outliers(&batch, 0.80, OutlierScale::Identity).unwrap();
-    let ref_rep =
-        detect_trajectory_outliers_reference(&batch, 0.80, OutlierScale::Identity).unwrap();
+    let tensor_rep = detect_trajectory_outliers(
+        &te(),
+        &batch,
+        0.80,
+        OutlierScale::Identity,
+        &ExposureSpec::default(),
+    )
+    .unwrap();
+    let ref_rep = detect_trajectory_outliers_reference(
+        &re(),
+        &batch,
+        0.80,
+        OutlierScale::Identity,
+        &ExposureSpec::default(),
+    )
+    .unwrap();
 
     assert_eq!(tensor_rep.flagged_profiles, ref_rep.flagged_profiles);
 
@@ -188,11 +205,24 @@ fn crossover_delta_outliers_screen_differential() {
 
     let rules = vec![PointOutlierRule::ZScore { threshold: 1.0 }];
 
-    let tensor_rep =
-        screen_crossover_delta_outliers(&batch, &design, MetricId::AucLast, &rules).unwrap();
-    let ref_rep =
-        screen_crossover_delta_outliers_reference(&batch, &design, MetricId::AucLast, &rules)
-            .unwrap();
+    let tensor_rep = screen_crossover_delta_outliers(
+        &te(),
+        &batch,
+        &design,
+        MetricId::AucLast,
+        &rules,
+        &ExposureSpec::default(),
+    )
+    .unwrap();
+    let ref_rep = screen_crossover_delta_outliers_reference(
+        &re(),
+        &batch,
+        &design,
+        MetricId::AucLast,
+        &rules,
+        &ExposureSpec::default(),
+    )
+    .unwrap();
 
     assert_eq!(tensor_rep.flagged_subjects, ref_rep.flagged_subjects);
     assert_eq!(tensor_rep.subject_deltas.len(), 3);
@@ -212,8 +242,20 @@ fn metric_sensitivity_and_loto_differential() {
     use opnca_types::MetricId;
 
     let batch = create_test_batch();
-    let tensor_rep = compute_metric_sensitivity_and_loto(&batch, MetricId::AucLast).unwrap();
-    let ref_rep = compute_metric_sensitivity_and_loto_reference(&batch, MetricId::AucLast).unwrap();
+    let tensor_rep = compute_metric_sensitivity_and_loto(
+        &te(),
+        &batch,
+        MetricId::AucLast,
+        &ExposureSpec::default(),
+    )
+    .unwrap();
+    let ref_rep = compute_metric_sensitivity_and_loto_reference(
+        &re(),
+        &batch,
+        MetricId::AucLast,
+        &ExposureSpec::default(),
+    )
+    .unwrap();
 
     assert_eq!(
         tensor_rep.max_leverage_time_indices,
@@ -289,8 +331,22 @@ fn log_scale_excludes_true_zero_and_blq_without_corrupting_statistics() {
     );
 
     // Trajectory-level (Tier 2) screening must also agree and exclude the zero/BLQ points.
-    let tensor_traj = detect_trajectory_outliers(&batch, 0.80, OutlierScale::Log).unwrap();
-    let ref_traj = detect_trajectory_outliers_reference(&batch, 0.80, OutlierScale::Log).unwrap();
+    let tensor_traj = detect_trajectory_outliers(
+        &te(),
+        &batch,
+        0.80,
+        OutlierScale::Log,
+        &ExposureSpec::default(),
+    )
+    .unwrap();
+    let ref_traj = detect_trajectory_outliers_reference(
+        &re(),
+        &batch,
+        0.80,
+        OutlierScale::Log,
+        &ExposureSpec::default(),
+    )
+    .unwrap();
     assert_eq!(tensor_traj.flagged_profiles, ref_traj.flagged_profiles);
     for (d_t, d_r) in tensor_traj
         .mahalanobis_distance
@@ -306,8 +362,16 @@ fn cohort_mean_sensitivity_differential_geometric_and_arithmetic() {
     let batch = create_test_batch();
 
     // Geometric mean (AucLast): tensor vs. reference agreement, no crossover design needed.
-    let tensor_auc = compute_cohort_mean_sensitivity(&batch, MetricId::AucLast).unwrap();
-    let ref_auc = compute_cohort_mean_sensitivity_reference(&batch, MetricId::AucLast).unwrap();
+    let tensor_auc =
+        compute_cohort_mean_sensitivity(&te(), &batch, MetricId::AucLast, &ExposureSpec::default())
+            .unwrap();
+    let ref_auc = compute_cohort_mean_sensitivity_reference(
+        &re(),
+        &batch,
+        MetricId::AucLast,
+        &ExposureSpec::default(),
+    )
+    .unwrap();
 
     assert_eq!(tensor_auc.mean_kind, MeanKind::Geometric);
     assert!((tensor_auc.cohort_mean - ref_auc.cohort_mean).abs() < 1e-8);
@@ -357,8 +421,16 @@ fn cohort_mean_sensitivity_differential_geometric_and_arithmetic() {
 
     // Arithmetic mean (Tmax): agreement, and a correctly all-zero derivative (Tmax is a
     // selection, not a smooth function of any single concentration).
-    let tensor_tmax = compute_cohort_mean_sensitivity(&batch, MetricId::Tmax).unwrap();
-    let ref_tmax = compute_cohort_mean_sensitivity_reference(&batch, MetricId::Tmax).unwrap();
+    let tensor_tmax =
+        compute_cohort_mean_sensitivity(&te(), &batch, MetricId::Tmax, &ExposureSpec::default())
+            .unwrap();
+    let ref_tmax = compute_cohort_mean_sensitivity_reference(
+        &re(),
+        &batch,
+        MetricId::Tmax,
+        &ExposureSpec::default(),
+    )
+    .unwrap();
     assert_eq!(tensor_tmax.mean_kind, MeanKind::Arithmetic);
     assert!((tensor_tmax.cohort_mean - ref_tmax.cohort_mean).abs() < 1e-10);
     // Every profile peaks at t=1 (time 1.0) except profile 2, whose injected spike at
@@ -366,4 +438,12 @@ fn cohort_mean_sensitivity_differential_geometric_and_arithmetic() {
     assert!((tensor_tmax.cohort_mean - 7.0 / 6.0).abs() < 1e-10);
     assert!(tensor_tmax.d_mean_d_conc.iter().all(|&d| d == 0.0));
     assert!(tensor_tmax.top_influential_samples.is_empty());
+}
+
+fn te() -> TensorEngine<NdarrayBackend> {
+    TensorEngine::new(NdarrayBackend)
+}
+
+fn re() -> ReferenceEngine {
+    ReferenceEngine::new(ReferenceTerminalMode::RollingSufficientStatistics)
 }

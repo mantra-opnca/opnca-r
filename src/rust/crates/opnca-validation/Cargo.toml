@@ -11,6 +11,7 @@ opnca-policy = { path = "../opnca-policy" }
 opnca-backend-api = { path = "../opnca-backend-api" }
 opnca-backend-ndarray = { path = "../opnca-backend-ndarray" }
 opnca-tensor-engine = { path = "../opnca-tensor-engine" }
+opnca-metric-graph = { path = "../opnca-metric-graph" }
 opnca-reference-engine = { path = "../opnca-reference-engine" }
 opnca-likelihood = { path = "../opnca-likelihood" }
 ndarray.workspace = true

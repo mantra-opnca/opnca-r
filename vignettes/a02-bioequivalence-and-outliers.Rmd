@@ -15,6 +15,12 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 library(opnca)
 ```
 
+
+> **Research use only.** opnca is a research tool. It has not been validated for
+> clinical, diagnostic, or regulatory use, and its own validation covers a selection
+> of synthetic cases. Verifying that results are accurate and suitable for your
+> application is your responsibility.
+
 ## Bioequivalence
 
 `opnca_bioequivalence()` runs average bioequivalence (ABE) across the

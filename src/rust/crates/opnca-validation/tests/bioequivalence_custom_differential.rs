@@ -3,10 +3,14 @@
 //! issue #30: custom BE designs and the rBA-style difference-from-zero test.
 
 use ndarray::Array2;
+use opnca_backend_ndarray::NdarrayBackend;
+use opnca_policy::ExposureSpec;
 use opnca_reference_engine::bioequivalence::evaluate_custom_crossover_bioequivalence_reference;
+use opnca_reference_engine::{ReferenceEngine, ReferenceTerminalMode};
 use opnca_tensor_engine::bioequivalence::{
     evaluate_bioequivalence, evaluate_custom_crossover_bioequivalence,
 };
+use opnca_tensor_engine::TensorEngine;
 use opnca_types::{
     AxisLayout, BatchInput, BatchMetadata, BioequivalenceCriteria, CrossoverDesignSpec,
     CrossoverDesignType, MetricId, ProfileId, Route, UnitSpecification,
@@ -161,12 +165,8 @@ proptest! {
         );
         let criteria = BioequivalenceCriteria::default();
 
-        let tensor = evaluate_custom_crossover_bioequivalence(
-            &batch, &design, "R", "T", &criteria, MetricId::AucLast,
-        );
-        let reference = evaluate_custom_crossover_bioequivalence_reference(
-            &batch, &design, "R", "T", &criteria, MetricId::AucLast,
-        );
+        let tensor = evaluate_custom_crossover_bioequivalence(&te(), &batch, &design, "R", "T", &criteria, MetricId::AucLast, &ExposureSpec::default());
+        let reference = evaluate_custom_crossover_bioequivalence_reference(&re(), &batch, &design, "R", "T", &criteria, MetricId::AucLast, &ExposureSpec::default());
 
         // Parallel with a very small per-sequence subject count and no shared subjects
         // can occasionally leave too few residual degrees of freedom; skip rather than
@@ -177,7 +177,11 @@ proptest! {
         };
 
         prop_assert!((tensor.log_difference - reference.log_difference).abs() < 1e-8);
-        prop_assert!((tensor.se_log_difference - reference.se_log_difference).abs() < 1e-8);
+        // Under the default linear-up/log-down rule these synthetic profiles are exactly
+        // log-additive, so the true residual variance is ~0 and both engines report its
+        // floating-point noise (~1e-16) square-rooted into the SE (~1e-8). Compare SEs at
+        // that noise floor rather than at the 1e-8 used for well-conditioned quantities.
+        prop_assert!((tensor.se_log_difference - reference.se_log_difference).abs() < 1e-6);
         prop_assert_eq!(tensor.degrees_of_freedom, reference.degrees_of_freedom);
         prop_assert!((tensor.geometric_mean_ratio - reference.geometric_mean_ratio).abs() < 1e-8);
         prop_assert_eq!(tensor.is_be_regulatory, reference.is_be_regulatory);
@@ -192,19 +196,28 @@ fn general_engine_recovers_a_known_gmr_on_a_2x2_design() {
     let criteria = BioequivalenceCriteria::default();
 
     let general = evaluate_custom_crossover_bioequivalence(
+        &te(),
         &batch,
         &design,
         "R",
         "T",
         &criteria,
         MetricId::AucLast,
+        &ExposureSpec::default(),
     )
     .unwrap();
 
     let mut legacy_design = design.clone();
     legacy_design.design_type = CrossoverDesignType::TwoByTwo;
-    let legacy =
-        evaluate_bioequivalence(&batch, &legacy_design, &criteria, MetricId::AucLast).unwrap();
+    let legacy = evaluate_bioequivalence(
+        &te(),
+        &batch,
+        &legacy_design,
+        &criteria,
+        MetricId::AucLast,
+        &ExposureSpec::default(),
+    )
+    .unwrap();
 
     // Different parameterizations of the same statistical idea (see
     // opnca-tensor-engine::crossover_anova's module doc) — expect close agreement, not
@@ -248,13 +261,27 @@ fn williams_four_by_four_fix_uses_real_period_structure_not_a_parallel_collapse(
     let criteria = BioequivalenceCriteria::default();
     let mut williams_design = design.clone();
     williams_design.design_type = CrossoverDesignType::WilliamsFourByFour;
-    let williams =
-        evaluate_bioequivalence(&batch, &williams_design, &criteria, MetricId::AucLast).unwrap();
+    let williams = evaluate_bioequivalence(
+        &te(),
+        &batch,
+        &williams_design,
+        &criteria,
+        MetricId::AucLast,
+        &ExposureSpec::default(),
+    )
+    .unwrap();
 
     let mut parallel_design = design;
     parallel_design.design_type = CrossoverDesignType::Parallel;
-    let naive_parallel =
-        evaluate_bioequivalence(&batch, &parallel_design, &criteria, MetricId::AucLast).unwrap();
+    let naive_parallel = evaluate_bioequivalence(
+        &te(),
+        &batch,
+        &parallel_design,
+        &criteria,
+        MetricId::AucLast,
+        &ExposureSpec::default(),
+    )
+    .unwrap();
 
     // This particular 4-sequence layout happens to balance R/T exactly within every
     // period, so the point estimate itself coincides with the naive parallel collapse
@@ -304,15 +331,24 @@ fn williams_four_by_four_fix_uses_real_period_structure_not_a_parallel_collapse(
     }
 
     ub_design.design_type = CrossoverDesignType::WilliamsFourByFour;
-    let unbalanced_williams =
-        evaluate_bioequivalence(&ub_batch, &ub_design, &criteria, MetricId::AucLast).unwrap();
+    let unbalanced_williams = evaluate_bioequivalence(
+        &te(),
+        &ub_batch,
+        &ub_design,
+        &criteria,
+        MetricId::AucLast,
+        &ExposureSpec::default(),
+    )
+    .unwrap();
     let mut unbalanced_parallel_design = ub_design;
     unbalanced_parallel_design.design_type = CrossoverDesignType::Parallel;
     let unbalanced_naive_parallel = evaluate_bioequivalence(
+        &te(),
         &ub_batch,
         &unbalanced_parallel_design,
         &criteria,
         MetricId::AucLast,
+        &ExposureSpec::default(),
     )
     .unwrap();
     assert!(
@@ -338,21 +374,25 @@ fn three_treatment_custom_design_compares_each_non_reference_treatment_independe
     let criteria = BioequivalenceCriteria::default();
 
     let t_vs_r = evaluate_custom_crossover_bioequivalence(
+        &te(),
         &batch,
         &design,
         "R",
         "T",
         &criteria,
         MetricId::AucLast,
+        &ExposureSpec::default(),
     )
     .unwrap();
     let x_vs_r = evaluate_custom_crossover_bioequivalence(
+        &te(),
         &batch,
         &design,
         "R",
         "X",
         &criteria,
         MetricId::AucLast,
+        &ExposureSpec::default(),
     )
     .unwrap();
 
@@ -363,13 +403,23 @@ fn three_treatment_custom_design_compares_each_non_reference_treatment_independe
     assert!((x_vs_r.geometric_mean_ratio - true_effect("X").exp()).abs() < 0.03);
 
     let t_ref = evaluate_custom_crossover_bioequivalence_reference(
+        &re(),
         &batch,
         &design,
         "R",
         "T",
         &criteria,
         MetricId::AucLast,
+        &ExposureSpec::default(),
     )
     .unwrap();
     assert!((t_vs_r.log_difference - t_ref.log_difference).abs() < 1e-8);
+}
+
+fn te() -> TensorEngine<NdarrayBackend> {
+    TensorEngine::new(NdarrayBackend)
+}
+
+fn re() -> ReferenceEngine {
+    ReferenceEngine::new(ReferenceTerminalMode::RollingSufficientStatistics)
 }
