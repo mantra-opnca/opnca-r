@@ -1,6 +1,6 @@
 Package: opnca
 Title: Tensor-Native Pharmacokinetic NCA
-Version: 0.2.3
+Version: 0.2.4
 Authors@R:
     person("John", "Prybylski", , "jprybylski@gmail.com", role = c("aut", "cre", "cph"))
 Description: High-performance pharmacokinetic noncompartmental analysis (NCA)

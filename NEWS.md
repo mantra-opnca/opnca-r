@@ -1,6 +1,6 @@
 # opnca
 
-# opnca (development version)
+# opnca 0.2.4
 
 ## Bioequivalence and outlier screening follow `opnca()`'s exposure (core opnca#56, opnca-r#13)
 
