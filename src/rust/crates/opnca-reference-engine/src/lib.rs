@@ -18,7 +18,7 @@ pub mod snapshot;
 pub mod sparse;
 pub mod terminal;
 
-use opnca_policy::{IntegrationMethod, IntegrationPolicy, TerminalSelectionPolicy};
+use opnca_policy::{IntegrationPolicy, TerminalSelectionPolicy};
 use opnca_types::BatchInput;
 use terminal::{
     candidates_refit, candidates_rolling, select_terminal, terminal_diagnostics, EligiblePoint,
@@ -223,10 +223,8 @@ impl ReferenceEngine {
             let points = self.eligible_points(batch, i, cmax_index);
             let candidates = self.candidates(&points);
 
-            let (auc_last, aumc_last) = match integration.method {
-                IntegrationMethod::Linear => (e.auc_last_linear, e.aumc_last_linear),
-                _ => (e.auc_last_hybrid, e.aumc_last_hybrid),
-            };
+            let auc_last = e.auc_last_for(integration.method);
+            let aumc_last = e.aumc_last_for(integration.method);
 
             let selected = match (auc_last, aumc_last, e.clast, e.tlast) {
                 (Some(auc_last), Some(aumc_last), Some(clast), Some(tlast)) => select_terminal(

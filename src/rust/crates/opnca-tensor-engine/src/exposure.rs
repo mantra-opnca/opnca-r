@@ -31,10 +31,11 @@ use opnca_types::{BatchInput, MetricId};
 
 use crate::TensorEngine;
 
-/// Extrema, last-observed values, and both integration-method AUC/AUMC variants for
+/// Extrema, last-observed values, and every integration-method AUC/AUMC variant for
 /// every profile in the batch (spec §6.2-§6.3). `_hybrid` is the linear-up/log-down
-/// variant (spec §5.4); `_linear` is always computed too so callers and differential
-/// tests can compare both without a second engine call.
+/// variant (spec §5.4) and `_log` the pure log-down variant (log on every positive,
+/// unequal segment, rising ones included); `_linear` is always computed too so callers
+/// and differential tests can compare all three without a second engine call.
 #[derive(Debug, Clone)]
 pub struct ExposureMetricsBatch {
     pub cmax: Array2<f64>,
@@ -47,17 +48,28 @@ pub struct ExposureMetricsBatch {
     pub aumc_last_linear: Array2<f64>,
     pub auc_last_hybrid: Array2<f64>,
     pub aumc_last_hybrid: Array2<f64>,
+    pub auc_last_log: Array2<f64>,
+    pub aumc_last_log: Array2<f64>,
 }
 
 impl ExposureMetricsBatch {
-    /// The AUC-last column production consumers pick for `method`: the linear variant
-    /// for `Linear`, the linear-up/log-down variant otherwise (`LogDown` follows the
-    /// same convention as `terminal`/`dose`/`opnca-metric-graph`, so downstream analyses
-    /// agree with `calculate` by construction).
+    /// The AUC-last column production consumers pick for `method` (`terminal`, `dose`,
+    /// `opnca-metric-graph`, bioequivalence and outlier screening all go through this,
+    /// so downstream analyses agree with `calculate` by construction).
     pub fn auc_last_for(&self, method: IntegrationMethod) -> &Array2<f64> {
         match method {
             IntegrationMethod::Linear => &self.auc_last_linear,
-            _ => &self.auc_last_hybrid,
+            IntegrationMethod::LinearUpLogDown => &self.auc_last_hybrid,
+            IntegrationMethod::LogDown => &self.auc_last_log,
+        }
+    }
+
+    /// The AUMC-last column for `method`; the AUMC counterpart of [`Self::auc_last_for`].
+    pub fn aumc_last_for(&self, method: IntegrationMethod) -> &Array2<f64> {
+        match method {
+            IntegrationMethod::Linear => &self.aumc_last_linear,
+            IntegrationMethod::LinearUpLogDown => &self.aumc_last_hybrid,
+            IntegrationMethod::LogDown => &self.aumc_last_log,
         }
     }
 }
@@ -71,8 +83,8 @@ where
     >,
 {
     /// Compute every Phase 3 exposure/extrema metric for the whole batch at once.
-    /// `integration`'s `method` field is ignored here — both the linear and the
-    /// linear-up/log-down variants are always produced — only `bridge_missing`,
+    /// `integration`'s `method` field is ignored here — the linear, linear-up/log-down
+    /// and pure log-down variants are always produced — only `bridge_missing`,
     /// `actual_time_required`, and `aumc_linear_rule` are taken from the caller's
     /// policy.
     #[inline]
@@ -102,6 +114,8 @@ where
             aumc_last_linear: metrics.aumc_last_linear,
             auc_last_hybrid: metrics.auc_last_hybrid,
             aumc_last_hybrid: metrics.aumc_last_hybrid,
+            auc_last_log: metrics.auc_last_log,
+            aumc_last_log: metrics.aumc_last_log,
         })
     }
 
@@ -196,6 +210,8 @@ where
         let mut aumc_last_linear = Array2::<f64>::from_elem((n, 1), f64::NAN);
         let mut auc_last_hybrid = Array2::<f64>::from_elem((n, 1), f64::NAN);
         let mut aumc_last_hybrid = Array2::<f64>::from_elem((n, 1), f64::NAN);
+        let mut auc_last_log = Array2::<f64>::from_elem((n, 1), f64::NAN);
+        let mut aumc_last_log = Array2::<f64>::from_elem((n, 1), f64::NAN);
 
         for p in 0..n {
             let s = summaries[p]
@@ -213,6 +229,8 @@ where
                 aumc_last_linear[[p, 0]] = s.aumc_linear;
                 auc_last_hybrid[[p, 0]] = s.auc_hybrid;
                 aumc_last_hybrid[[p, 0]] = s.aumc_hybrid;
+                auc_last_log[[p, 0]] = s.auc_log;
+                aumc_last_log[[p, 0]] = s.aumc_log;
             }
         }
 
@@ -227,6 +245,8 @@ where
             aumc_last_linear,
             auc_last_hybrid,
             aumc_last_hybrid,
+            auc_last_log,
+            aumc_last_log,
         })
     }
 
@@ -274,6 +294,10 @@ where
             method: IntegrationMethod::LinearUpLogDown,
             ..*integration
         };
+        let log_policy = IntegrationPolicy {
+            method: IntegrationMethod::LogDown,
+            ..*integration
+        };
         let requested = ExposureOutputs {
             auc: true,
             aumc: true,
@@ -295,6 +319,14 @@ where
             &hybrid_policy,
             requested,
         )?;
+        let log = self.backend.integrate_segments(
+            &batch.actual_time,
+            &batch.concentration,
+            &usable,
+            &barrier,
+            &log_policy,
+            requested,
+        )?;
 
         Ok(ExposureMetricsBatch {
             cmax,
@@ -307,6 +339,8 @@ where
             aumc_last_linear: linear.aumc_last.expect("aumc requested"),
             auc_last_hybrid: hybrid.auc_last.expect("auc requested"),
             aumc_last_hybrid: hybrid.aumc_last.expect("aumc requested"),
+            auc_last_log: log.auc_last.expect("auc requested"),
+            aumc_last_log: log.aumc_last.expect("aumc requested"),
         })
     }
 

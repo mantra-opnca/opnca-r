@@ -363,10 +363,7 @@ where
 
         let fraction_excreted = masked_ratio(&amount_excreted, &batch.metadata.dose, &identifiable);
 
-        let auc_basis = match integration.method {
-            opnca_policy::IntegrationMethod::Linear => &exposure.auc_last_linear,
-            _ => &exposure.auc_last_hybrid,
-        };
+        let auc_basis = exposure.auc_last_for(integration.method);
         let renal_clearance = Zip::from(&amount_excreted)
             .and(auc_basis)
             .and(&identifiable)
@@ -397,10 +394,7 @@ where
         exposure: &crate::ExposureMetricsBatch,
         integration: &IntegrationPolicy,
     ) -> Result<DoseNormalizedMetricsBatch, B::Error> {
-        let auc_basis = match integration.method {
-            opnca_policy::IntegrationMethod::Linear => &exposure.auc_last_linear,
-            _ => &exposure.auc_last_hybrid,
-        };
+        let auc_basis = exposure.auc_last_for(integration.method);
         let always_true = Array2::from_elem(batch.metadata.dose.dim(), true);
         let cmax_dose_normalized = masked_ratio(&exposure.cmax, &batch.metadata.dose, &always_true);
         let auc_last_dose_normalized = masked_ratio(auc_basis, &batch.metadata.dose, &always_true);

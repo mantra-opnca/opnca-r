@@ -160,6 +160,26 @@ pub fn hybrid_auc_sensitivity(
     concentration: &Array2<f64>,
     usable: &Array2<bool>,
 ) -> Result<ExposureSensitivity, MlError> {
+    log_auc_sensitivity(actual_time, concentration, usable, false)
+}
+
+/// Evaluates pure log-down trapezoidal AUC sensitivity (`IntegrationMethod::LogDown`):
+/// every positive segment with unequal endpoints is log-integrated, rising ones too
+/// (the logarithmic mean is symmetric, so its derivatives hold for either direction).
+pub fn log_down_auc_sensitivity(
+    actual_time: &Array2<f64>,
+    concentration: &Array2<f64>,
+    usable: &Array2<bool>,
+) -> Result<ExposureSensitivity, MlError> {
+    log_auc_sensitivity(actual_time, concentration, usable, true)
+}
+
+fn log_auc_sensitivity(
+    actual_time: &Array2<f64>,
+    concentration: &Array2<f64>,
+    usable: &Array2<bool>,
+    log_rising: bool,
+) -> Result<ExposureSensitivity, MlError> {
     validate_dimensions(actual_time, concentration, usable)?;
     let (profiles, times) = concentration.dim();
     let mut wrt_c = Array2::zeros((profiles, times));
@@ -182,7 +202,14 @@ pub fn hybrid_auc_sensitivity(
                 let c_i = concentration[[profile, i]];
                 let c_ip1 = concentration[[profile, i + 1]];
 
-                if c_i <= 0.0 || c_ip1 <= 0.0 || c_ip1 >= c_i {
+                let log_segment = c_i > 0.0
+                    && c_ip1 > 0.0
+                    && if log_rising {
+                        c_ip1 != c_i
+                    } else {
+                        c_ip1 < c_i
+                    };
+                if !log_segment {
                     // Linear segment
                     wrt_c[[profile, i]] += 0.5 * dt;
                     wrt_c[[profile, i + 1]] += 0.5 * dt;
@@ -275,9 +302,10 @@ pub fn exposure_sensitivity(
 ) -> Result<ExposureSensitivity, MlError> {
     match policy.method {
         IntegrationMethod::Linear => linear_auc_sensitivity(actual_time, concentration, usable),
-        IntegrationMethod::LinearUpLogDown | IntegrationMethod::LogDown => {
+        IntegrationMethod::LinearUpLogDown => {
             hybrid_auc_sensitivity(actual_time, concentration, usable)
         }
+        IntegrationMethod::LogDown => log_down_auc_sensitivity(actual_time, concentration, usable),
     }
 }
 

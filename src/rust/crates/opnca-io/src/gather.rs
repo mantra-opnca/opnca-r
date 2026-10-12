@@ -13,9 +13,9 @@ use opnca_metric_graph::{
     execute_reference_plan, execute_tensor_plan, hash_from_components, unit_for,
 };
 use opnca_policy::{
-    BlqPolicy, DiagnosticPolicy, ExecutionPlan, ExposureStrategy, IntegrationMethod,
-    IntegrationPolicy, IntervalPolicy, MemoryPolicy, MissingnessPolicy, NumericalPolicy,
-    OutOfSupportPolicy, RoutePolicy, TerminalSelectionPolicy,
+    BlqPolicy, DiagnosticPolicy, ExecutionPlan, ExposureStrategy, IntegrationPolicy,
+    IntervalPolicy, MemoryPolicy, MissingnessPolicy, NumericalPolicy, OutOfSupportPolicy,
+    RoutePolicy, TerminalSelectionPolicy,
 };
 use opnca_reference_engine::ReferenceEngine;
 use opnca_tensor_engine::TensorEngine;
@@ -225,10 +225,8 @@ where
     let exposure = engine
         .compute_exposure_metrics(&prepared.batch, &effective_integration)
         .map_err(|error| GatherError::Backend(error.to_string()))?;
-    let (auc_last, aumc_last) = match effective_integration.method {
-        IntegrationMethod::Linear => (&exposure.auc_last_linear, &exposure.aumc_last_linear),
-        _ => (&exposure.auc_last_hybrid, &exposure.aumc_last_hybrid),
-    };
+    let auc_last = exposure.auc_last_for(effective_integration.method);
+    let aumc_last = exposure.aumc_last_for(effective_integration.method);
 
     for profile in 0..batch.concentration.dim().0 {
         let selected = fit.selected_slot[[profile, 0]];

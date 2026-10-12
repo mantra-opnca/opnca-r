@@ -117,7 +117,21 @@
         )
       ),
       nominal_time = list(column = NA_character_, required = FALSE),
-      infusion_duration = list(column = "RATE", required = FALSE),
+      # NONMEM's duration data item is DUR (time). RATE is an infusion *rate*
+      # (amount/time), which opnca() cannot use as a duration; `misleading_columns`
+      # makes check_data_format() say so when only RATE is present.
+      infusion_duration = list(
+        column = "DUR",
+        required = FALSE,
+        misleading_columns = list(
+          RATE = paste(
+            "found NONMEM 'RATE' but no 'DUR'. RATE is an infusion rate",
+            "(amount/time), not a duration, so it is not used for this role; derive",
+            "a duration column yourself (DUR = AMT / RATE on the dosing record,",
+            "for RATE > 0) and pass its name as `infusion_duration`."
+          )
+        )
+      ),
       lloq = list(column = NA_character_, required = FALSE),
       blq = list(
         column = "BLQ",
@@ -253,6 +267,17 @@
         issues <- c(issues, sprintf(
           "Role '%s' (opnca argument '%s') is required but this convention has no standard column for it.",
           role, role
+        ))
+      }
+    }
+
+    # A column that looks like it fills this role but means something else (NONMEM
+    # RATE vs DUR): never matched, but worth saying so rather than staying silent.
+    if (length(found) == 0 && !is.null(def$misleading_columns)) {
+      for (misleading in intersect(names(def$misleading_columns), data_names)) {
+        issues <- c(issues, sprintf(
+          "Role '%s' (opnca argument '%s'): %s",
+          role, role, def$misleading_columns[[misleading]]
         ))
       }
     }

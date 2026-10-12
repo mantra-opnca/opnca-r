@@ -13,7 +13,7 @@ use opnca_types::{BatchInput, MetricId};
 
 use crate::ReferenceEngine;
 
-/// Extrema, last-observed values, and both integration-method AUC/AUMC variants for
+/// Extrema, last-observed values, and every integration-method AUC/AUMC variant for
 /// one profile (spec §6.2-§6.3) — the reference-engine counterpart to
 /// `opnca_tensor_engine::exposure::ExposureMetricsBatch`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -28,6 +28,29 @@ pub struct ExposureMetrics {
     pub aumc_last_linear: Option<f64>,
     pub auc_last_hybrid: Option<f64>,
     pub aumc_last_hybrid: Option<f64>,
+    pub auc_last_log: Option<f64>,
+    pub aumc_last_log: Option<f64>,
+}
+
+impl ExposureMetrics {
+    /// The AUC-last value for `method` (`Linear`, `LinearUpLogDown`, or the pure
+    /// `LogDown` rule).
+    pub fn auc_last_for(&self, method: IntegrationMethod) -> Option<f64> {
+        match method {
+            IntegrationMethod::Linear => self.auc_last_linear,
+            IntegrationMethod::LinearUpLogDown => self.auc_last_hybrid,
+            IntegrationMethod::LogDown => self.auc_last_log,
+        }
+    }
+
+    /// The AUMC-last value for `method`.
+    pub fn aumc_last_for(&self, method: IntegrationMethod) -> Option<f64> {
+        match method {
+            IntegrationMethod::Linear => self.aumc_last_linear,
+            IntegrationMethod::LinearUpLogDown => self.aumc_last_hybrid,
+            IntegrationMethod::LogDown => self.aumc_last_log,
+        }
+    }
 }
 
 /// One segment's linear-or-log exposure and first-moment contribution (spec
@@ -90,8 +113,8 @@ impl ReferenceEngine {
     /// Per-profile scalar exposure values (`Cmax`, `Tmax`, `Clast`, `AUClast`) for the raw
     /// batch under `spec`: this engine's own conventional BLQ/missingness handling, then
     /// its own exposure integration (`bridge_missing` derived from the missingness
-    /// policy). Profiles with no value are `NaN`. `LogDown` follows the same
-    /// linear/hybrid mapping production consumers use for AUC-last.
+    /// policy). Profiles with no value are `NaN`. AUC-last follows
+    /// `spec.effective_integration().method`, as production consumers do.
     pub fn profile_metric_values(
         &self,
         raw_batch: &BatchInput,
@@ -106,10 +129,7 @@ impl ReferenceEngine {
                 MetricId::Cmax => m.cmax,
                 MetricId::Tmax => m.tmax,
                 MetricId::Clast => m.clast,
-                MetricId::AucLast => match integration.method {
-                    IntegrationMethod::Linear => m.auc_last_linear,
-                    _ => m.auc_last_hybrid,
-                },
+                MetricId::AucLast => m.auc_last_for(integration.method),
                 other => {
                     return Err(format!(
                         "metric {other:?} is not supported for exposure-based analyses; \
@@ -151,6 +171,7 @@ impl ReferenceEngine {
             let mut clast: Option<f64> = None;
             let mut tlast: Option<f64> = None;
             let (mut auc_lin, mut aumc_lin, mut auc_hyb, mut aumc_hyb) = (0.0, 0.0, 0.0, 0.0);
+            let (mut auc_log, mut aumc_log) = (0.0, 0.0);
             let mut has_segment = false;
             let mut previous: Option<(f64, f64)> = None;
 
@@ -199,10 +220,20 @@ impl ReferenceEngine {
                         IntegrationMethod::LinearUpLogDown,
                         aumc_linear_rule,
                     );
+                    let (e_log, m_log) = segment_exposure_and_moment(
+                        prev_time,
+                        prev_conc,
+                        time,
+                        conc,
+                        IntegrationMethod::LogDown,
+                        aumc_linear_rule,
+                    );
                     auc_lin += e_lin;
                     aumc_lin += m_lin;
                     auc_hyb += e_hyb;
                     aumc_hyb += m_hyb;
+                    auc_log += e_log;
+                    aumc_log += m_log;
                     has_segment = true;
                 }
                 previous = Some((time, conc));
@@ -219,6 +250,8 @@ impl ReferenceEngine {
                 aumc_last_linear: has_segment.then_some(aumc_lin),
                 auc_last_hybrid: has_segment.then_some(auc_hyb),
                 aumc_last_hybrid: has_segment.then_some(aumc_hyb),
+                auc_last_log: has_segment.then_some(auc_log),
+                aumc_last_log: has_segment.then_some(aumc_log),
             });
         }
         results

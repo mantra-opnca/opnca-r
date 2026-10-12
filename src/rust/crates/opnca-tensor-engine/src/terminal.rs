@@ -36,9 +36,7 @@
 
 use ndarray::{Array2, Zip};
 use opnca_backend_api::FusedNcaKernels;
-use opnca_policy::{
-    CompatibilityMode, IntegrationMethod, IntegrationPolicy, TerminalSelectionPolicy,
-};
+use opnca_policy::{CompatibilityMode, IntegrationPolicy, TerminalSelectionPolicy};
 use opnca_types::BatchInput;
 
 use crate::TensorEngine;
@@ -82,10 +80,8 @@ where
 {
     /// Compute a selected terminal slope and its half-life/AUC∞/AUMC∞/extrapolation
     /// diagnostics for every profile at once (spec §7, §6.3). `integration.method`
-    /// picks the AUC/AUMC basis: `Linear` uses the linear variant, anything else uses
-    /// the linear-up/log-down ("hybrid") variant — the same two variants
-    /// [`crate::exposure`] exposes; a standalone `LogDown` basis isn't separately
-    /// materialized (mirrors that module's own documented scope decision).
+    /// picks the AUC/AUMC basis among the three variants [`crate::exposure`] exposes
+    /// (linear, linear-up/log-down, pure log-down).
     pub fn compute_terminal_metrics(
         &self,
         batch: &BatchInput,
@@ -109,10 +105,8 @@ where
         };
 
         let exposure = self.compute_exposure_metrics(batch, integration)?;
-        let (auc_last, aumc_last) = match integration.method {
-            IntegrationMethod::Linear => (exposure.auc_last_linear, exposure.aumc_last_linear),
-            _ => (exposure.auc_last_hybrid, exposure.aumc_last_hybrid),
-        };
+        let auc_last = exposure.auc_last_for(integration.method).clone();
+        let aumc_last = exposure.aumc_last_for(integration.method).clone();
         let clast = exposure.clast;
         let tlast = exposure.tlast;
 
@@ -327,10 +321,8 @@ where
         // Basis exposure metrics (spec §6.3's AUC∞/AUMC∞ depend on the profile's own
         // AUC-last/AUMC-last/Clast/Tlast, independent of which candidate is selected).
         let exposure = self.compute_exposure_metrics(batch, integration)?;
-        let (auc_last, aumc_last) = match integration.method {
-            IntegrationMethod::Linear => (exposure.auc_last_linear, exposure.aumc_last_linear),
-            _ => (exposure.auc_last_hybrid, exposure.aumc_last_hybrid),
-        };
+        let auc_last = exposure.auc_last_for(integration.method).clone();
+        let aumc_last = exposure.aumc_last_for(integration.method).clone();
         let clast = exposure.clast;
         let tlast = exposure.tlast;
         let auc_last_b = self.backend.broadcast_over_time(&auc_last, t)?;

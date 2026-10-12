@@ -127,6 +127,8 @@ pub fn exposure_metrics_time_major(
     let mut aumc_linear = Array2::<f64>::zeros((n_profiles, 1));
     let mut auc_hybrid = Array2::<f64>::zeros((n_profiles, 1));
     let mut aumc_hybrid = Array2::<f64>::zeros((n_profiles, 1));
+    let mut auc_log = Array2::<f64>::zeros((n_profiles, 1));
+    let mut aumc_log = Array2::<f64>::zeros((n_profiles, 1));
 
     let mut prev_time = vec![0.0f64; n_profiles];
     let mut prev_conc = vec![0.0f64; n_profiles];
@@ -179,6 +181,17 @@ pub fn exposure_metrics_time_major(
                     auc_hybrid[[p, 0]] += linear_e;
                     aumc_hybrid[[p, 0]] += linear_m;
                 }
+
+                if prev_conc[p] > 0.0 && cur_c > 0.0 && cur_c != prev_conc[p] {
+                    let q = prev_conc[p].ln() - cur_c.ln();
+                    let (phi1, phi2) = stable_phi1_phi2(q);
+                    let log_e = h * prev_conc[p] * phi1;
+                    auc_log[[p, 0]] += log_e;
+                    aumc_log[[p, 0]] += prev_time[p] * log_e + h * h * prev_conc[p] * phi2;
+                } else {
+                    auc_log[[p, 0]] += linear_e;
+                    aumc_log[[p, 0]] += linear_m;
+                }
                 has_seg[p] = true;
             }
 
@@ -194,6 +207,8 @@ pub fn exposure_metrics_time_major(
             aumc_linear[[p, 0]] = f64::NAN;
             auc_hybrid[[p, 0]] = f64::NAN;
             aumc_hybrid[[p, 0]] = f64::NAN;
+            auc_log[[p, 0]] = f64::NAN;
+            aumc_log[[p, 0]] = f64::NAN;
         }
     }
 
@@ -208,6 +223,8 @@ pub fn exposure_metrics_time_major(
         aumc_last_linear: aumc_linear,
         auc_last_hybrid: auc_hybrid,
         aumc_last_hybrid: aumc_hybrid,
+        auc_last_log: auc_log,
+        aumc_last_log: aumc_log,
     })
 }
 
@@ -241,6 +258,8 @@ pub fn exposure_metrics_blocked_aosoa<const L: usize>(
     let mut aumc_linear = Array2::<f64>::zeros((original_n, 1));
     let mut auc_hybrid = Array2::<f64>::zeros((original_n, 1));
     let mut aumc_hybrid = Array2::<f64>::zeros((original_n, 1));
+    let mut auc_log = Array2::<f64>::zeros((original_n, 1));
+    let mut aumc_log = Array2::<f64>::zeros((original_n, 1));
 
     for b in 0..n_blocks {
         let active_lanes = (original_n - b * L).min(L);
@@ -257,6 +276,8 @@ pub fn exposure_metrics_blocked_aosoa<const L: usize>(
         let mut local_aumc_linear = [0.0; L];
         let mut local_auc_hybrid = [0.0; L];
         let mut local_aumc_hybrid = [0.0; L];
+        let mut local_auc_log = [0.0; L];
+        let mut local_aumc_log = [0.0; L];
         let mut has_segment = [false; L];
 
         for sample in 0..n_time {
@@ -308,6 +329,21 @@ pub fn exposure_metrics_blocked_aosoa<const L: usize>(
                         local_auc_hybrid[lane] += linear_e;
                         local_aumc_hybrid[lane] += linear_m;
                     }
+
+                    if previous_conc[lane] > 0.0
+                        && current_conc > 0.0
+                        && current_conc != previous_conc[lane]
+                    {
+                        let q = previous_conc[lane].ln() - current_conc.ln();
+                        let (phi1, phi2) = stable_phi1_phi2(q);
+                        let log_e = h * previous_conc[lane] * phi1;
+                        local_auc_log[lane] += log_e;
+                        local_aumc_log[lane] +=
+                            previous_time[lane] * log_e + h * h * previous_conc[lane] * phi2;
+                    } else {
+                        local_auc_log[lane] += linear_e;
+                        local_aumc_log[lane] += linear_m;
+                    }
                     has_segment[lane] = true;
                 }
                 previous_time[lane] = current_time;
@@ -344,6 +380,16 @@ pub fn exposure_metrics_blocked_aosoa<const L: usize>(
             } else {
                 f64::NAN
             };
+            auc_log[[profile, 0]] = if has_segment[lane] {
+                local_auc_log[lane]
+            } else {
+                f64::NAN
+            };
+            aumc_log[[profile, 0]] = if has_segment[lane] {
+                local_aumc_log[lane]
+            } else {
+                f64::NAN
+            };
         }
     }
 
@@ -358,6 +404,8 @@ pub fn exposure_metrics_blocked_aosoa<const L: usize>(
         aumc_last_linear: aumc_linear,
         auc_last_hybrid: auc_hybrid,
         aumc_last_hybrid: aumc_hybrid,
+        auc_last_log: auc_log,
+        aumc_last_log: aumc_log,
     })
 }
 

@@ -51,10 +51,7 @@ fn single_profile_auc(
     integration: &IntegrationPolicy,
 ) -> Option<f64> {
     let m = engine.compute_exposure_metrics_with_policy(one, integration);
-    match integration.method {
-        IntegrationMethod::Linear => m[0].auc_last_linear,
-        _ => m[0].auc_last_hybrid,
-    }
+    m[0].auc_last_for(integration.method)
 }
 
 /// `∂AUC_last/∂C` per usable cell of a prepared batch, by walking each profile's usable
@@ -84,12 +81,17 @@ fn auc_derivatives_reference(batch: &BatchInput, integration: &IntegrationPolicy
             if let Some(i) = previous {
                 let h = batch.actual_time[[p, t]] - batch.actual_time[[p, i]];
                 let (c0, c1) = (batch.concentration[[p, i]], batch.concentration[[p, t]]);
-                let log_segment = integration.method != IntegrationMethod::Linear
-                    && c0 > 0.0
+                // Linear never takes the log branch; linear-up/log-down only on a
+                // decline; the pure log-down rule on any positive, unequal pair.
+                let log_segment = c0 > 0.0
                     && c1 > 0.0
-                    && c1 < c0;
+                    && match integration.method {
+                        IntegrationMethod::Linear => false,
+                        IntegrationMethod::LinearUpLogDown => c1 < c0,
+                        IntegrationMethod::LogDown => c1 != c0,
+                    };
                 let l = if log_segment { (c0 / c1).ln() } else { 0.0 };
-                if log_segment && l > 1e-6 {
+                if log_segment && l.abs() > 1e-6 {
                     d[[p, i]] += h * (l - (c0 - c1) / c0) / (l * l);
                     d[[p, t]] += h * (-l + (c0 - c1) / c1) / (l * l);
                 } else {

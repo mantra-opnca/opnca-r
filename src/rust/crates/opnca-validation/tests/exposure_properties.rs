@@ -150,6 +150,25 @@ proptest! {
         }
     }
 
+    /// Same masking discipline for the pure log-down rule, which additionally takes the
+    /// log branch on rising segments: non-positive endpoints must still fall back to the
+    /// linear rule without poisoning the sum.
+    #[test]
+    fn pure_log_down_integration_never_produces_nan_even_with_nonpositive_segments(
+        batch in arbitrary_batch(3, 6),
+    ) {
+        let tensor = TensorEngine::new(NdarrayBackend);
+        let policy = IntegrationPolicy {
+            method: IntegrationMethod::LogDown,
+            ..linear_policy()
+        };
+        let out = tensor.compute_exposure_metrics(&batch, &policy).unwrap();
+        for i in 0..batch.concentration.nrows() {
+            prop_assert!(out.auc_last_log[[i, 0]].is_finite());
+            prop_assert!(out.aumc_last_log[[i, 0]].is_finite());
+        }
+    }
+
     /// Exact actual-minus-nominal AUC identity for fixed endpoint graphs (spec §5.3,
     /// §14.3): perturbing actual times by small per-position deviations while keeping
     /// the usable mask (and therefore the segment graph) fixed changes AUC by exactly

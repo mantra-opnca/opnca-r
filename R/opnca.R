@@ -297,7 +297,11 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #'   independently implemented comparison engine, spec section 13.1).
 #' @param reference_terminal `"rolling"` (default) or `"refit"` - only used when
 #'   `engine = "reference"`.
-#' @param integration `"linear-up-log-down"` (default), `"linear"`, or `"log-down"`.
+#' @param integration `"linear-up-log-down"` (default; linear on rising segments, log on
+#'   declining ones), `"linear"`, or `"log-down"` (log on every positive, unequal segment,
+#'   rising ones included; it differs from the default exactly through the rising
+#'   segments, and PKNCA has no equivalent). In 0.2.4 and earlier, `"log-down"` silently
+#'   returned the `"linear-up-log-down"` numbers.
 #' @param aumc_linear_rule Linear-segment AUMC formula: `"trapezoid-on-moment"`
 #'   (default; the trapezoid applied to the sampled `t * C` points, matching Phoenix
 #'   WinNonlin and PKNCA) or `"exact-piecewise-linear"` (the exact integral of
@@ -759,8 +763,8 @@ point_outlier_rules <- function(zscore = 3.0,
 #' @param missingness `"exclude-and-bridge"` (default) or `"exclude-no-bridge"`.
 #'   `"multiple-imputation"` is a model-assisted estimand available only in [opnca()].
 #' @param integration AUC integration rule, shared with [opnca()]:
-#'   `"linear-up-log-down"` (default), `"linear"`, or `"log-down"` (which follows the
-#'   same linear/hybrid mapping [opnca()] uses for `AUClast`). `"cmax"` is unaffected.
+#'   `"linear-up-log-down"` (default), `"linear"`, or `"log-down"` (see [opnca()]; every
+#'   rule selects the same `AUClast` [opnca()] reports). `"cmax"` is unaffected.
 #'   Per-profile exposure comes from the same path as [opnca()], so the BE log-contrast
 #'   equals the treatment contrast of the per-profile `AUClast` that [opnca()] reports for
 #'   the same data and options. Releases before 0.2.4 always used a linear trapezoid for

@@ -230,6 +230,23 @@ fn linear_and_log_down_exposure_differ_on_this_data() {
 }
 
 #[test]
+fn pure_log_down_exposure_differs_from_linear_up_log_down_on_this_data() {
+    // Issue #57: `log-down` used to be an alias of `linear-up-log-down`, and every
+    // per-method loop below passed vacuously for it. The crossover profiles rise to
+    // Cmax, so the pure rule (log on the rise too) must differ from both other rules,
+    // profile by profile, in both engines.
+    let (batch, _) = crossover(12, 1.05);
+    for reference in [false, true] {
+        let values = |method| plan_values(&batch, &spec(method), MetricId::AucLast, reference);
+        let log = values(IntegrationMethod::LogDown);
+        let hyb = values(IntegrationMethod::LinearUpLogDown);
+        let lin = values(IntegrationMethod::Linear);
+        assert!(log.iter().zip(&hyb).all(|(a, b)| (a - b).abs() > 1e-6 * a));
+        assert!(log.iter().zip(&lin).all(|(a, b)| (a - b).abs() > 1e-6 * a));
+    }
+}
+
+#[test]
 fn be_log_contrast_equals_contrast_of_calculate_auclast_for_each_method() {
     let (batch, design) = crossover(16, 1.05);
     let criteria = BioequivalenceCriteria::default();
@@ -283,6 +300,9 @@ fn be_result_depends_on_the_integration_rule() {
     };
     assert!(
         (gmr(IntegrationMethod::Linear) - gmr(IntegrationMethod::LinearUpLogDown)).abs() > 1e-6
+    );
+    assert!(
+        (gmr(IntegrationMethod::LogDown) - gmr(IntegrationMethod::LinearUpLogDown)).abs() > 1e-6
     );
 }
 
@@ -587,4 +607,6 @@ fn crossover_delta_screen_agrees_between_engines_and_follows_the_rule() {
         .iter()
         .zip(&hybrid)
         .any(|(a, b)| (a - b).abs() > 1e-6));
+    let log = run(IntegrationMethod::LogDown);
+    assert!(log.iter().zip(&hybrid).any(|(a, b)| (a - b).abs() > 1e-6));
 }

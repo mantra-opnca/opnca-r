@@ -119,8 +119,8 @@ exposure is computed: one of \code{"exclude"}, \code{"zero"}, \code{"half-lloq"}
 \code{"multiple-imputation"} is a model-assisted estimand available only in \code{\link[=opnca]{opnca()}}.}
 
 \item{integration}{AUC integration rule, shared with \code{\link[=opnca]{opnca()}}:
-\code{"linear-up-log-down"} (default), \code{"linear"}, or \code{"log-down"} (which follows the
-same linear/hybrid mapping \code{\link[=opnca]{opnca()}} uses for \code{AUClast}). \code{"cmax"} is unaffected.
+\code{"linear-up-log-down"} (default), \code{"linear"}, or \code{"log-down"} (see \code{\link[=opnca]{opnca()}}; every
+rule selects the same \code{AUClast} \code{\link[=opnca]{opnca()}} reports). \code{"cmax"} is unaffected.
 Per-profile exposure comes from the same path as \code{\link[=opnca]{opnca()}}, so the BE log-contrast
 equals the treatment contrast of the per-profile \code{AUClast} that \code{\link[=opnca]{opnca()}} reports for
 the same data and options. Releases before 0.2.4 always used a linear trapezoid for

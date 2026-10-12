@@ -1,5 +1,26 @@
 # opnca
 
+# opnca (development version)
+
+## `integration = "log-down"` is now a distinct rule (core opnca#57)
+
+* **Fix:** `integration = "log-down"` (in `opnca()`, `opnca_bioequivalence()` and
+  `screen_outliers()`) silently returned the `"linear-up-log-down"` numbers. It now
+  log-integrates every positive, unequal segment, rising ones included, so its `AUClast`,
+  `AUMClast`, `AUCinf`, dose-normalised AUC, renal clearance and the BE/outlier results
+  differ from the default exactly through the rising segments. **Results under
+  `"log-down"` change; `"linear"` and `"linear-up-log-down"` do not.** PKNCA has no
+  pure log-down rule, so there is no PKNCA comparator for it.
+* The crates are re-synced to the core with this fix.
+
+## Data format conventions
+
+* **Fix:** the NONMEM convention mapped `infusion_duration` to `RATE`, which is an
+  infusion *rate* (amount/time), not a duration. `check_data_format()` and
+  `suggest_opnca_args()` now map it to `DUR`, and when a NONMEM-style frame has `RATE`
+  but no `DUR` the report says why `RATE` was not used (derive `DUR = AMT / RATE`
+  yourself). The data-format conventions article is updated to match (opnca-r#14).
+
 # opnca 0.2.4
 
 ## Bioequivalence and outlier screening follow `opnca()`'s exposure (core opnca#56, opnca-r#13)

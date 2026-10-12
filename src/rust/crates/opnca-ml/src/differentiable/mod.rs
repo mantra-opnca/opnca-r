@@ -11,7 +11,7 @@ pub mod terminal;
 
 pub use exposure::{
     exposure_sensitivity, hybrid_auc_sensitivity, hybrid_aumc_sensitivity, linear_auc_sensitivity,
-    linear_aumc_sensitivity, ExposureSensitivity,
+    linear_aumc_sensitivity, log_down_auc_sensitivity, ExposureSensitivity,
 };
 pub use pk_sensitivity::{
     end_to_end_auc_sensitivity, one_compartment_sensitivities, OneCompParameters,

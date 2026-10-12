@@ -61,6 +61,12 @@ impl StreamingNcaAccumulator {
         self.summary.auc_hybrid
     }
 
+    /// Current running pure log-down trapezoidal AUC.
+    #[inline]
+    pub fn current_auc_log(&self) -> f64 {
+        self.summary.auc_log
+    }
+
     /// Current running linear trapezoidal AUMC.
     #[inline]
     pub fn current_aumc_linear(&self) -> f64 {
@@ -71,6 +77,12 @@ impl StreamingNcaAccumulator {
     #[inline]
     pub fn current_aumc_hybrid(&self) -> f64 {
         self.summary.aumc_hybrid
+    }
+
+    /// Current running pure log-down trapezoidal AUMC.
+    #[inline]
+    pub fn current_aumc_log(&self) -> f64 {
+        self.summary.aumc_log
     }
 
     /// Current maximum observed concentration.

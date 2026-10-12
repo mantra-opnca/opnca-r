@@ -164,6 +164,10 @@ pub struct ExposureMetricsTensorSet<B: TensorNcaBackend> {
     pub aumc_last_linear: B::FloatTensor,
     pub auc_last_hybrid: B::FloatTensor,
     pub aumc_last_hybrid: B::FloatTensor,
+    /// Pure log-down rule (`IntegrationMethod::LogDown`): log wherever both
+    /// endpoints are positive and differ (rising segments included), linear otherwise.
+    pub auc_last_log: B::FloatTensor,
+    pub aumc_last_log: B::FloatTensor,
 }
 
 /// The fused reverse-scan kernel's output (spec §7.2, §11.4): a numerically stable

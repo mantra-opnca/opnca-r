@@ -92,7 +92,11 @@ independently implemented comparison engine, spec section 13.1).}
 \item{reference_terminal}{\code{"rolling"} (default) or \code{"refit"} - only used when
 \code{engine = "reference"}.}
 
-\item{integration}{\code{"linear-up-log-down"} (default), \code{"linear"}, or \code{"log-down"}.}
+\item{integration}{\code{"linear-up-log-down"} (default; linear on rising segments, log on
+declining ones), \code{"linear"}, or \code{"log-down"} (log on every positive, unequal segment,
+rising ones included; it differs from the default exactly through the rising
+segments, and PKNCA has no equivalent). In 0.2.4 and earlier, \code{"log-down"} silently
+returned the \code{"linear-up-log-down"} numbers.}
 
 \item{aumc_linear_rule}{Linear-segment AUMC formula: \code{"trapezoid-on-moment"}
 (default; the trapezoid applied to the sampled \code{t * C} points, matching Phoenix

@@ -32,6 +32,64 @@ fn compute_hybrid_auc(t: &Array2<f64>, c: &Array2<f64>, u: &Array2<bool>) -> f64
     sum
 }
 
+fn compute_log_down_auc(t: &Array2<f64>, c: &Array2<f64>, u: &Array2<bool>) -> f64 {
+    let mut sum = 0.0;
+    for i in 0..t.dim().1 - 1 {
+        if u[[0, i]] && u[[0, i + 1]] && t[[0, i + 1]] > t[[0, i]] {
+            let dt = t[[0, i + 1]] - t[[0, i]];
+            let (c_i, c_ip1) = (c[[0, i]], c[[0, i + 1]]);
+            if c_i <= 0.0 || c_ip1 <= 0.0 || c_ip1 == c_i {
+                sum += 0.5 * dt * (c_i + c_ip1);
+            } else {
+                sum += dt * (c_i - c_ip1) / (c_i / c_ip1).ln();
+            }
+        }
+    }
+    sum
+}
+
+#[test]
+fn log_down_policy_sensitivity_covers_rising_segments_and_differs_from_hybrid() {
+    use opnca_policy::{AumcLinearRule, IntegrationMethod, IntegrationPolicy};
+    let t = Array2::from_shape_vec((1, 5), vec![0.0, 1.0, 2.5, 4.0, 7.0]).unwrap();
+    let c = Array2::from_shape_vec((1, 5), vec![2.0, 9.0, 11.0, 6.0, 1.5]).unwrap();
+    let u = Array2::from_elem((1, 5), true);
+    let policy = |method| IntegrationPolicy {
+        method,
+        bridge_missing: true,
+        actual_time_required: true,
+        aumc_linear_rule: AumcLinearRule::default(),
+    };
+    let sens = exposure_sensitivity(&t, &c, &u, &policy(IntegrationMethod::LogDown)).unwrap();
+    let hybrid =
+        exposure_sensitivity(&t, &c, &u, &policy(IntegrationMethod::LinearUpLogDown)).unwrap();
+    assert!((sens.wrt_concentration[[0, 0]] - hybrid.wrt_concentration[[0, 0]]).abs() > 1e-3);
+
+    let h = 1e-6;
+    for i in 0..5 {
+        let (mut cp, mut cm) = (c.clone(), c.clone());
+        cp[[0, i]] += h;
+        cm[[0, i]] -= h;
+        let fd =
+            (compute_log_down_auc(&t, &cp, &u) - compute_log_down_auc(&t, &cm, &u)) / (2.0 * h);
+        let an = sens.wrt_concentration[[0, i]];
+        assert!(
+            (fd - an).abs() < 1e-5 * an.abs().max(1.0),
+            "wrt c[{i}]: {fd} vs {an}"
+        );
+        let (mut tp, mut tm) = (t.clone(), t.clone());
+        tp[[0, i]] += h;
+        tm[[0, i]] -= h;
+        let fd =
+            (compute_log_down_auc(&tp, &c, &u) - compute_log_down_auc(&tm, &c, &u)) / (2.0 * h);
+        let an = sens.wrt_time[[0, i]];
+        assert!(
+            (fd - an).abs() < 1e-5 * an.abs().max(1.0),
+            "wrt t[{i}]: {fd} vs {an}"
+        );
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(50))]
 

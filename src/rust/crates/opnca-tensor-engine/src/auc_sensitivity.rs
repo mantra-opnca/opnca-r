@@ -5,10 +5,12 @@
 //! `h = t_j - t_i`:
 //!
 //! * linear: `E = h (c_i + c_j) / 2`, so `∂E/∂c_i = ∂E/∂c_j = h/2`;
-//! * log (`LinearUpLogDown`: `c_j < c_i`, both positive): `E = h (c_i - c_j) / q` with
+//! * log (`LinearUpLogDown`: `c_j < c_i`, both positive; `LogDown`: `c_j != c_i`, both
+//!   positive, so rising segments too): `E = h (c_i - c_j) / q` with
 //!   `q = ln c_i - ln c_j`, so `∂E/∂c_i = h·g1(q)` and `∂E/∂c_j = h·g2(q)` where
-//!   `g1(q) = (e^{-q} - 1 + q)/q²` and `g2(q) = g1(-q)`. Both tend to `1/2` as `q → 0`,
-//!   so the derivative is continuous across the linear/log boundary.
+//!   `g1(q) = (e^{-q} - 1 + q)/q²` and `g2(q) = g1(-q)` (`q < 0` on a rising segment).
+//!   Both tend to `1/2` as `q → 0`, so the derivative is continuous across the
+//!   linear/log boundary.
 //!
 //! At exactly `c_j = 0` the segment is linear but the log limit is zero, so the
 //! derivative is discontinuous there and large for `c_j ≈ 0`; finite-difference checks
@@ -26,19 +28,23 @@ use opnca_types::BatchInput;
 
 use crate::{barrier_mask, usable_mask, TensorEngine};
 
-/// Per-segment exposure rule. `LogDown` follows the hybrid mapping production
-/// consumers use for AUC-last (see `ExposureMetricsBatch::auc_last_for`).
+/// Per-segment exposure rule, one per [`IntegrationMethod`] (see
+/// `ExposureMetricsBatch::auc_last_for`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SegmentRule {
     Linear,
+    /// Linear-up/log-down: log only on a declining positive segment.
     Hybrid,
+    /// Pure log-down: log on any positive segment with unequal endpoints.
+    LogDown,
 }
 
 impl From<IntegrationMethod> for SegmentRule {
     fn from(method: IntegrationMethod) -> Self {
         match method {
             IntegrationMethod::Linear => SegmentRule::Linear,
-            _ => SegmentRule::Hybrid,
+            IntegrationMethod::LinearUpLogDown => SegmentRule::Hybrid,
+            IntegrationMethod::LogDown => SegmentRule::LogDown,
         }
     }
 }
@@ -60,8 +66,7 @@ pub struct AucSensitivity {
 /// Exposure of one segment under `rule`.
 pub fn segment_exposure(rule: SegmentRule, h: f64, c0: f64, c1: f64) -> f64 {
     if uses_log(rule, c0, c1) {
-        let q = c0.ln() - c1.ln();
-        h * (c0 - c1) / q
+        h * (c0 - c1) / log_ratio(c0, c1)
     } else {
         h * (c0 + c1) / 2.0
     }
@@ -70,7 +75,7 @@ pub fn segment_exposure(rule: SegmentRule, h: f64, c0: f64, c1: f64) -> f64 {
 /// `(∂E/∂c0, ∂E/∂c1)` of one segment under `rule`.
 pub fn segment_partials(rule: SegmentRule, h: f64, c0: f64, c1: f64) -> (f64, f64) {
     if uses_log(rule, c0, c1) {
-        let q = c0.ln() - c1.ln();
+        let q = log_ratio(c0, c1);
         (h * g1(q), h * g1(-q))
     } else {
         (h / 2.0, h / 2.0)
@@ -78,7 +83,20 @@ pub fn segment_partials(rule: SegmentRule, h: f64, c0: f64, c1: f64) -> (f64, f6
 }
 
 fn uses_log(rule: SegmentRule, c0: f64, c1: f64) -> bool {
-    rule == SegmentRule::Hybrid && c0 > 0.0 && c1 > 0.0 && c1 < c0
+    c0 > 0.0
+        && c1 > 0.0
+        && match rule {
+            SegmentRule::Linear => false,
+            SegmentRule::Hybrid => c1 < c0,
+            SegmentRule::LogDown => c1 != c0,
+        }
+}
+
+/// `q = ln(c0 / c1)`, accurate for nearly equal endpoints (`c0 - c1` is exact there),
+/// where `ln c0 - ln c1` would lose relative precision on a rising or declining
+/// segment of the pure log-down rule.
+fn log_ratio(c0: f64, c1: f64) -> f64 {
+    ((c0 - c1) / c1).ln_1p()
 }
 
 /// `g1(q) = (e^{-q} - 1 + q) / q²`, with a series near zero where the closed form
@@ -294,6 +312,31 @@ mod tests {
     }
 
     #[test]
+    fn pure_log_down_differs_from_hybrid_only_through_rising_segments() {
+        let engine = TensorEngine::new(NdarrayBackend);
+        let auc = |conc: &[f64], method| {
+            let b = batch(&TIMES, &[conc]);
+            auc_via_kernel(&engine, &b, &policy(method, true))[0]
+        };
+        // Rising segments (0 -> 6 is linear either way, 6 -> 9 is log under LogDown only).
+        let hybrid = auc(&CONC, IntegrationMethod::LinearUpLogDown);
+        let log = auc(&CONC, IntegrationMethod::LogDown);
+        let linear = auc(&CONC, IntegrationMethod::Linear);
+        assert!((log - hybrid).abs() > 1e-3 && (log - linear).abs() > 1e-3);
+        // A strictly declining profile has no rising segment: the two rules coincide.
+        let declining = [9.0, 7.0, 6.0, 4.0, 3.0, 1.5, 0.4];
+        let (h, l) = (
+            auc(&declining, IntegrationMethod::LinearUpLogDown),
+            auc(&declining, IntegrationMethod::LogDown),
+        );
+        assert!((h - l).abs() < 1e-12);
+        // Closed form: one rising segment, E = h (c1 - c0) / ln(c1 / c0).
+        let two = batch(&[0.0, 2.0], &[&[2.0, 8.0]]);
+        let e = auc_via_kernel(&engine, &two, &policy(IntegrationMethod::LogDown, true))[0];
+        assert!((e - 2.0 * 6.0 / 4.0_f64.ln()).abs() < 1e-12);
+    }
+
+    #[test]
     #[allow(clippy::needless_range_loop)]
     fn jacobian_matches_central_finite_differences() {
         let engine = TensorEngine::new(NdarrayBackend);
@@ -339,6 +382,7 @@ mod tests {
             for method in [
                 IntegrationMethod::Linear,
                 IntegrationMethod::LinearUpLogDown,
+                IntegrationMethod::LogDown,
             ] {
                 let mut base = batch(&TIMES, &[&CONC]);
                 base.missing[[0, 4]] = true;

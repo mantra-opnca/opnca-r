@@ -245,6 +245,26 @@ test_that("opnca_bioequivalence auclast equals the opnca() AUClast contrast for 
   expect_equal(linear$gmr, 0.966567, tolerance = 1e-6)
 })
 
+test_that("integration = 'log-down' is a distinct rule from 'linear-up-log-down' (opnca#57)", {
+  d <- be_sample()
+  gmr <- function(rule, engine = "tensor") {
+    as.data.frame(opnca_bioequivalence(
+      d, design = "2x2", metrics = "auclast", integration = rule, engine = engine
+    ))$gmr
+  }
+  # Same value the core CLI reports for the shipped be_2x2_sample.csv.
+  expect_equal(gmr("log-down"), 0.966055, tolerance = 1e-6)
+  expect_equal(gmr("log-down", "reference"), 0.966055, tolerance = 1e-6)
+  expect_gt(abs(gmr("log-down") - gmr("linear-up-log-down")), 1e-5)
+
+  # opnca() itself reports the per-profile AUClast, which differs under the pure rule.
+  d$PID <- paste(d$USUBJID, d$PERIOD, sep = "_P")
+  auclast <- function(rule) {
+    as.data.frame(opnca(d, id = "PID", metrics = "auclast", integration = rule))$value
+  }
+  expect_false(isTRUE(all.equal(auclast("log-down"), auclast("linear-up-log-down"))))
+})
+
 test_that("opnca_bioequivalence cmax ignores the integration rule and engines agree", {
   d <- be_sample()
   cmax <- function(rule) {

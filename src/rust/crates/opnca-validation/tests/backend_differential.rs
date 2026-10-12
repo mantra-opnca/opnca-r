@@ -272,6 +272,14 @@ proptest! {
             prop_assert!(close_enough(pm.aumc_last_hybrid[[p, 0]], blk4.aumc_last_hybrid[[p, 0]], 1e-8));
             prop_assert!(close_enough(pm.aumc_last_hybrid[[p, 0]], blk8.aumc_last_hybrid[[p, 0]], 1e-8));
 
+            prop_assert!(close_enough(pm.auc_last_log[[p, 0]], tm.auc_last_log[[p, 0]], 1e-10));
+            prop_assert!(close_enough(pm.auc_last_log[[p, 0]], blk4.auc_last_log[[p, 0]], 1e-10));
+            prop_assert!(close_enough(pm.auc_last_log[[p, 0]], blk8.auc_last_log[[p, 0]], 1e-10));
+
+            prop_assert!(close_enough(pm.aumc_last_log[[p, 0]], tm.aumc_last_log[[p, 0]], 1e-8));
+            prop_assert!(close_enough(pm.aumc_last_log[[p, 0]], blk4.aumc_last_log[[p, 0]], 1e-8));
+            prop_assert!(close_enough(pm.aumc_last_log[[p, 0]], blk8.aumc_last_log[[p, 0]], 1e-8));
+
             // Compare with Reference Engine
             if let Some(r) = ref_results.get(p) {
                 if let Some(ref_cmax) = r.cmax {
@@ -279,6 +287,9 @@ proptest! {
                 }
                 if let Some(ref_auc_lin) = r.auc_last_linear {
                     prop_assert!(close_enough(pm.auc_last_linear[[p, 0]], ref_auc_lin, 1e-10));
+                }
+                if let Some(ref_auc_log) = r.auc_last_log {
+                    prop_assert!(close_enough(pm.auc_last_log[[p, 0]], ref_auc_log, 1e-10));
                 }
                 if let Some(ref_auc_hyb) = r.auc_last_hybrid {
                     prop_assert!(close_enough(pm.auc_last_hybrid[[p, 0]], ref_auc_hyb, 1e-10));

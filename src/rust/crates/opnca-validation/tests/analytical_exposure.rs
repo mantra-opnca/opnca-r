@@ -183,14 +183,67 @@ fn monoexponential_decline_matches_exact_log_auc_and_aumc_on_both_engines() {
 
     let tensor = TensorEngine::new(NdarrayBackend);
     let out = tensor.compute_exposure_metrics(&b, &policy).unwrap();
-    // `compute_exposure_metrics` always reports the linear-up/log-down variant in
-    // `_hybrid`; a pure decline is declining everywhere, so `_hybrid` uses the log
-    // branch on every segment and matches the `LogDown` closed form exactly.
+    // `compute_exposure_metrics` reports every rule; on a pure decline the pure log-down
+    // rule and linear-up/log-down both take the log branch on every segment, so each
+    // matches the closed form exactly (and `auc_last_for` selects the pure variant).
+    assert!((out.auc_last_log[[0, 0]] - expected_auc).abs() < 1e-9);
+    assert!((out.aumc_last_log[[0, 0]] - expected_aumc).abs() < 1e-9);
     assert!((out.auc_last_hybrid[[0, 0]] - expected_auc).abs() < 1e-9);
     assert!((out.aumc_last_hybrid[[0, 0]] - expected_aumc).abs() < 1e-9);
+    assert_eq!(
+        out.auc_last_for(IntegrationMethod::LogDown)[[0, 0]],
+        out.auc_last_log[[0, 0]]
+    );
 
     let reference = ReferenceEngine::new(ReferenceTerminalMode::RefitEachSuffix);
     let r = reference.compute_exposure_metrics(&b)[0];
+    assert!((r.auc_last_log.unwrap() - expected_auc).abs() < 1e-9);
+    assert!((r.aumc_last_log.unwrap() - expected_aumc).abs() < 1e-9);
     assert!((r.auc_last_hybrid.unwrap() - expected_auc).abs() < 1e-9);
     assert!((r.aumc_last_hybrid.unwrap() - expected_aumc).abs() < 1e-9);
+}
+
+/// Issue #57: the pure `LogDown` rule log-integrates rising segments too, so on a profile
+/// with a rise it differs from both `Linear` and `LinearUpLogDown` (which stays linear
+/// on the rise) — in AUC and AUMC, in both engines. Closed form per exponential
+/// segment from `(t0, c0)` to `(t1, c1)` with `k = ln(c0/c1)/h` (valid for `k < 0`):
+/// `E = (c0 - c1)/k`, `M = (t0 c0 - t1 c1)/k + E/k`.
+#[test]
+fn pure_log_down_integrates_rising_segments_and_differs_from_linear_and_hybrid() {
+    let times = [0.0, 1.0, 3.0];
+    let concentrations = [2.0, 5.0, 4.0];
+    let b = batch(&times, &concentrations);
+
+    let segment = |t0: f64, c0: f64, t1: f64, c1: f64| {
+        let k = (c0 / c1).ln() / (t1 - t0);
+        let e = (c0 - c1) / k;
+        (e, (t0 * c0 - t1 * c1) / k + e / k)
+    };
+    let (e1, m1) = segment(0.0, 2.0, 1.0, 5.0);
+    let (e2, m2) = segment(1.0, 5.0, 3.0, 4.0);
+    let (expected_auc, expected_aumc) = (e1 + e2, m1 + m2);
+
+    let tensor = TensorEngine::new(NdarrayBackend);
+    let out = tensor
+        .compute_exposure_metrics(&b, &linear_policy())
+        .unwrap();
+    assert!((out.auc_last_log[[0, 0]] - expected_auc).abs() < 1e-12);
+    assert!((out.aumc_last_log[[0, 0]] - expected_aumc).abs() < 1e-12);
+    for other in [out.auc_last_linear[[0, 0]], out.auc_last_hybrid[[0, 0]]] {
+        assert!((out.auc_last_log[[0, 0]] - other).abs() > 1e-3);
+    }
+    for other in [out.aumc_last_linear[[0, 0]], out.aumc_last_hybrid[[0, 0]]] {
+        assert!((out.aumc_last_log[[0, 0]] - other).abs() > 1e-3);
+    }
+
+    let reference = ReferenceEngine::new(ReferenceTerminalMode::RefitEachSuffix);
+    let r = reference.compute_exposure_metrics(&b)[0];
+    assert!((r.auc_last_log.unwrap() - expected_auc).abs() < 1e-12);
+    assert!((r.aumc_last_log.unwrap() - expected_aumc).abs() < 1e-12);
+    assert!((r.auc_last_for(IntegrationMethod::LogDown).unwrap() - expected_auc).abs() < 1e-12);
+    assert!(
+        (r.auc_last_for(IntegrationMethod::LinearUpLogDown).unwrap() - out.auc_last_hybrid[[0, 0]])
+            .abs()
+            < 1e-12
+    );
 }

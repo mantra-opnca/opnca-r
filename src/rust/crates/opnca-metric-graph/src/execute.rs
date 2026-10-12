@@ -2,7 +2,7 @@
 
 use ndarray::Array2;
 use opnca_backend_api::FusedNcaKernels;
-use opnca_policy::{ExecutionPlan, ExposureStrategy, IntegrationMethod};
+use opnca_policy::{ExecutionPlan, ExposureStrategy};
 use opnca_reference_engine::ReferenceEngine;
 use opnca_tensor_engine::TensorEngine;
 use opnca_types::{
@@ -236,20 +236,14 @@ where
                 MetricId::AucLast => exposure
                     .as_ref()
                     .map(|e| {
-                        let field = match integration.method {
-                            IntegrationMethod::Linear => &e.auc_last_linear,
-                            _ => &e.auc_last_hybrid,
-                        };
+                        let field = e.auc_last_for(integration.method);
                         ok_or_insufficient(field[[i, 0]])
                     })
                     .unwrap_or_else(unavailable),
                 MetricId::AumcLast => exposure
                     .as_ref()
                     .map(|e| {
-                        let field = match integration.method {
-                            IntegrationMethod::Linear => &e.aumc_last_linear,
-                            _ => &e.aumc_last_hybrid,
-                        };
+                        let field = e.aumc_last_for(integration.method);
                         ok_or_insufficient(field[[i, 0]])
                     })
                     .unwrap_or_else(unavailable),
@@ -549,10 +543,12 @@ pub fn execute_reference_plan(
     let mut out = Vec::with_capacity(n_profiles);
     for i in 0..n_profiles {
         let e = exposure.as_ref().map(|v| &v[i]);
-        let (auc_last, aumc_last) = match (e, integration.method) {
-            (Some(e), IntegrationMethod::Linear) => (e.auc_last_linear, e.aumc_last_linear),
-            (Some(e), _) => (e.auc_last_hybrid, e.aumc_last_hybrid),
-            _ => (None, None),
+        let (auc_last, aumc_last) = match e {
+            Some(e) => (
+                e.auc_last_for(integration.method),
+                e.aumc_last_for(integration.method),
+            ),
+            None => (None, None),
         };
         let t = term.as_ref().and_then(|v| v[i].as_ref());
         let d = dose.as_ref().map(|v| &v[i]);

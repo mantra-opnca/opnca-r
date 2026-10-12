@@ -239,6 +239,8 @@ impl FusedNcaKernels for NdarrayBackend {
         let mut aumc_linear = Array2::<f64>::zeros((n_profiles, 1));
         let mut auc_hybrid = Array2::<f64>::zeros((n_profiles, 1));
         let mut aumc_hybrid = Array2::<f64>::zeros((n_profiles, 1));
+        let mut auc_log = Array2::<f64>::zeros((n_profiles, 1));
+        let mut aumc_log = Array2::<f64>::zeros((n_profiles, 1));
 
         // One backend dispatch over the whole batch, blocked across profiles so time
         // remains the recurrence axis and no profile is dispatched as the scientific
@@ -262,6 +264,8 @@ impl FusedNcaKernels for NdarrayBackend {
             let mut local_aumc_linear = [0.0; PROFILE_LANES];
             let mut local_auc_hybrid = [0.0; PROFILE_LANES];
             let mut local_aumc_hybrid = [0.0; PROFILE_LANES];
+            let mut local_auc_log = [0.0; PROFILE_LANES];
+            let mut local_aumc_log = [0.0; PROFILE_LANES];
             let mut has_segment = [false; PROFILE_LANES];
 
             for sample in 0..n_time {
@@ -314,6 +318,23 @@ impl FusedNcaKernels for NdarrayBackend {
                             local_auc_hybrid[lane] += linear_e;
                             local_aumc_hybrid[lane] += linear_m;
                         }
+
+                        // Pure log-down: any positive, unequal pair is log-integrated,
+                        // rising segments included.
+                        if previous_conc[lane] > 0.0
+                            && current_conc > 0.0
+                            && current_conc != previous_conc[lane]
+                        {
+                            let q = previous_conc[lane].ln() - current_conc.ln();
+                            let (phi1, phi2) = stable_phi1_phi2(q);
+                            let log_e = h * previous_conc[lane] * phi1;
+                            local_auc_log[lane] += log_e;
+                            local_aumc_log[lane] +=
+                                previous_time[lane] * log_e + h * h * previous_conc[lane] * phi2;
+                        } else {
+                            local_auc_log[lane] += linear_e;
+                            local_aumc_log[lane] += linear_m;
+                        }
                         has_segment[lane] = true;
                     }
                     previous_time[lane] = current_time;
@@ -350,6 +371,16 @@ impl FusedNcaKernels for NdarrayBackend {
                 } else {
                     f64::NAN
                 };
+                auc_log[[profile, 0]] = if has_segment[lane] {
+                    local_auc_log[lane]
+                } else {
+                    f64::NAN
+                };
+                aumc_log[[profile, 0]] = if has_segment[lane] {
+                    local_aumc_log[lane]
+                } else {
+                    f64::NAN
+                };
             }
         }
 
@@ -364,6 +395,8 @@ impl FusedNcaKernels for NdarrayBackend {
             aumc_last_linear: aumc_linear,
             auc_last_hybrid: auc_hybrid,
             aumc_last_hybrid: aumc_hybrid,
+            auc_last_log: auc_log,
+            aumc_last_log: aumc_log,
         })
     }
 

@@ -29,7 +29,7 @@ converts a unit on your behalf; you always remain the one calling `opnca()`.
 | `dose` | `DOSE` | `EXDOSE` (unit in `EXDOSU`) | `AMT` (on `EVID==1` rows only) |
 | `route` | `ROUTE` | `EXROUTE` | *(no standard column)* |
 | `nominal_time` | `NOMINAL_TIME` | `PCTPTNUM` | *(no standard column)* |
-| `infusion_duration` | `INF_DUR` | *(no standard column)* | `RATE` |
+| `infusion_duration` | `INF_DUR` | *(no standard column)* | `DUR` (not `RATE`, see below) |
 | `lloq` | `LLOQ` | `PCLLOQ` | *(no standard column)* |
 | `blq` | `BLQ` | *(derive from `PCSTRESC`/`PCSTAT`)* | `BLQ` (non-standard addition) |
 | `missing` | `MISSING` | `PCSTAT` | `MDV` |
@@ -125,7 +125,7 @@ nonmem_report <- check_data_format(nonmem_data)
 nonmem_report
 ```
 
-The report's issues call out two structural gaps this package will not
+The report's issues call out structural gaps this package will not
 paper over for you:
 
 * `AMT` is recorded on the `EVID == 1` dosing-event row only, while `opnca()`
@@ -145,7 +145,20 @@ paper over for you:
   nonmem_data$ROUTE <- "extravascular"
   ```
 
-With those two user-authored fixes in place, the suggested arguments (minus
+* A NONMEM `RATE` column is an infusion *rate* (amount per time), not a duration, so
+  it is never matched to `infusion_duration`; NONMEM's duration data item is `DUR`.
+  If a dataset carries only `RATE`, the report says so, and you derive the duration
+  yourself from the dosing record (`DUR = AMT / RATE` for `RATE > 0`; NM-TRAN's
+  `RATE = -1`/`-2` codes mean the rate or duration is modelled, so there is nothing
+  to derive from them):
+
+  ```{r nonmem-fix-duration, eval = FALSE}
+  dosing <- nonmem_data$EVID == 1 & nonmem_data$RATE > 0
+  nonmem_data$DUR <- NA_real_
+  nonmem_data$DUR[dosing] <- nonmem_data$AMT[dosing] / nonmem_data$RATE[dosing]
+  ```
+
+With those user-authored fixes in place, the suggested arguments (minus
 `dose`/`route`, which now need the new column names spliced in by hand - the
 warning about `route` is expected, since NONMEM has no standard route column)
 work as expected:

@@ -15,7 +15,7 @@
 //! module for the full rationale; not repeated here.
 
 use ndarray::Array2;
-use opnca_policy::{IntegrationMethod, IntegrationPolicy, RoutePolicy, TerminalSelectionPolicy};
+use opnca_policy::{IntegrationPolicy, RoutePolicy, TerminalSelectionPolicy};
 use opnca_types::{BatchInput, Route};
 
 use crate::ReferenceEngine;
@@ -307,10 +307,7 @@ impl ReferenceEngine {
             if dose > 0.0 {
                 out[i].fraction_excreted = Some(amount / dose);
             }
-            let auc_last = match integration.method {
-                IntegrationMethod::Linear => exposure[i].auc_last_linear,
-                _ => exposure[i].auc_last_hybrid,
-            };
+            let auc_last = exposure[i].auc_last_for(integration.method);
             if let Some(auc_last) = auc_last {
                 if auc_last > 0.0 {
                     out[i].renal_clearance = Some(amount / auc_last);
@@ -343,10 +340,7 @@ impl ReferenceEngine {
 
         for (i, e) in exposure.iter().enumerate() {
             let dose = batch.metadata.dose[[i, 0]];
-            let auc_last = match integration.method {
-                IntegrationMethod::Linear => e.auc_last_linear,
-                _ => e.auc_last_hybrid,
-            };
+            let auc_last = e.auc_last_for(integration.method);
             let mut result = DoseNormalizedResult::default();
             if dose > 0.0 {
                 result.cmax_dose_normalized = e.cmax.map(|c| c / dose);
@@ -361,7 +355,9 @@ impl ReferenceEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opnca_policy::{CompatibilityMode, TerminalEstimator, TerminalSelectionPolicy};
+    use opnca_policy::{
+        CompatibilityMode, IntegrationMethod, TerminalEstimator, TerminalSelectionPolicy,
+    };
     use opnca_types::{
         AxisLayout, BatchMetadata, ProfileId, UnitSpecification, UrineCollectionData,
     };

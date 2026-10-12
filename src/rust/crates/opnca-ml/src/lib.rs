@@ -51,8 +51,8 @@ pub use differentiable::{
     end_to_end_auc_sensitivity, evaluate_soft_blq_gate, evaluate_soft_cmax, evaluate_soft_tmax,
     exposure_sensitivity, frozen_suffix_terminal_sensitivity, hybrid_auc_sensitivity,
     hybrid_aumc_sensitivity, linear_auc_sensitivity, linear_aumc_sensitivity,
-    one_compartment_sensitivities, ExposureSensitivity, OneCompParameters, SurrogateEvaluation,
-    SurrogateMetric, TerminalSensitivity,
+    log_down_auc_sensitivity, one_compartment_sensitivities, ExposureSensitivity,
+    OneCompParameters, SurrogateEvaluation, SurrogateMetric, TerminalSensitivity,
 };
 pub use dose_proportionality::{
     compile_dose_proportionality_csr_summary, evaluate_dose_curvature,

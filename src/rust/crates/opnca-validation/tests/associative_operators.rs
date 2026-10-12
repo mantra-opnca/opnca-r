@@ -385,6 +385,8 @@ proptest! {
             prop_assert!((tree_summary.auc_linear - stream_summary.auc_linear).abs() < tol);
             prop_assert!((tree_summary.auc_hybrid - dnc_summary.auc_hybrid).abs() < tol);
             prop_assert!((tree_summary.auc_hybrid - stream_summary.auc_hybrid).abs() < tol);
+            prop_assert!((tree_summary.auc_log - dnc_summary.auc_log).abs() < tol);
+            prop_assert!((tree_summary.auc_log - stream_summary.auc_log).abs() < tol);
 
             // Compare to TensorEngine whenever there are at least two usable
             // points, including barrier/bridging cases — the differential
@@ -396,6 +398,7 @@ proptest! {
                 let t_cmax = tensor_metrics.cmax[[0, 0]];
                 let t_auc_lin = tensor_metrics.auc_last_linear[[0, 0]];
                 let t_auc_hyb = tensor_metrics.auc_last_hybrid[[0, 0]];
+                let t_auc_log = tensor_metrics.auc_last_log[[0, 0]];
 
                 prop_assert!((tree_summary.cmax - t_cmax).abs() < 1e-10);
                 // AUC/AUMC are only comparable as finite values when at least
@@ -408,9 +411,11 @@ proptest! {
                 if tree_summary.has_segment {
                     prop_assert!((tree_summary.auc_linear - t_auc_lin).abs() < tol);
                     prop_assert!((tree_summary.auc_hybrid - t_auc_hyb).abs() < tol);
+                    prop_assert!((tree_summary.auc_log - t_auc_log).abs() < tol);
                 } else {
                     prop_assert!(t_auc_lin.is_nan());
                     prop_assert!(t_auc_hyb.is_nan());
+                    prop_assert!(t_auc_log.is_nan());
                 }
             }
         }
@@ -570,6 +575,16 @@ proptest! {
                 nan_aware_eq(fused.aumc_last_hybrid[[p, 0]], apso.aumc_last_hybrid[[p, 0]]),
                 "aumc_last_hybrid mismatch at profile {p}: fused={} apso={}",
                 fused.aumc_last_hybrid[[p, 0]], apso.aumc_last_hybrid[[p, 0]]
+            );
+            prop_assert!(
+                nan_aware_eq(fused.auc_last_log[[p, 0]], apso.auc_last_log[[p, 0]]),
+                "auc_last_log mismatch at profile {p}: fused={} apso={}",
+                fused.auc_last_log[[p, 0]], apso.auc_last_log[[p, 0]]
+            );
+            prop_assert!(
+                nan_aware_eq(fused.aumc_last_log[[p, 0]], apso.aumc_last_log[[p, 0]]),
+                "aumc_last_log mismatch at profile {p}: fused={} apso={}",
+                fused.aumc_last_log[[p, 0]], apso.aumc_last_log[[p, 0]]
             );
         }
     }

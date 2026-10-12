@@ -76,6 +76,41 @@ test_that("check_data_format detects a NONMEM-style frame and flags structural g
   expect_true(any(grepl("no standard route column", report$issues)))
 })
 
+test_that("NONMEM infusion duration maps to DUR, never to RATE (opnca-r#14)", {
+  with_dur <- nonmem_frame()
+  with_dur$DUR <- c(1, NA)
+  report <- check_data_format(with_dur, standard = "nonmem")
+  row <- report$columns[report$columns$role == "infusion_duration", ]
+  expect_identical(row$found_column, "DUR")
+  expect_true(row$present)
+  # NONMEM has no route column, so suggest_opnca_args() warns about it (expected).
+  suppressWarnings(args <- suggest_opnca_args(report))
+  expect_identical(args$infusion_duration, "DUR")
+  expect_false(any(grepl("RATE", report$issues)))
+
+  # RATE is an amount/time infusion rate, not a duration: it must not be picked up as
+  # one, and the report should say why instead of staying silent.
+  with_rate <- nonmem_frame()
+  with_rate$RATE <- c(50, NA)
+  report <- check_data_format(with_rate, standard = "nonmem")
+  row <- report$columns[report$columns$role == "infusion_duration", ]
+  expect_true(is.na(row$found_column))
+  expect_false(row$present)
+  suppressWarnings(args <- suggest_opnca_args(report))
+  expect_null(args$infusion_duration)
+  expect_true(any(grepl("'RATE' but no 'DUR'.*not a duration", report$issues)))
+  expect_true(any(grepl("AMT / RATE", report$issues)))
+
+  # With both present DUR wins and there is nothing to warn about.
+  both <- with_rate
+  both$DUR <- c(2, NA)
+  report <- check_data_format(both, standard = "nonmem")
+  expect_identical(
+    report$columns$found_column[report$columns$role == "infusion_duration"], "DUR"
+  )
+  expect_false(any(grepl("RATE", report$issues)))
+})
+
 test_that("check_data_format falls back to a role's second candidate column", {
   frame <- data.frame(
     USUBJID = "S1", PCDTC = "2024-01-01T08:00", PCSTRESN = 1.2,

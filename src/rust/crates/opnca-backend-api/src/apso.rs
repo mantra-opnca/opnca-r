@@ -85,6 +85,11 @@ pub struct ApsoExposureSummary {
     pub auc_hybrid: f64,
     /// Linear-up / log-down trapezoidal AUMC.
     pub aumc_hybrid: f64,
+    /// Pure log-down trapezoidal AUC (log wherever both endpoints are positive and
+    /// differ, rising segments included; linear otherwise).
+    pub auc_log: f64,
+    /// Pure log-down trapezoidal AUMC.
+    pub aumc_log: f64,
     /// Number of usable observations.
     pub count_usable: usize,
     /// Total number of observations (usable, missing, and excluded).
@@ -128,6 +133,8 @@ impl ApsoExposureSummary {
             aumc_linear: 0.0,
             auc_hybrid: 0.0,
             aumc_hybrid: 0.0,
+            auc_log: 0.0,
+            aumc_log: 0.0,
             count_usable: 0,
             count_total: 0,
         }
@@ -141,10 +148,10 @@ impl ApsoExposureSummary {
         t2: f64,
         c2: f64,
         aumc_linear_rule: AumcLinearRule,
-    ) -> (f64, f64, f64, f64) {
+    ) -> (f64, f64, f64, f64, f64, f64) {
         let dt = t2 - t1;
         if dt <= 0.0 {
-            return (0.0, 0.0, 0.0, 0.0);
+            return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         }
 
         // Linear trapezoidal AUC; linear-segment AUMC per the configured rule.
@@ -167,7 +174,18 @@ impl ApsoExposureSummary {
             (auc_lin, aumc_lin)
         };
 
-        (auc_lin, aumc_lin, auc_hyb, aumc_hyb)
+        // Pure log-down: the same log segment, but also on rising segments.
+        let (auc_pure, aumc_pure) = if c1 > 0.0 && c2 > 0.0 && c1 != c2 {
+            let q = (c1 / c2).ln();
+            let (phi1, phi2) = stable_phi1_phi2_internal(q);
+            let auc_log = c1 * dt * phi1;
+            let aumc_log = t1 * auc_log + c1 * dt * dt * phi2;
+            (auc_log, aumc_log)
+        } else {
+            (auc_lin, aumc_lin)
+        };
+
+        (auc_lin, aumc_lin, auc_hyb, aumc_hyb, auc_pure, aumc_pure)
     }
 }
 
@@ -201,6 +219,8 @@ impl OrderedSummary for ApsoExposureSummary {
                 aumc_linear: 0.0,
                 auc_hybrid: 0.0,
                 aumc_hybrid: 0.0,
+                auc_log: 0.0,
+                aumc_log: 0.0,
                 count_usable: 0,
                 count_total: 1,
             }
@@ -223,6 +243,8 @@ impl OrderedSummary for ApsoExposureSummary {
                 aumc_linear: 0.0,
                 auc_hybrid: 0.0,
                 aumc_hybrid: 0.0,
+                auc_log: 0.0,
+                aumc_log: 0.0,
                 count_usable: 1,
                 count_total: 1,
             }
@@ -261,6 +283,8 @@ impl OrderedSummary for ApsoExposureSummary {
                 aumc_linear: 0.0,
                 auc_hybrid: 0.0,
                 aumc_hybrid: 0.0,
+                auc_log: 0.0,
+                aumc_log: 0.0,
                 count_usable: 0,
                 count_total,
             };
@@ -285,6 +309,8 @@ impl OrderedSummary for ApsoExposureSummary {
                 aumc_linear: other.aumc_linear,
                 auc_hybrid: other.auc_hybrid,
                 aumc_hybrid: other.aumc_hybrid,
+                auc_log: other.auc_log,
+                aumc_log: other.aumc_log,
                 count_usable: other.count_usable,
                 count_total,
             };
@@ -309,6 +335,8 @@ impl OrderedSummary for ApsoExposureSummary {
                 aumc_linear: self.aumc_linear,
                 auc_hybrid: self.auc_hybrid,
                 aumc_hybrid: self.aumc_hybrid,
+                auc_log: self.auc_log,
+                aumc_log: self.aumc_log,
                 count_usable: self.count_usable,
                 count_total,
             };
@@ -350,8 +378,8 @@ impl OrderedSummary for ApsoExposureSummary {
         // cells that must never bridge. The only policy field this impl reads
         // is `aumc_linear_rule`, which `calculate_bridge` needs to form the
         // linear-segment first moment the same way the fused kernel does;
-        // `method` is still ignored (both linear and hybrid variants are always
-        // computed, matching `compute_exposure_metrics`'s own convention).
+        // `method` is still ignored (the linear, hybrid and pure-log variants are
+        // always computed, matching `compute_exposure_metrics`'s own convention).
         let can_bridge = !(self.trailing_barrier || other.leading_barrier);
         // `has_segment` mirrors the production fused kernel's own sticky
         // per-lane flag: it becomes true the first time two usable-bearing
@@ -360,7 +388,7 @@ impl OrderedSummary for ApsoExposureSummary {
         // profile with usable points that never once connect (every gap
         // barrier-blocked) has no defined AUC/AUMC segment at all.
         let has_segment = self.has_segment || other.has_segment || can_bridge;
-        let (b_lin_auc, b_lin_aumc, b_hyb_auc, b_hyb_aumc) = if can_bridge {
+        let (b_lin_auc, b_lin_aumc, b_hyb_auc, b_hyb_aumc, b_log_auc, b_log_aumc) = if can_bridge {
             Self::calculate_bridge(
                 self.last_time,
                 self.last_conc,
@@ -369,7 +397,7 @@ impl OrderedSummary for ApsoExposureSummary {
                 policy.aumc_linear_rule,
             )
         } else {
-            (0.0, 0.0, 0.0, 0.0)
+            (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
         };
 
         Self {
@@ -390,6 +418,8 @@ impl OrderedSummary for ApsoExposureSummary {
             aumc_linear: self.aumc_linear + other.aumc_linear + b_lin_aumc,
             auc_hybrid: self.auc_hybrid + other.auc_hybrid + b_hyb_auc,
             aumc_hybrid: self.aumc_hybrid + other.aumc_hybrid + b_hyb_aumc,
+            auc_log: self.auc_log + other.auc_log + b_log_auc,
+            aumc_log: self.aumc_log + other.aumc_log + b_log_aumc,
             count_usable,
             count_total,
         }
@@ -463,6 +493,32 @@ mod tests {
         let q = (10.0_f64 / 4.0).ln();
         let expected_auc_log = (10.0 - 4.0) / (q / 2.0);
         assert!((merged.auc_hybrid - expected_auc_log).abs() < 1e-12);
+    }
+
+    #[test]
+    fn pure_log_bridge_integrates_a_rising_segment_that_hybrid_keeps_linear() {
+        let policy = IntegrationPolicy::default();
+        let p1 = ApsoExposureSummary::lift(&ApsoObservation::new(0.0, 2.0, true, false));
+        let p2 = ApsoExposureSummary::lift(&ApsoObservation::new(2.0, 8.0, true, false));
+        let merged = p1.merge_ordered(&p2, &policy);
+
+        // Rising: hybrid stays linear, pure log-down is log-integrated:
+        // E = h (c2 - c1) / ln(c2 / c1) = 2 * 6 / ln 4.
+        assert!((merged.auc_hybrid - merged.auc_linear).abs() < 1e-12);
+        let expected = 2.0 * 6.0 / 4.0_f64.ln();
+        assert!((merged.auc_log - expected).abs() < 1e-12);
+        assert!((merged.auc_log - merged.auc_linear).abs() > 1e-3);
+        // AUMC of the exponential segment: (t0 c0 - t1 c1)/k + E/k with k = ln(c0/c1)/h.
+        let k = (2.0_f64 / 8.0).ln() / 2.0;
+        let expected_aumc = (0.0 * 2.0 - 2.0 * 8.0) / k + expected / k;
+        assert!((merged.aumc_log - expected_aumc).abs() < 1e-12);
+
+        // A declining segment is identical under hybrid and pure log-down.
+        let p3 = ApsoExposureSummary::lift(&ApsoObservation::new(4.0, 3.0, true, false));
+        let declined = merged.merge_ordered(&p3, &policy);
+        let step_hybrid = declined.auc_hybrid - merged.auc_hybrid;
+        let step_log = declined.auc_log - merged.auc_log;
+        assert!((step_hybrid - step_log).abs() < 1e-12);
     }
 
     #[test]
