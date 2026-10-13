@@ -1,6 +1,6 @@
 # opnca
 
-# opnca 0.2.4
+# opnca (development version)
 
 ## IV bolus without a dose-time sample (core opnca#58, opnca-r#15)
 
@@ -21,6 +21,8 @@
   `leading_area_missing`. `cmax`, `tmax`, `clast` and the terminal fit never use the
   extrapolated `C0`.
 * The crates are re-synced to the core with this change.
+
+# opnca 0.2.4
 
 ## `integration = "log-down"` is now a distinct rule (core opnca#57)
 
