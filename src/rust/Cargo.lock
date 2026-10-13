@@ -440,6 +440,7 @@ dependencies = [
  "ndarray 0.17.2",
  "opnca-backend-api",
  "opnca-backend-ndarray",
+ "opnca-io",
  "opnca-policy",
  "opnca-types",
  "proptest",

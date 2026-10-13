@@ -13,4 +13,5 @@ ndarray.workspace = true
 
 [dev-dependencies]
 opnca-backend-ndarray = { path = "../opnca-backend-ndarray" }
+opnca-io = { path = "../opnca-io" }
 proptest.workspace = true

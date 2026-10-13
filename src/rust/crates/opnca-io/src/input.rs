@@ -1063,6 +1063,105 @@ pub fn synthetic_batch(n_profiles: usize, n_time: usize) -> BatchInput {
     }
 }
 
+/// A deterministic batch of noisy, irregular oral-dose profiles, for benchmarks that
+/// should not run on the noiseless declines of [`synthetic_batch`].
+///
+/// Each of `n_profiles` profiles follows a one-compartment model with first-order
+/// absorption (dose 100; absorption rate 1.5, elimination rate 0.15, volume 50, each
+/// with log-normal variability between profiles of 0.4, 0.4 and 0.25) and a log-normal
+/// error of 0.10. The `n_time` samples span 0 to 24 h at an even nominal spacing, and
+/// every sample after the first has its actual time moved by up to a quarter of that
+/// spacing, so times stay strictly increasing at any `n_time >= 2`. The concentration
+/// at time zero is 0. About 3% of the later samples are marked `missing`, and
+/// post-peak samples below the quantification limit (0.05, carried in `lloq`) are
+/// marked `blq`; neither mask changes the concentration stored in the cell. The result
+/// depends only on the arguments, so repeated runs and different machines agree.
+pub fn realistic_batch(n_profiles: usize, n_time: usize, seed: u64) -> BatchInput {
+    assert!(
+        n_time >= 2,
+        "realistic_batch needs at least two samples per profile"
+    );
+    const DOSE: f64 = 100.0;
+    const LLOQ: f64 = 0.05;
+    const SPAN: f64 = 24.0;
+    const MISSING_PROBABILITY: f64 = 0.03;
+
+    let mut state = (seed ^ 0x517c_c1b7_2722_0a95).max(1);
+    let mut uniform = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state as f64) / (u64::MAX as f64)
+    };
+    // Box-Muller; the first draws of a xorshift stream are discarded below.
+    let normal = |u: &mut dyn FnMut() -> f64| {
+        let u1 = u().max(1e-12);
+        let u2 = u();
+        (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+    };
+    for _ in 0..8 {
+        uniform();
+    }
+
+    let step = SPAN / (n_time - 1) as f64;
+    let mut actual_time = Array2::<f64>::zeros((n_profiles, n_time));
+    let mut concentration = Array2::<f64>::zeros((n_profiles, n_time));
+    let mut blq = Array2::from_elem((n_profiles, n_time), false);
+    let mut missing = Array2::from_elem((n_profiles, n_time), false);
+
+    for i in 0..n_profiles {
+        let mut ka = 1.5 * (0.4 * normal(&mut uniform)).exp();
+        let ke = 0.15 * (0.4 * normal(&mut uniform)).exp();
+        let volume = 50.0 * (0.25 * normal(&mut uniform)).exp();
+        if (ka - ke).abs() < 1e-3 {
+            ka += 0.01;
+        }
+        let t_peak = (ka / ke).ln() / (ka - ke);
+        for j in 0..n_time {
+            if j == 0 {
+                continue;
+            }
+            let time = j as f64 * step + 0.25 * step * (2.0 * uniform() - 1.0);
+            let model =
+                DOSE * ka / (volume * (ka - ke)) * ((-ke * time).exp() - (-ka * time).exp());
+            let value = model * (0.10 * normal(&mut uniform)).exp();
+            actual_time[[i, j]] = time;
+            concentration[[i, j]] = value;
+            missing[[i, j]] = uniform() < MISSING_PROBABILITY;
+            blq[[i, j]] = time > t_peak && value < LLOQ;
+        }
+    }
+
+    BatchInput {
+        concentration,
+        actual_time,
+        nominal_time: None,
+        structural: Array2::from_elem((n_profiles, n_time), false),
+        observed: Array2::from_elem((n_profiles, n_time), true),
+        blq,
+        missing,
+        excluded: Array2::from_elem((n_profiles, n_time), false),
+        lloq: Some(Array2::from_elem((n_profiles, n_time), LLOQ)),
+        layout: AxisLayout::DenseRectangular,
+        metadata: BatchMetadata {
+            profile_ids: (0..n_profiles)
+                .map(|i| ProfileId(format!("P{i}")))
+                .collect(),
+            dose: Array2::from_elem((n_profiles, 1), DOSE),
+            route: vec![Route::Extravascular; n_profiles],
+            infusion_duration: None,
+            interval_bounds: None,
+            urine: None,
+            first_dose_profile_index: None,
+            units: UnitSpecification {
+                concentration: "ng/mL".into(),
+                time: "h".into(),
+                dose: "mg".into(),
+            },
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1245,5 +1344,70 @@ min_points = 3
         assert_eq!(policy.config.replicate_tile_size, 3);
         assert_eq!(policy.config.sensitivity_shifts, vec![-0.5, 0.0, 0.5]);
         assert_eq!(policy.config.optimizer.max_iterations, 88);
+    }
+}
+
+#[cfg(test)]
+mod realistic_batch_tests {
+    use super::realistic_batch;
+
+    #[test]
+    fn is_deterministic_per_seed_and_differs_across_seeds() {
+        let a = realistic_batch(16, 24, 7);
+        let b = realistic_batch(16, 24, 7);
+        let c = realistic_batch(16, 24, 8);
+        assert_eq!(a.concentration, b.concentration);
+        assert_eq!(a.actual_time, b.actual_time);
+        assert_eq!(a.missing, b.missing);
+        assert_ne!(a.concentration, c.concentration);
+    }
+
+    #[test]
+    fn times_start_at_zero_increase_strictly_and_span_a_day() {
+        for &t in &[2usize, 12, 24, 96, 1536] {
+            let batch = realistic_batch(8, t, 1);
+            for p in 0..8 {
+                assert_eq!(batch.actual_time[[p, 0]], 0.0);
+                assert_eq!(batch.concentration[[p, 0]], 0.0);
+                for j in 1..t {
+                    assert!(
+                        batch.actual_time[[p, j]] > batch.actual_time[[p, j - 1]],
+                        "t={t}"
+                    );
+                }
+                let last = batch.actual_time[[p, t - 1]];
+                assert!(
+                    (last - 24.0).abs() <= 0.25 * 24.0 / (t - 1) as f64 + 1e-9,
+                    "t={t}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn profiles_rise_then_fall_and_carry_missing_and_blq_samples() {
+        let batch = realistic_batch(64, 24, 20_261_012);
+        let (n, t) = batch.concentration.dim();
+        let mut rising_then_falling = 0;
+        for p in 0..n {
+            let mut peak = 0;
+            for j in 0..t {
+                if batch.concentration[[p, j]] > batch.concentration[[p, peak]] {
+                    peak = j;
+                }
+            }
+            if peak > 0 && peak < t - 1 {
+                rising_then_falling += 1;
+            }
+            assert!(!batch.missing[[p, 0]] && !batch.blq[[p, 0]]);
+        }
+        assert!(rising_then_falling >= n * 9 / 10, "{rising_then_falling}");
+        let missing = batch.missing.iter().filter(|&&m| m).count() as f64 / (n * (t - 1)) as f64;
+        assert!(
+            (0.01..0.06).contains(&missing),
+            "missing fraction {missing}"
+        );
+        assert!(batch.blq.iter().any(|&b| b), "no BLQ samples");
+        assert!(batch.lloq.is_some());
     }
 }

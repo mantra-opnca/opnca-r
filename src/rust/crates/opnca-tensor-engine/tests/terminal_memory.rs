@@ -2,7 +2,6 @@
 //! selector (spec §3.5, §12.5). This is a separate test binary because a process may
 //! install only one global allocator.
 
-use ndarray::Array2;
 use opnca_backend_ndarray::memory::{self, TrackingAllocator};
 use opnca_backend_ndarray::NdarrayBackend;
 use opnca_policy::{
@@ -10,45 +9,15 @@ use opnca_policy::{
     TerminalSelectionPolicy,
 };
 use opnca_tensor_engine::TensorEngine;
-use opnca_types::{AxisLayout, BatchInput, BatchMetadata, ProfileId, Route, UnitSpecification};
+use opnca_types::BatchInput;
 
 #[global_allocator]
 static ALLOCATOR: TrackingAllocator = TrackingAllocator;
 
+/// The batch of the timing benchmarks (`opnca_io::input::realistic_batch`): noisy oral-dose
+/// profiles over 24 h with missing and below-quantification samples.
 fn batch(n_profiles: usize, n_time: usize) -> BatchInput {
-    let actual_time = Array2::from_shape_fn((n_profiles, n_time), |(_, j)| j as f64);
-    let concentration = Array2::from_shape_fn((n_profiles, n_time), |(i, j)| {
-        let lambda = 0.05 + (i % 11) as f64 * 0.002;
-        (100.0 + (i % 7) as f64) * (-lambda * j as f64).exp()
-    });
-    BatchInput {
-        concentration,
-        actual_time,
-        nominal_time: None,
-        structural: Array2::from_elem((n_profiles, n_time), false),
-        observed: Array2::from_elem((n_profiles, n_time), true),
-        blq: Array2::from_elem((n_profiles, n_time), false),
-        missing: Array2::from_elem((n_profiles, n_time), false),
-        excluded: Array2::from_elem((n_profiles, n_time), false),
-        lloq: None,
-        layout: AxisLayout::DenseRectangular,
-        metadata: BatchMetadata {
-            profile_ids: (0..n_profiles)
-                .map(|i| ProfileId(format!("P{i}")))
-                .collect(),
-            dose: Array2::from_elem((n_profiles, 1), 100.0),
-            route: vec![Route::Extravascular; n_profiles],
-            infusion_duration: None,
-            interval_bounds: None,
-            urine: None,
-            first_dose_profile_index: None,
-            units: UnitSpecification {
-                concentration: "ng/mL".into(),
-                time: "h".into(),
-                dose: "mg".into(),
-            },
-        },
-    }
+    opnca_io::input::realistic_batch(n_profiles, n_time, 20_261_012)
 }
 
 fn integration_policy() -> IntegrationPolicy {
