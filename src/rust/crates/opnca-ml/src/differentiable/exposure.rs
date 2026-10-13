@@ -533,6 +533,7 @@ mod tests {
         };
         let policy = IntegrationPolicy {
             aumc_linear_rule: rule,
+            iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
             ..IntegrationPolicy::default()
         };
         let out = TensorEngine::new(NdarrayBackend)

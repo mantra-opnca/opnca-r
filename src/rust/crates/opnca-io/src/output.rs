@@ -34,6 +34,24 @@ fn status_str(status: ResultStatus) -> &'static str {
     }
 }
 
+/// Profile ids (from `profile_ids`, aligned with `results`) with at least one metric
+/// carrying `LeadingAreaMissing`: IV-bolus profiles without a dose-time sample whose
+/// leading area was not added. Used for the CLI warning.
+pub fn leading_area_missing_profiles(
+    profile_ids: &[String],
+    results: &[Vec<opnca_types::MetricResult>],
+) -> Vec<String> {
+    results
+        .iter()
+        .zip(profile_ids)
+        .filter(|(rows, _)| {
+            rows.iter()
+                .any(|r| r.flags.contains(&QualityFlag::LeadingAreaMissing))
+        })
+        .map(|(_, id)| id.clone())
+        .collect()
+}
+
 fn flag_str(flag: QualityFlag) -> &'static str {
     match flag {
         QualityFlag::NonIncreasingActualTime => "non_increasing_actual_time",
@@ -55,6 +73,8 @@ fn flag_str(flag: QualityFlag) -> &'static str {
         QualityFlag::MultipleImputationEstimate => "multiple_imputation_estimate",
         QualityFlag::PartialImputationReplicates => "partial_imputation_replicates",
         QualityFlag::RouteMetricNotIdentifiable => "route_metric_not_identifiable",
+        QualityFlag::C0BackExtrapolated => "c0_back_extrapolated",
+        QualityFlag::LeadingAreaMissing => "leading_area_missing",
         QualityFlag::UrineCollectionIncomplete => "urine_collection_incomplete",
         QualityFlag::PostHocOutlierExclusion => "post_hoc_outlier_exclusion",
         QualityFlag::Type1ErrorUncalibrated => "type1_error_uncalibrated",

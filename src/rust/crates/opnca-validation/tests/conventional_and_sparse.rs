@@ -110,6 +110,7 @@ fn bridge_and_no_bridge_preserve_raw_axis_and_change_only_gap_edges() {
         bridge_missing: true,
         actual_time_required: true,
         aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
+        iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
     };
     let no_bridge = IntegrationPolicy {
         bridge_missing: false,
@@ -211,6 +212,7 @@ fn excluded_interior_cell_bridges_like_missing_and_deleted_row() {
         bridge_missing: true,
         actual_time_required: true,
         aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
+        iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
     };
     let no_bridge = IntegrationPolicy {
         bridge_missing: false,

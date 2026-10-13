@@ -223,6 +223,7 @@ fn test_end_to_end_model_assisted_nca_readout() {
             bridge_missing: false,
             actual_time_required: true,
             aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
+            iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
         },
         terminal: TerminalSelectionPolicy {
             min_points: 3,
@@ -344,6 +345,7 @@ fn test_synthetic_corpus_missing_and_blq_handling() {
             bridge_missing: false,
             actual_time_required: true,
             aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
+            iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
         },
         terminal: TerminalSelectionPolicy {
             min_points: 3,

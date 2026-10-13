@@ -23,8 +23,8 @@
 
 use ndarray::Array2;
 use opnca_backend_api::FusedNcaKernels;
-use opnca_policy::{IntegrationMethod, IntegrationPolicy};
-use opnca_types::BatchInput;
+use opnca_policy::{IntegrationMethod, IntegrationPolicy, IvBolusC0Policy};
+use opnca_types::{BatchInput, Route};
 
 use crate::{barrier_mask, usable_mask, TensorEngine};
 
@@ -80,6 +80,27 @@ pub fn segment_partials(rule: SegmentRule, h: f64, c0: f64, c1: f64) -> (f64, f6
     } else {
         (h / 2.0, h / 2.0)
     }
+}
+
+/// Leading IV-bolus segment `(0, C0) -> (t1, c1)` with `C0 = c1 exp(k t1)`,
+/// `k = ln(c1/c2)/(t2 - t1)` (spec §5.8): its exposure `L` and `(∂L/∂c1, ∂L/∂c2)` through
+/// both the segment endpoint and the back-extrapolated `C0`. `None` when `C0` is not
+/// estimable (`t1 <= 0`, `t2 <= t1`, or not `c1 > c2 > 0`).
+fn leading_segment(
+    rule: SegmentRule,
+    (t1, c1): (f64, f64),
+    (t2, c2): (f64, f64),
+) -> Option<(f64, f64, f64)> {
+    if !(t1 > 0.0 && t2 > t1 && c2 > 0.0 && c1 > c2) {
+        return None;
+    }
+    let d = t2 - t1;
+    let c0 = c1 * ((c1 / c2).ln() / d * t1).exp();
+    let e = segment_exposure(rule, t1, c0, c1);
+    let (de0, de1) = segment_partials(rule, t1, c0, c1);
+    let dc0_dc1 = c0 / c1 + c0 * t1 / (c1 * d);
+    let dc0_dc2 = -c0 * t1 / (c2 * d);
+    Some((e, de0 * dc0_dc1 + de1, de0 * dc0_dc2))
 }
 
 fn uses_log(rule: SegmentRule, c0: f64, c1: f64) -> bool {
@@ -207,6 +228,54 @@ where
             }
         }
 
+        // IV-bolus leading segment (dose time -> first sample), when the production
+        // exposure path adds it: `AUC` gains `L(c1, c2)`, so the first two usable cells
+        // also carry the chain-rule term through the back-extrapolated `C0`, and removing
+        // either of them re-derives `C0` from the remaining first two samples.
+        if integration.iv_bolus_c0 == IvBolusC0Policy::BackExtrapolate {
+            let mut first = vec![[usize::MAX; 3]; n];
+            let mut seen = vec![0usize; n];
+            for t in 0..t_len {
+                for p in 0..n {
+                    if usable[[p, t]] && seen[p] < 3 {
+                        first[p][seen[p]] = t;
+                        seen[p] += 1;
+                    }
+                }
+            }
+            for p in 0..n {
+                if prepared.metadata.route[p] != Route::IntravenousBolus
+                    || seen[p] < 2
+                    || !auc[p].is_finite()
+                {
+                    continue;
+                }
+                let at = |k: usize| (time[[p, first[p][k]]], conc[[p, first[p][k]]]);
+                if at(0).0 <= 0.0 {
+                    continue;
+                }
+                let Some((lead, d1, d2)) = leading_segment(rule, at(0), at(1)) else {
+                    continue;
+                };
+                auc[p] += lead;
+                d_auc_dc[[p, first[p][0]]] += d1;
+                d_auc_dc[[p, first[p][1]]] += d2;
+                // Leading exposure of the profile with the first / second sample removed.
+                let without_first = if seen[p] >= 3 {
+                    leading_segment(rule, at(1), at(2)).map_or(0.0, |l| l.0)
+                } else {
+                    0.0
+                };
+                let without_second = if seen[p] >= 3 {
+                    leading_segment(rule, at(0), at(2)).map_or(0.0, |l| l.0)
+                } else {
+                    0.0
+                };
+                loto_delta[[p, first[p][0]]] += lead - without_first;
+                loto_delta[[p, first[p][1]]] += lead - without_second;
+            }
+        }
+
         Ok(AucSensitivity {
             auc,
             d_auc_dc,
@@ -259,6 +328,7 @@ mod tests {
             bridge_missing,
             actual_time_required: true,
             aumc_linear_rule: AumcLinearRule::default(),
+            iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
         }
     }
 

@@ -619,6 +619,13 @@ pub struct IntegrationSection {
     /// [`opnca_policy::AumcLinearRule`].
     #[serde(default = "default_aumc_linear_rule")]
     pub aumc_linear_rule: String,
+    /// `"back-extrapolate"` (default) or `"none"`; see [`opnca_policy::IvBolusC0Policy`].
+    #[serde(default = "default_iv_bolus_c0")]
+    pub iv_bolus_c0: String,
+}
+
+fn default_iv_bolus_c0() -> String {
+    "back-extrapolate".to_string()
 }
 
 fn default_aumc_linear_rule() -> String {
@@ -817,6 +824,19 @@ pub fn parse_aumc_linear_rule(raw: &str) -> Result<opnca_policy::AumcLinearRule,
     }
 }
 
+pub fn parse_iv_bolus_c0(raw: &str) -> Result<opnca_policy::IvBolusC0Policy, IoError> {
+    match raw {
+        "back-extrapolate" => Ok(opnca_policy::IvBolusC0Policy::BackExtrapolate),
+        "none" => Ok(opnca_policy::IvBolusC0Policy::None),
+        other => Err(IoError::InvalidValue {
+            column: "integration.iv_bolus_c0".into(),
+            row: 0,
+            value: other.into(),
+            reason: "expected back-extrapolate or none".into(),
+        }),
+    }
+}
+
 pub fn parse_compatibility(raw: &str) -> Result<CompatibilityMode, IoError> {
     match raw {
         "pknca" => Ok(CompatibilityMode::Pknca),
@@ -837,6 +857,7 @@ impl IntegrationSection {
             bridge_missing: self.bridge_missing,
             actual_time_required: self.actual_time_required,
             aumc_linear_rule: parse_aumc_linear_rule(&self.aumc_linear_rule)?,
+            iv_bolus_c0: parse_iv_bolus_c0(&self.iv_bolus_c0)?,
         })
     }
 }

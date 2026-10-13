@@ -203,6 +203,14 @@ pub enum QualityFlag {
     MultipleImputationEstimate,
     PartialImputationReplicates,
     RouteMetricNotIdentifiable,
+    /// IV-bolus profile whose first usable sample is after the dose time: the area from
+    /// the dose time to that sample was added using a log-linear back-extrapolated `C0`
+    /// (spec §5.8). The value is an extrapolation, not an observed-only integral.
+    C0BackExtrapolated,
+    /// IV-bolus profile whose first usable sample is after the dose time and whose
+    /// leading area was *not* added (policy `none`, or `C0` not estimable). AUC/AUMC-derived
+    /// metrics omit that area and are biased low (CL/Vz/Vss biased high).
+    LeadingAreaMissing,
     UrineCollectionIncomplete,
     PostHocOutlierExclusion,
     Type1ErrorUncalibrated,
@@ -212,6 +220,16 @@ pub enum QualityFlag {
     MorphologicalInflectionConfirmed,
     MorphologicalVariableLagDetected,
     MorphologicalPlateauDetected,
+}
+
+/// Per-profile outcome of the IV-bolus leading-area (dose time → first sample) rule
+/// (spec §5.8). `NotApplicable` covers every non-IV-bolus profile and every IV-bolus
+/// profile whose first usable sample is at or before the dose time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LeadingAreaStatus {
+    NotApplicable,
+    BackExtrapolated,
+    Missing,
 }
 
 /// Scientific estimand represented by a result row.  This field is deliberately

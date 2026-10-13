@@ -59,6 +59,7 @@ fn log_down_policy_sensitivity_covers_rising_segments_and_differs_from_hybrid() 
         bridge_missing: true,
         actual_time_required: true,
         aumc_linear_rule: AumcLinearRule::default(),
+        iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
     };
     let sens = exposure_sensitivity(&t, &c, &u, &policy(IntegrationMethod::LogDown)).unwrap();
     let hybrid =

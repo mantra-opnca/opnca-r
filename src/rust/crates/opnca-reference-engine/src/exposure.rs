@@ -8,8 +8,10 @@
 //! means, so cross-engine agreement is actually informative.
 
 use ndarray::Array2;
-use opnca_policy::{AumcLinearRule, ExposureSpec, IntegrationMethod, IntegrationPolicy};
-use opnca_types::{BatchInput, MetricId};
+use opnca_policy::{
+    AumcLinearRule, ExposureSpec, IntegrationMethod, IntegrationPolicy, IvBolusC0Policy,
+};
+use opnca_types::{BatchInput, LeadingAreaStatus, MetricId, Route};
 
 use crate::ReferenceEngine;
 
@@ -107,7 +109,7 @@ impl ReferenceEngine {
     /// Compute every Phase 3 exposure/extrema metric for every profile, one profile at
     /// a time (this crate's entire reason to exist per spec §11.5).
     pub fn compute_exposure_metrics(&self, batch: &BatchInput) -> Vec<ExposureMetrics> {
-        self.compute_exposure_metrics_impl(batch, true, AumcLinearRule::default())
+        self.compute_exposure_metrics_with_policy(batch, &IntegrationPolicy::default())
     }
 
     /// Per-profile scalar exposure values (`Cmax`, `Tmax`, `Clast`, `AUClast`) for the raw
@@ -151,15 +153,73 @@ impl ReferenceEngine {
         batch: &BatchInput,
         policy: &IntegrationPolicy,
     ) -> Vec<ExposureMetrics> {
-        self.compute_exposure_metrics_impl(batch, policy.bridge_missing, policy.aumc_linear_rule)
+        self.compute_exposure_metrics_impl(batch, policy)
+    }
+
+    /// IV-bolus leading-area outcome for one profile (spec §5.8): the first two usable
+    /// samples decide whether a dose-time → first-sample gap exists and whether `C0` can
+    /// be back-extrapolated. Returns the status and, when back-extrapolated,
+    /// `(C0, t1, C1)`.
+    fn leading_segment(
+        batch: &BatchInput,
+        i: usize,
+        policy: &IntegrationPolicy,
+    ) -> (LeadingAreaStatus, Option<(f64, f64, f64)>) {
+        if batch.metadata.route[i] != Route::IntravenousBolus {
+            return (LeadingAreaStatus::NotApplicable, None);
+        }
+        let mut samples: Vec<(f64, f64)> = Vec::with_capacity(2);
+        for t in 0..batch.concentration.ncols() {
+            let usable = batch.observed[[i, t]]
+                && !batch.structural[[i, t]]
+                && !batch.blq[[i, t]]
+                && !batch.missing[[i, t]]
+                && !batch.excluded[[i, t]];
+            if usable {
+                samples.push((batch.actual_time[[i, t]], batch.concentration[[i, t]]));
+                if samples.len() == 2 {
+                    break;
+                }
+            }
+        }
+        let Some(&(t1, c1)) = samples.first() else {
+            return (LeadingAreaStatus::NotApplicable, None);
+        };
+        if t1 <= 0.0 {
+            return (LeadingAreaStatus::NotApplicable, None);
+        }
+        if policy.iv_bolus_c0 == IvBolusC0Policy::BackExtrapolate {
+            if let Some(&(t2, c2)) = samples.get(1) {
+                if t2 > t1 && c2 > 0.0 && c1 > c2 && c1.is_finite() {
+                    let slope = (c1.ln() - c2.ln()) / (t2 - t1);
+                    return (
+                        LeadingAreaStatus::BackExtrapolated,
+                        Some((c1 * (slope * t1).exp(), t1, c1)),
+                    );
+                }
+            }
+        }
+        (LeadingAreaStatus::Missing, None)
+    }
+
+    /// Per-profile IV-bolus leading-area outcome (see [`Self::leading_segment`]).
+    pub fn leading_area_status(
+        &self,
+        batch: &BatchInput,
+        policy: &IntegrationPolicy,
+    ) -> Vec<LeadingAreaStatus> {
+        (0..batch.concentration.nrows())
+            .map(|i| Self::leading_segment(batch, i, policy).0)
+            .collect()
     }
 
     fn compute_exposure_metrics_impl(
         &self,
         batch: &BatchInput,
-        bridge_missing: bool,
-        aumc_linear_rule: AumcLinearRule,
+        policy: &IntegrationPolicy,
     ) -> Vec<ExposureMetrics> {
+        let bridge_missing = policy.bridge_missing;
+        let aumc_linear_rule = policy.aumc_linear_rule;
         let (n_profiles, n_time) = batch.concentration.dim();
         let mut results = Vec::with_capacity(n_profiles);
 
@@ -237,6 +297,34 @@ impl ReferenceEngine {
                     has_segment = true;
                 }
                 previous = Some((time, conc));
+            }
+
+            // IV-bolus leading segment (dose time -> first sample); added only where the
+            // profile has an AUC at all.
+            if has_segment {
+                if let (_, Some((lead_c0, lead_t1, lead_c1))) =
+                    Self::leading_segment(batch, i, policy)
+                {
+                    let add = |method, auc: &mut f64, aumc: &mut f64| {
+                        let (e, m) = segment_exposure_and_moment(
+                            0.0,
+                            lead_c0,
+                            lead_t1,
+                            lead_c1,
+                            method,
+                            aumc_linear_rule,
+                        );
+                        *auc += e;
+                        *aumc += m;
+                    };
+                    add(IntegrationMethod::Linear, &mut auc_lin, &mut aumc_lin);
+                    add(
+                        IntegrationMethod::LinearUpLogDown,
+                        &mut auc_hyb,
+                        &mut aumc_hyb,
+                    );
+                    add(IntegrationMethod::LogDown, &mut auc_log, &mut aumc_log);
+                }
             }
 
             results.push(ExposureMetrics {

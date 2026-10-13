@@ -90,6 +90,7 @@ fn chunking_strictly_bounds_peak_heap_allocation() {
         bridge_missing: true,
         actual_time_required: true,
         aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
+        iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
     };
     let terminal = TerminalSelectionPolicy {
         min_points: 3,
@@ -200,6 +201,7 @@ fn tensor_working_memory_scales_proportionally_with_chunk_size() {
         bridge_missing: true,
         actual_time_required: true,
         aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
+        iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
     };
     let terminal = TerminalSelectionPolicy {
         min_points: 3,

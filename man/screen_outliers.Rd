@@ -18,6 +18,7 @@ screen_outliers(
   missing_col = NULL,
   excluded_col = NULL,
   integration = c("linear-up-log-down", "linear", "log-down"),
+  iv_bolus_c0 = c("back-extrapolate", "none"),
   blq_predose = "zero",
   blq_postdose = "exclude",
   blq_terminal = "exclude",
@@ -66,6 +67,10 @@ from the remaining points (an interior exclusion is bridged, as in \code{\link[=
 \code{auclast} values, LOTO swings and impacts, and derivatives), shared with \code{\link[=opnca]{opnca()}}:
 \code{"linear-up-log-down"} (default), \code{"linear"}, or \code{"log-down"}. Releases before
 0.2.4 always used a linear trapezoid here.}
+
+\item{iv_bolus_c0}{IV-bolus profiles with no sample at the dose time:
+\code{"back-extrapolate"} (default) or \code{"none"}, as in \code{\link[=opnca]{opnca()}}; applies to every
+\code{auclast}-based quantity screened here.}
 
 \item{blq_predose, blq_postdose, blq_terminal}{Deterministic BLQ rules applied before
 exposure is computed (Tier 1/2 point rules still screen the raw observations): one

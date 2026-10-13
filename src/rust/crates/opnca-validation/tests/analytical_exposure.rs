@@ -51,12 +51,14 @@ fn linear_policy() -> IntegrationPolicy {
         bridge_missing: true,
         actual_time_required: true,
         aumc_linear_rule: AumcLinearRule::default(),
+        iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
     }
 }
 
 fn linear_policy_with_rule(rule: AumcLinearRule) -> IntegrationPolicy {
     IntegrationPolicy {
         aumc_linear_rule: rule,
+        iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
         ..linear_policy()
     }
 }

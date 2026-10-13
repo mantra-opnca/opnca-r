@@ -302,6 +302,14 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #'   rising ones included; it differs from the default exactly through the rising
 #'   segments, and PKNCA has no equivalent). In 0.2.4 and earlier, `"log-down"` silently
 #'   returned the `"linear-up-log-down"` numbers.
+#' @param iv_bolus_c0 What to do with an IV-bolus profile whose first sample is after
+#'   the dose time (no `t = 0` row); see the "IV bolus without a dose-time sample"
+#'   section. `"back-extrapolate"` (default) adds the area from the dose time to the
+#'   first sample using a log-linear `C0` back-extrapolated from the first two samples
+#'   and flags the affected metrics `c0_back_extrapolated`; `"none"` integrates from the
+#'   first sample only, flags them `leading_area_missing` and warns. Has no effect on
+#'   other routes or on profiles with a sample at time 0. In 0.2.4 and earlier the area
+#'   was silently omitted.
 #' @param aumc_linear_rule Linear-segment AUMC formula: `"trapezoid-on-moment"`
 #'   (default; the trapezoid applied to the sampled `t * C` points, matching Phoenix
 #'   WinNonlin and PKNCA) or `"exact-piecewise-linear"` (the exact integral of
@@ -336,6 +344,24 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #' format conventions" article. [opnca_morphometry()], [screen_outliers()],
 #' [opnca_bioequivalence()], [validate_engines()] and [opnca_fim()] apply the
 #' same rule.
+#'
+#' @section IV bolus without a dose-time sample:
+#' `time` is elapsed time from dosing, so the dose time is `0`. An IV-bolus profile
+#' whose first sample is after `0` has no observed `C0`, and integrating from the
+#' first sample would miss the area before it, so `AUClast`, `AUCinf`, `CL`, `Vz`,
+#' `Vss` and `MRT` would be biased (area low, clearance and volumes high). By
+#' default (`iv_bolus_c0 = "back-extrapolate"`) `C0` is extrapolated log-linearly from
+#' the first two samples (`C1 > C2 > 0`) and the segment from the dose time to the
+#' first sample is added with the profile's own `integration` rule. The metrics that
+#' depend on that area (`auclast`, `aumclast`, `aucinf_*`, `aumcinf_*`,
+#' `pct_auc_extrapolated`, `cl`, `vz`, `vss`, `mrt_*`) carry the flag
+#' `c0_back_extrapolated` in `$results$flags`; `cmax`, `tmax`, `clast` and the terminal
+#' fit never use the extrapolated `C0`. When the area cannot be added (`iv_bolus_c0 =
+#' "none"`, or `C0` is not estimable because the first two samples are not strictly
+#' declining and positive) the values are still returned with `status = "ok"` but are
+#' flagged `leading_area_missing`, and `opnca()` emits a warning naming the affected
+#' profiles. A `0` row in the data avoids the extrapolation. `AUCtau`-family
+#' steady-state metrics are not extended. See spec section 5.8 of the opnca core.
 #'
 #' @section Intended use:
 #' opnca is a research tool, for research use only. It has not been validated for
@@ -387,6 +413,7 @@ opnca <- function(data,
                    reference_terminal = c("rolling", "refit"),
                    integration = c("linear-up-log-down", "linear", "log-down"),
                    aumc_linear_rule = c("trapezoid-on-moment", "exact-piecewise-linear"),
+                   iv_bolus_c0 = c("back-extrapolate", "none"),
                    metrics = c("cmax", "tmax", "auclast", "lambda_z", "half_life"),
                    terminal = terminal_rules(),
                    route_require_identifiable_systemic_volume = TRUE,
@@ -396,6 +423,7 @@ opnca <- function(data,
   reference_terminal <- match.arg(reference_terminal)
   integration <- match.arg(integration)
   aumc_linear_rule <- match.arg(aumc_linear_rule)
+  iv_bolus_c0 <- match.arg(iv_bolus_c0)
   missingness <- match.arg(missingness)
   if (!inherits(model, "opnca_blq_model")) {
     stop("model must be constructed with blq_model()", call. = FALSE)
@@ -446,6 +474,7 @@ opnca <- function(data,
     engine = engine,
     reference_terminal = reference_terminal,
     integration_method = integration,
+    iv_bolus_c0 = iv_bolus_c0,
     aumc_linear_rule = aumc_linear_rule,
     terminal_min_points = terminal$min_points,
     terminal_adjusted_r2_tolerance = terminal$adjusted_r2_tolerance,
@@ -474,6 +503,8 @@ opnca <- function(data,
     chunk_size = chunk_size_val
   )
 
+  .opnca_warn_leading_area(results)
+
   structure(
     list(
       results = results,
@@ -487,6 +518,7 @@ opnca <- function(data,
         model = model, imputation = imputation,
         engine = engine, reference_terminal = reference_terminal,
         integration = integration, aumc_linear_rule = aumc_linear_rule,
+        iv_bolus_c0 = iv_bolus_c0,
         metrics = metrics, terminal = terminal,
         route_require_identifiable_systemic_volume =
           route_require_identifiable_systemic_volume,
@@ -770,6 +802,10 @@ point_outlier_rules <- function(zscore = 3.0,
 #'   the same data and options. Releases before 0.2.4 always used a linear trapezoid for
 #'   `auclast`, ignoring this choice (opnca-r issue 13); `integration = "linear"`
 #'   reproduces them.
+#' @param iv_bolus_c0 IV-bolus profiles with no sample at the dose time:
+#'   `"back-extrapolate"` (default) or `"none"`, as in [opnca()]; the per-profile
+#'   `auclast` used here includes the back-extrapolated dose-time segment by default.
+#'   Releases before 0.2.5 omitted that area.
 #' @param engine Execution engine: `"tensor"` (default) or `"reference"`.
 #' @return An `opnca_be` object. Use `as.data.frame()` or `print()` to inspect.
 #' @examples
@@ -809,11 +845,13 @@ opnca_bioequivalence <- function(data,
                                  blq_terminal = "exclude",
                                  missingness = c("exclude-and-bridge", "exclude-no-bridge"),
                                  integration = c("linear-up-log-down", "linear", "log-down"),
+                                 iv_bolus_c0 = c("back-extrapolate", "none"),
                                  engine = c("tensor", "reference")) {
   design <- match.arg(design)
   engine <- match.arg(engine)
   missingness <- match.arg(missingness)
   integration <- match.arg(integration)
+  iv_bolus_c0 <- match.arg(iv_bolus_c0)
   optional <- .opnca_optional_columns(data, lloq = lloq, blq = blq, missing = missing, excluded = excluded)
 
   seq_vec <- if (is.null(sequence)) NULL else as.character(data[[sequence]])
@@ -845,6 +883,7 @@ opnca_bioequivalence <- function(data,
     blq_terminal = blq_terminal,
     missingness = missingness,
     integration_method = integration,
+    iv_bolus_c0 = iv_bolus_c0,
     periods = pers_raw,
     treatments = as.character(data[[treatment]]),
     sequences = seq_vec,
@@ -942,6 +981,9 @@ print.opnca_be <- function(x, ...) {
 #'   `auclast` values, LOTO swings and impacts, and derivatives), shared with [opnca()]:
 #'   `"linear-up-log-down"` (default), `"linear"`, or `"log-down"`. Releases before
 #'   0.2.4 always used a linear trapezoid here.
+#' @param iv_bolus_c0 IV-bolus profiles with no sample at the dose time:
+#'   `"back-extrapolate"` (default) or `"none"`, as in [opnca()]; applies to every
+#'   `auclast`-based quantity screened here.
 #' @param blq_predose,blq_postdose,blq_terminal Deterministic BLQ rules applied before
 #'   exposure is computed (Tier 1/2 point rules still screen the raw observations): one
 #'   of `"exclude"`, `"zero"`, `"half-lloq"`, or `"lloq-over-sqrt2"`. Defaults match [opnca()].
@@ -983,6 +1025,7 @@ screen_outliers <- function(data,
                             missing_col = NULL,
                             excluded_col = NULL,
                             integration = c("linear-up-log-down", "linear", "log-down"),
+                            iv_bolus_c0 = c("back-extrapolate", "none"),
                             blq_predose = "zero",
                             blq_postdose = "exclude",
                             blq_terminal = "exclude",
@@ -1000,6 +1043,7 @@ screen_outliers <- function(data,
   engine <- match.arg(engine)
   scale <- match.arg(scale)
   integration <- match.arg(integration)
+  iv_bolus_c0 <- match.arg(iv_bolus_c0)
   missingness <- match.arg(missingness)
   if (!inherits(rules, "opnca_outlier_rules")) {
     stop("rules must be constructed with point_outlier_rules()", call. = FALSE)
@@ -1017,6 +1061,7 @@ screen_outliers <- function(data,
     missing = if (is.null(missing_col)) NULL else as.logical(data[[missing_col]]),
     excluded = if (is.null(excluded_col)) NULL else as.logical(data[[excluded_col]]),
     integration_method = integration,
+    iv_bolus_c0 = iv_bolus_c0,
     blq_predose = blq_predose,
     blq_postdose = blq_postdose,
     blq_terminal = blq_terminal,
@@ -2027,3 +2072,28 @@ print.opnca_sampling_design <- function(x, ...) {
 
 
 
+
+# Warn once, naming every profile whose IV-bolus dose-time-to-first-sample area could not be
+# added (flag `leading_area_missing`): their AUC-derived metrics are biased.
+.opnca_warn_leading_area <- function(results) {
+  flags <- results$flags
+  if (is.null(flags)) {
+    return(invisible(NULL))
+  }
+  hit <- grepl("(^|;)leading_area_missing(;|$)", flags)
+  ids <- unique(as.character(results$profile_id[hit]))
+  if (length(ids) > 0L) {
+    shown <- utils::head(ids, 10L)
+    warning(sprintf(
+      paste0(
+        "%d IV-bolus profile(s) have no sample at the dose time and the area from the dose ",
+        "time to the first sample was not added (flag 'leading_area_missing'): AUC-derived ",
+        "metrics are biased low and CL/Vz/Vss high. Affected profile(s): %s%s. Use ",
+        "iv_bolus_c0 = \"back-extrapolate\" or add a time-0 row."
+      ),
+      length(ids), paste(shown, collapse = ", "),
+      if (length(ids) > length(shown)) ", ..." else ""
+    ), call. = FALSE)
+  }
+  invisible(NULL)
+}

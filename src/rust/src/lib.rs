@@ -73,6 +73,10 @@ fn parse_integration(raw: &str) -> extendr_api::Result<IntegrationMethod> {
     input::parse_integration_method(raw).map_err(|e| Error::from(e.to_string()))
 }
 
+fn parse_iv_bolus_c0(raw: &str) -> extendr_api::Result<opnca_policy::IvBolusC0Policy> {
+    input::parse_iv_bolus_c0(raw).map_err(|e| Error::from(e.to_string()))
+}
+
 fn parse_aumc_rule(raw: &str) -> extendr_api::Result<opnca_policy::AumcLinearRule> {
     input::parse_aumc_linear_rule(raw).map_err(|e| Error::from(e.to_string()))
 }
@@ -201,6 +205,7 @@ fn build_raw_columns(
 /// imputation is a model-assisted estimand and is rejected here.
 fn parse_exposure_spec(
     integration_method: &str,
+    iv_bolus_c0: &str,
     blq_predose: &str,
     blq_postdose: &str,
     blq_terminal: &str,
@@ -226,6 +231,7 @@ fn parse_exposure_spec(
     Ok(opnca_policy::ExposureSpec {
         integration: IntegrationPolicy {
             method: parse_integration(integration_method)?,
+            iv_bolus_c0: parse_iv_bolus_c0(iv_bolus_c0)?,
             ..IntegrationPolicy::default()
         },
         blq: BlqPolicy {
@@ -586,6 +592,8 @@ fn flag_token(f: QualityFlag) -> &'static str {
         QualityFlag::MultipleImputationEstimate => "multiple_imputation_estimate",
         QualityFlag::PartialImputationReplicates => "partial_imputation_replicates",
         QualityFlag::RouteMetricNotIdentifiable => "route_metric_not_identifiable",
+        QualityFlag::C0BackExtrapolated => "c0_back_extrapolated",
+        QualityFlag::LeadingAreaMissing => "leading_area_missing",
         QualityFlag::UrineCollectionIncomplete => "urine_collection_incomplete",
         QualityFlag::PostHocOutlierExclusion => "post_hoc_outlier_exclusion",
         QualityFlag::Type1ErrorUncalibrated => "type1_error_uncalibrated",
@@ -630,6 +638,7 @@ fn rust_calculate(
     engine: &str,
     reference_terminal: &str,
     integration_method: &str,
+    iv_bolus_c0: &str,
     aumc_linear_rule: &str,
     terminal_min_points: i32,
     terminal_adjusted_r2_tolerance: f64,
@@ -696,6 +705,7 @@ fn rust_calculate(
         bridge_missing: true,
         actual_time_required: true,
         aumc_linear_rule: parse_aumc_rule(aumc_linear_rule)?,
+        iv_bolus_c0: parse_iv_bolus_c0(iv_bolus_c0)?,
     };
     let terminal = build_terminal_policy(
         terminal_min_points,
@@ -931,6 +941,7 @@ fn rust_validate_engines(
         bridge_missing: true,
         actual_time_required: true,
         aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
+        iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
     };
     let terminal = build_terminal_policy(3, 1e-4, false, true, None, None, None, compatibility)?;
     let route_policy = RoutePolicy {
@@ -1120,6 +1131,7 @@ fn rust_benchmark_opnca(
         bridge_missing: true,
         actual_time_required: true,
         aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
+        iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
     };
     let terminal = TerminalSelectionPolicy {
         min_points: 3,
@@ -1225,6 +1237,7 @@ fn rust_bioequivalence(
     blq_terminal: &str,
     missingness: &str,
     integration_method: &str,
+    iv_bolus_c0: &str,
     periods: Doubles,
     treatments: Strings,
     sequences: Nullable<Strings>,
@@ -1246,6 +1259,7 @@ fn rust_bioequivalence(
 ) -> extendr_api::Result<List> {
     let exposure = parse_exposure_spec(
         integration_method,
+        iv_bolus_c0,
         blq_predose,
         blq_postdose,
         blq_terminal,
@@ -1722,6 +1736,7 @@ fn rust_screen_outliers(
     missing: Nullable<Logicals>,
     excluded: Nullable<Logicals>,
     integration_method: &str,
+    iv_bolus_c0: &str,
     blq_predose: &str,
     blq_postdose: &str,
     blq_terminal: &str,
@@ -1744,6 +1759,7 @@ fn rust_screen_outliers(
 ) -> extendr_api::Result<List> {
     let exposure = parse_exposure_spec(
         integration_method,
+        iv_bolus_c0,
         blq_predose,
         blq_postdose,
         blq_terminal,
@@ -2250,6 +2266,7 @@ fn rust_morphometry(
             bridge_missing: true,
             actual_time_required: true,
             aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
+            iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
         },
         terminal: TerminalSelectionPolicy {
             min_points: 3,

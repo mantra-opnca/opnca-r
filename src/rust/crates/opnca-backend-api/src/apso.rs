@@ -482,6 +482,7 @@ mod tests {
         // AUMC = (2/6) * ((2*0 + 2)*10 + (0 + 2*2)*4) = (1/3) * (20 + 16) = 12
         let exact_policy = IntegrationPolicy {
             aumc_linear_rule: AumcLinearRule::ExactPiecewiseLinear,
+            iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
             ..IntegrationPolicy::default()
         };
         let merged_exact = p1.merge_ordered(&p2, &exact_policy);

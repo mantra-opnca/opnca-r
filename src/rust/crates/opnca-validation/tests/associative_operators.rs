@@ -17,12 +17,19 @@ use opnca_types::{AxisLayout, BatchInput, BatchMetadata, ProfileId, Route, UnitS
 use proptest::prelude::*;
 use proptest::strategy::BoxedStrategy;
 
+/// The associative summaries (`ApsoExposureSummary`, the segment tree and the streaming
+/// accumulator) cover the observed samples only; the IV-bolus dose-time -> first-sample
+/// segment (spec §5.8) is a function of the origin plus the first two samples and is added
+/// by the engines outside the monoid. These comparisons therefore disable it, and the
+/// engine-level fused-vs-APSO agreement with it enabled is tested in
+/// `leading_area_iv_bolus.rs`.
 fn default_policy() -> IntegrationPolicy {
     IntegrationPolicy {
         method: IntegrationMethod::LinearUpLogDown,
         bridge_missing: true,
         actual_time_required: true,
         aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
+        iv_bolus_c0: opnca_policy::IvBolusC0Policy::None,
     }
 }
 
@@ -525,6 +532,7 @@ proptest! {
             bridge_missing,
             actual_time_required: true,
             aumc_linear_rule,
+            iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
         };
         let batch = multi_profile_batch_from_observations(&profiles);
         let tensor = TensorEngine::new(NdarrayBackend);
@@ -642,6 +650,7 @@ fn soft_missing_gap_blocks_bridge_when_bridge_missing_false() {
         bridge_missing: false,
         actual_time_required: true,
         aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
+        iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
     };
     let times = [0.0, 1.0, 2.0];
     let concs = [10.0, 0.0, 6.0];
@@ -759,6 +768,7 @@ fn early_barrier_does_not_suppress_unrelated_later_gap() {
         bridge_missing: false,
         actual_time_required: true,
         aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
+        iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
     };
     let times = [0.0, 1.0, 2.0, 3.0, 4.0];
     let concs = [10.0, 0.0, 8.0, 0.0, 4.0];

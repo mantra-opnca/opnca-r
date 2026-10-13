@@ -71,6 +71,16 @@ for every row). The interactive app shows the
 same rule: the Route column is marked required, and the Data checks report an
 unmapped, blank or unrecognised route as an error that blocks the analysis.
 
+### IV bolus and the time origin
+
+`time` is elapsed from dosing, so the dose time is `0`. For an `iv-bolus` profile with
+no sample at `0`, opnca back-extrapolates `C0` log-linearly from the first two samples
+and adds the area from the dose time to the first sample (`iv_bolus_c0 =
+"back-extrapolate"`, the default), flagging the affected metrics `c0_back_extrapolated`.
+With `iv_bolus_c0 = "none"`, or when `C0` is not estimable, the area is omitted, the
+metrics are flagged `leading_area_missing` and `opnca()` warns naming the profiles. Add a `0` concentration row if you have an observed (or
+BLQ-handled) predose value, or keep the default.
+
 ```{r route-recode}
 adam_route <- c("ORAL", "INTRAVENOUS", "oral")
 recode <- c(ORAL = "extravascular", INTRAVENOUS = "iv-bolus")

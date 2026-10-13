@@ -30,6 +30,7 @@ opnca(
   reference_terminal = c("rolling", "refit"),
   integration = c("linear-up-log-down", "linear", "log-down"),
   aumc_linear_rule = c("trapezoid-on-moment", "exact-piecewise-linear"),
+  iv_bolus_c0 = c("back-extrapolate", "none"),
   metrics = c("cmax", "tmax", "auclast", "lambda_z", "half_life"),
   terminal = terminal_rules(),
   route_require_identifiable_systemic_volume = TRUE,
@@ -104,6 +105,15 @@ WinNonlin and PKNCA) or \code{"exact-piecewise-linear"} (the exact integral of
 \code{t * C(t)} for linearly interpolated \code{C}). Log-integrated segments are unaffected;
 the two rules differ per segment by exactly \code{dt^2 * (C_next - C_prev) / 6}.}
 
+\item{iv_bolus_c0}{What to do with an IV-bolus profile whose first sample is after
+the dose time (no \code{t = 0} row); see the "IV bolus without a dose-time sample"
+section. \code{"back-extrapolate"} (default) adds the area from the dose time to the
+first sample using a log-linear \code{C0} back-extrapolated from the first two samples
+and flags the affected metrics \code{c0_back_extrapolated}; \code{"none"} integrates from the
+first sample only, flags them \code{leading_area_missing} and warns. Has no effect on
+other routes or on profiles with a sample at time 0. In 0.2.4 and earlier the area
+was silently omitted.}
+
 \item{metrics}{Character vector of metric tokens (see \code{opnca_metrics()}).}
 
 \item{terminal}{A \code{\link[=terminal_rules]{terminal_rules()}} object.}
@@ -166,6 +176,25 @@ opnca-native, ADaM and NONMEM column conventions are compared in the "Data
 format conventions" article. \code{\link[=opnca_morphometry]{opnca_morphometry()}}, \code{\link[=screen_outliers]{screen_outliers()}},
 \code{\link[=opnca_bioequivalence]{opnca_bioequivalence()}}, \code{\link[=validate_engines]{validate_engines()}} and \code{\link[=opnca_fim]{opnca_fim()}} apply the
 same rule.
+}
+
+\section{IV bolus without a dose-time sample}{
+
+\code{time} is elapsed time from dosing, so the dose time is \code{0}. An IV-bolus profile
+whose first sample is after \code{0} has no observed \code{C0}, and integrating from the
+first sample would miss the area before it, so \code{AUClast}, \code{AUCinf}, \code{CL}, \code{Vz},
+\code{Vss} and \code{MRT} would be biased (area low, clearance and volumes high). By
+default (\code{iv_bolus_c0 = "back-extrapolate"}) \code{C0} is extrapolated log-linearly from
+the first two samples (\verb{C1 > C2 > 0}) and the segment from the dose time to the
+first sample is added with the profile's own \code{integration} rule. The metrics that
+depend on that area (\code{auclast}, \code{aumclast}, \verb{aucinf_*}, \verb{aumcinf_*},
+\code{pct_auc_extrapolated}, \code{cl}, \code{vz}, \code{vss}, \verb{mrt_*}) carry the flag
+\code{c0_back_extrapolated} in \verb{$results$flags}; \code{cmax}, \code{tmax}, \code{clast} and the terminal
+fit never use the extrapolated \code{C0}. When the area cannot be added (\code{iv_bolus_c0 = "none"}, or \code{C0} is not estimable because the first two samples are not strictly
+declining and positive) the values are still returned with \code{status = "ok"} but are
+flagged \code{leading_area_missing}, and \code{opnca()} emits a warning naming the affected
+profiles. A \code{0} row in the data avoids the extrapolation. \code{AUCtau}-family
+steady-state metrics are not extended. See spec section 5.8 of the opnca core.
 }
 
 \section{Intended use}{

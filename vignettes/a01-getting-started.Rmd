@@ -39,7 +39,7 @@ remapped via the `id`/`time`/`concentration`/`dose`/`route` arguments if your
 data uses different names. All five are required; in particular `ROUTE` must
 hold `iv-bolus`, `iv-infusion` or `extravascular` for every profile (aliases such
 as `iv`, `infusion`, `po` and `oral` also work), because the route decides which
-parameters can be estimated. See the "Route" section of `?opnca`. This package bundles a small single-subject
+parameters can be estimated. See the "Route" section of `?opnca`. Time is elapsed time from dosing, so an `iv-bolus` profile whose first sample is after time 0 has its dose-time-to-first-sample area added from a back-extrapolated `C0` (flagged `c0_back_extrapolated`; see `iv_bolus_c0` and the "IV bolus without a dose-time sample" section of `?opnca`). This package bundles a small single-subject
 extravascular-dosing fixture for the examples below:
 
 ```{r setup}

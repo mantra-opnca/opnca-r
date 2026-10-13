@@ -2,6 +2,26 @@
 
 # opnca 0.2.4
 
+## IV bolus without a dose-time sample (core opnca#58, opnca-r#15)
+
+* **Fix:** an `iv-bolus` profile whose first sample is after the dose time (no `t = 0`
+  row) used to start integration at that sample and return `status = "ok"` with no flag,
+  so `auclast`, `aumclast`, `aucinf_*`, `pct_auc_extrapolated`, `cl`, `vz`, `vss` and
+  `mrt_*` were biased (area low, clearance and volumes high; on base R's `Indometh`,
+  `AUClast` was 18-31% below NonCompart's). The area from the dose time to the first
+  sample is now added by default from a log-linear `C0` back-extrapolated from the first
+  two samples, matching PKNCA run on its own `C0`. **Results change for such profiles;
+  every other profile and route is unchanged.**
+* New argument `iv_bolus_c0 = c("back-extrapolate", "none")` on `opnca()`,
+  `opnca_bioequivalence()` and `screen_outliers()`. `"none"` restores the old numbers,
+  now flagged.
+* `$results$flags` carries the new flags `c0_back_extrapolated` (area added from the
+  extrapolated `C0`) and `leading_area_missing` (area not added: `iv_bolus_c0 = "none"`
+  or `C0` not estimable). `opnca()` warns, naming the profiles, for
+  `leading_area_missing`. `cmax`, `tmax`, `clast` and the terminal fit never use the
+  extrapolated `C0`.
+* The crates are re-synced to the core with this change.
+
 ## `integration = "log-down"` is now a distinct rule (core opnca#57)
 
 * **Fix:** `integration = "log-down"` (in `opnca()`, `opnca_bioequivalence()` and

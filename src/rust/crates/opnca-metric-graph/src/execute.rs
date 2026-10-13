@@ -6,7 +6,8 @@ use opnca_policy::{ExecutionPlan, ExposureStrategy};
 use opnca_reference_engine::ReferenceEngine;
 use opnca_tensor_engine::TensorEngine;
 use opnca_types::{
-    BatchInput, Estimand, MetricId, MetricProvenance, MetricResult, QualityFlag, ResultStatus,
+    BatchInput, Estimand, LeadingAreaStatus, MetricId, MetricProvenance, MetricResult, QualityFlag,
+    ResultStatus,
 };
 
 use crate::error::GraphError;
@@ -19,6 +20,47 @@ fn ok_or_insufficient(value: f64) -> (Option<f64>, ResultStatus, Vec<QualityFlag
         (Some(value), ResultStatus::Ok, Vec::new())
     } else {
         (None, ResultStatus::InsufficientData, Vec::new())
+    }
+}
+
+/// Quality flag for a metric on a profile with an IV-bolus leading-area gap (spec §5.8).
+/// AUC/AUMC-from-the-dose-time metrics carry `C0BackExtrapolated` when the leading area
+/// was added; steady-state `AUCtau`-family metrics integrate through the partial-interval
+/// path, which does not add it, so they are flagged `LeadingAreaMissing` instead.
+fn leading_area_flag(
+    metric: MetricId,
+    status: LeadingAreaStatus,
+    value: Option<f64>,
+) -> Option<QualityFlag> {
+    use MetricId::*;
+    value?;
+    let from_origin = matches!(
+        metric,
+        AucLast
+            | AumcLast
+            | AucInfObs
+            | AucInfPred
+            | PctAucExtrapolated
+            | AumcInfObs
+            | AumcInfPred
+            | Cl
+            | Vz
+            | ClOverF
+            | VzOverF
+            | MrtInf
+            | Vss
+            | MrtSystem
+            | AucLastDoseNormalized
+    );
+    let partial = matches!(metric, AucTau | Cavgss | RaccAuc);
+    match status {
+        LeadingAreaStatus::NotApplicable => None,
+        LeadingAreaStatus::BackExtrapolated if from_origin => Some(QualityFlag::C0BackExtrapolated),
+        LeadingAreaStatus::BackExtrapolated if partial => Some(QualityFlag::LeadingAreaMissing),
+        LeadingAreaStatus::Missing if from_origin || partial => {
+            Some(QualityFlag::LeadingAreaMissing)
+        }
+        _ => None,
     }
 }
 
@@ -117,6 +159,7 @@ where
 
     let n_profiles = batch.concentration.dim().0;
     let plan_hash_str = compute_plan_hash(plan);
+    let leading = engine.leading_area_status(batch, integration);
 
     // Evaluate intermediate stages efficiently according to DAG requirements (Issue #13).
     // Fused exposure computes Cmax, Tmax, Cmin, Tmin, Clast, Tlast, and linear/hybrid AUC/AUMC in a single pass.
@@ -419,6 +462,9 @@ where
             if prepared.provenance[i].unbridged_gaps > 0 {
                 flags.push(QualityFlag::MissingSegmentNotBridged);
             }
+            if let Some(flag) = leading_area_flag(metric, leading[i], value) {
+                flags.push(flag);
+            }
 
             row.push(MetricResult {
                 metric,
@@ -465,6 +511,7 @@ pub fn execute_reference_plan(
 
     let n_profiles = batch.concentration.dim().0;
     let plan_hash_str = compute_plan_hash(plan);
+    let leading = engine.leading_area_status(batch, integration);
 
     let needs_exposure = required.contains(&OperatorNode::Exposure)
         || required.contains(&OperatorNode::Extrema)
@@ -651,6 +698,9 @@ pub fn execute_reference_plan(
             }
             if prepared.provenance[i].unbridged_gaps > 0 {
                 flags.push(QualityFlag::MissingSegmentNotBridged);
+            }
+            if let Some(flag) = leading_area_flag(metric, leading[i], value) {
+                flags.push(flag);
             }
 
             row.push(MetricResult {

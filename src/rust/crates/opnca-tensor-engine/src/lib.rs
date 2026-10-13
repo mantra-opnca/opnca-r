@@ -21,6 +21,7 @@ pub mod conventional;
 pub mod crossover_anova;
 pub mod dose;
 pub mod exposure;
+pub mod leading;
 pub mod outliers;
 pub mod snapshot;
 pub mod sparse;

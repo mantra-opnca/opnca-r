@@ -43,6 +43,23 @@ pub enum AumcLinearRule {
     ExactPiecewiseLinear,
 }
 
+/// How an IV-bolus profile whose first usable sample is after the dose time (no `t = 0`
+/// row) is integrated (spec §5.8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum IvBolusC0Policy {
+    /// Back-extrapolate `C0` log-linearly from the first two usable post-dose samples
+    /// (`C1 > C2 > 0`) and add the area from the dose time to the first sample, using the
+    /// profile's integration method. Flagged `C0BackExtrapolated`. This is the
+    /// WinNonlin / PKNCA / NonCompart convention and the default. When `C0` is not
+    /// estimable the leading area is omitted and the profile is flagged
+    /// `LeadingAreaMissing`.
+    #[default]
+    BackExtrapolate,
+    /// Integrate from the first sample only (the pre-#58 behavior). The profile is
+    /// flagged `LeadingAreaMissing`.
+    None,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntegrationPolicy {
     pub method: IntegrationMethod,
@@ -55,6 +72,10 @@ pub struct IntegrationPolicy {
     /// comparator-convention default.
     #[serde(default)]
     pub aumc_linear_rule: AumcLinearRule,
+    /// Leading-area handling for IV-bolus profiles without a dose-time sample (see
+    /// [`IvBolusC0Policy`]). `#[serde(default)]` for the same reason as above.
+    #[serde(default)]
+    pub iv_bolus_c0: IvBolusC0Policy,
 }
 
 impl Default for IntegrationPolicy {
@@ -64,6 +85,7 @@ impl Default for IntegrationPolicy {
             bridge_missing: true,
             actual_time_required: true,
             aumc_linear_rule: AumcLinearRule::default(),
+            iv_bolus_c0: IvBolusC0Policy::default(),
         }
     }
 }
@@ -355,6 +377,7 @@ mod tests {
                 bridge_missing: true,
                 actual_time_required: true,
                 aumc_linear_rule: AumcLinearRule::default(),
+                iv_bolus_c0: IvBolusC0Policy::default(),
             },
             terminal: TerminalSelectionPolicy {
                 min_points: 3,

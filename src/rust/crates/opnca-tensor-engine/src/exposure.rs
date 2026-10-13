@@ -103,7 +103,7 @@ where
             integration.aumc_linear_rule,
         )?;
 
-        Ok(ExposureMetricsBatch {
+        let mut out = ExposureMetricsBatch {
             cmax: metrics.cmax,
             tmax: metrics.tmax,
             cmin: metrics.cmin,
@@ -116,7 +116,9 @@ where
             aumc_last_hybrid: metrics.aumc_last_hybrid,
             auc_last_log: metrics.auc_last_log,
             aumc_last_log: metrics.aumc_last_log,
-        })
+        };
+        self.add_leading_area(batch, integration, &mut out)?;
+        Ok(out)
     }
 
     /// Per-profile scalar exposure values (`Cmax`, `Tmax`, `Clast`, `AUClast`) for the
@@ -234,7 +236,7 @@ where
             }
         }
 
-        Ok(ExposureMetricsBatch {
+        let mut out = ExposureMetricsBatch {
             cmax,
             tmax,
             cmin,
@@ -247,7 +249,9 @@ where
             aumc_last_hybrid,
             auc_last_log,
             aumc_last_log,
-        })
+        };
+        self.add_leading_area(batch, integration, &mut out)?;
+        Ok(out)
     }
 
     /// Eager operator-graph control retained for causal benchmarks and differential
@@ -328,7 +332,7 @@ where
             requested,
         )?;
 
-        Ok(ExposureMetricsBatch {
+        let mut out = ExposureMetricsBatch {
             cmax,
             tmax,
             cmin,
@@ -341,7 +345,9 @@ where
             aumc_last_hybrid: hybrid.aumc_last.expect("aumc requested"),
             auc_last_log: log.auc_last.expect("auc requested"),
             aumc_last_log: log.aumc_last.expect("aumc requested"),
-        })
+        };
+        self.add_leading_area(batch, integration, &mut out)?;
+        Ok(out)
     }
 
     /// Partial AUC from the profile origin to each requested upper boundary
@@ -560,6 +566,7 @@ mod tests {
             bridge_missing: true,
             actual_time_required: true,
             aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
+            iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
         }
     }
 

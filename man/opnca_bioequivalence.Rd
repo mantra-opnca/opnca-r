@@ -39,6 +39,7 @@ opnca_bioequivalence(
   blq_terminal = "exclude",
   missingness = c("exclude-and-bridge", "exclude-no-bridge"),
   integration = c("linear-up-log-down", "linear", "log-down"),
+  iv_bolus_c0 = c("back-extrapolate", "none"),
   engine = c("tensor", "reference")
 )
 
@@ -126,6 +127,11 @@ equals the treatment contrast of the per-profile \code{AUClast} that \code{\link
 the same data and options. Releases before 0.2.4 always used a linear trapezoid for
 \code{auclast}, ignoring this choice (opnca-r issue 13); \code{integration = "linear"}
 reproduces them.}
+
+\item{iv_bolus_c0}{IV-bolus profiles with no sample at the dose time:
+\code{"back-extrapolate"} (default) or \code{"none"}, as in \code{\link[=opnca]{opnca()}}; the per-profile
+\code{auclast} used here includes the back-extrapolated dose-time segment by default.
+Releases before 0.2.5 omitted that area.}
 
 \item{engine}{Execution engine: \code{"tensor"} (default) or \code{"reference"}.}
 
