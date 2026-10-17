@@ -1,6 +1,6 @@
 # opnca
 
-# opnca (development version)
+# opnca 0.2.4
 
 * Repository, site and issue links point at the `mantra-opnca` organization instead of
   the personal `jprybylski` account (`DESCRIPTION`, `_pkgdown.yml`, README, help pages).
@@ -10,8 +10,6 @@
   is retitled "Regulatory research modules".
 * Articles, README and help pages were rewritten to the maintainers' documentation
   style; the unqualified speed statement in the README was removed.
-
-# opnca 0.2.4
 
 ## IV bolus without a dose-time sample (core opnca#58, opnca-r#15)
 
