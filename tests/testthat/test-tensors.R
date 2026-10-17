@@ -1,5 +1,5 @@
 # opnca_tensors(): the R surface of the core analysis-tensor snapshot API
-# (jprybylski/opnca#55, jprybylski/opnca-r#11). The tensorization and the BLQ /
+# (mantra-opnca/opnca#55, mantra-opnca/opnca-r#11). The tensorization and the BLQ /
 # missingness policy live in the core; these tests check the contract R exposes.
 
 # Profiles in non-sorted order (Z, A, M) with unsorted rows and uneven lengths:

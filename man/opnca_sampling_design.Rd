@@ -65,7 +65,7 @@ parameter scenarios (e.g. CL/V/ka estimates scaled from preclinical or
 IVIVE data), using projected-gradient-descent on an analytically
 differentiable composite objective. This is a pharmacokinetically
 specialized composition of established ideas (see
-\href{https://jprybylski.github.io/opnca-r/articles/optimal-sampling-design.html}{the optimal sampling design article} / the CLI guide chapter for the
+\href{https://mantra-opnca.github.io/opnca-r/articles/optimal-sampling-design.html}{the optimal sampling design article} / the CLI guide chapter for the
 full comparison to D'Argenio & Katz 1983, Hughes et al. 2019, and
 general-purpose optimal-design software such as PFIM/PopED) -- not a claim
 of general optimal-design novelty.

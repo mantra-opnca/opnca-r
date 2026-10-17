@@ -32,7 +32,7 @@ gaps).
 \description{
 Inspects a data frame's column names, basic types, and any concentration/
 dose unit labels found against opnca's own native convention
-(\code{USUBJID}/\code{ACTUAL_TIME}/\code{CONC}/...; see \href{https://jprybylski.github.io/opnca-r/articles/data-format-conventions.html}{the data format conventions article}
+(\code{USUBJID}/\code{ACTUAL_TIME}/\code{CONC}/...; see \href{https://mantra-opnca.github.io/opnca-r/articles/data-format-conventions.html}{the data format conventions article}
 and the monorepo's \verb{docs/guide/03_data_formats.md}), CDISC ADaM PC/EX, and a
 common NONMEM-style layout - and reports which one the data looks like,
 what's missing or mismatched, and what unit labels (if any) were found.

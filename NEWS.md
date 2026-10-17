@@ -105,7 +105,7 @@
 * The vendored Rust crates now report the upstream opnca version they were
   synced from (0.1.2, not 0.1.0). `src/rust/UPSTREAM` records it, and a CI
   check, a Rust test and an optional pre-commit hook keep the manifests from
-  drifting again (jprybylski/opnca-r#10).
+  drifting again (mantra-opnca/opnca-r#10).
 
 * The administration route is a required column and is now documented as such:
   a "Route" section in `?opnca` (linked from the other functions that take a
@@ -164,7 +164,7 @@
 * Only three articles are built as package vignettes (getting started,
   bioequivalence and outliers, interactive app); the rest are pkgdown articles,
   grouped in the site's Articles menu, with the app tour listed first
-  (jprybylski/opnca-r#7). Help pages now link to those articles by URL.
+  (mantra-opnca/opnca-r#7). Help pages now link to those articles by URL.
 
 ## Engine
 
@@ -173,7 +173,7 @@
   deleted row) under the default `missingness = "exclude-and-bridge"`, so
   AUClast, AUCinf and AUMC no longer lose the area of the adjacent interval;
   `"exclude-no-bridge"` still blocks integration. Previously such an exclusion
-  could roughly halve AUClast (jprybylski/opnca#48). The help for the
+  could roughly halve AUClast (mantra-opnca/opnca#48). The help for the
   `missing`/`excluded` arguments now says how they are treated.
 
 ## Interactive app

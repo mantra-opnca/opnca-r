@@ -1,8 +1,8 @@
 # opnca
 
 <!-- badges: start -->
-[![R-CMD-check](https://github.com/jprybylski/opnca-r/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/jprybylski/opnca-r/actions/workflows/R-CMD-check.yaml)
-[![Codecov test coverage](https://codecov.io/gh/jprybylski/opnca-r/branch/main/graph/badge.svg)](https://codecov.io/gh/jprybylski/opnca-r)
+[![R-CMD-check](https://github.com/mantra-opnca/opnca-r/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/mantra-opnca/opnca-r/actions/workflows/R-CMD-check.yaml)
+[![Codecov test coverage](https://codecov.io/gh/mantra-opnca/opnca-r/branch/main/graph/badge.svg)](https://codecov.io/gh/mantra-opnca/opnca-r)
 <!-- badges: end -->
 
 **opnca** is an R package for non-compartmental analysis (NCA) of
@@ -22,16 +22,16 @@ web app (`opnca_app()`) for exploring a dataset without writing code.
 > responsibility to verify that the results are accurate and suitable for your
 > application before relying on them. The software is provided "as is", without
 > warranty of any kind (see the licence). This applies equally to the command-line
-> interface in the core [opnca](https://github.com/jprybylski/opnca) repository.
+> interface in the core [opnca](https://github.com/mantra-opnca/opnca) repository.
 
 Documentation, a getting-started guide and an article for every module are at
-**<https://jprybylski.github.io/opnca-r/>**.
+**<https://mantra-opnca.github.io/opnca-r/>**.
 
 ## Installation
 
 ```r
 # install.packages("remotes")
-remotes::install_github("jprybylski/opnca-r")
+remotes::install_github("mantra-opnca/opnca-r")
 library(opnca)
 ```
 
@@ -71,7 +71,7 @@ results and export tables, figures and a reproducible R script. Every analysis
 step shows the equivalent R code. Outliers can be excluded by rule or by
 clicking points, and the exclusions carry through to every analysis. The app
 runs locally and needs no internet connection. See the
-[app article](https://jprybylski.github.io/opnca-r/articles/app.html) for a
+[app article](https://mantra-opnca.github.io/opnca-r/articles/app.html) for a
 walk-through with screenshots.
 
 ## Main functions
@@ -89,7 +89,7 @@ walk-through with screenshots.
 | `validate_engines()` | Differential validation of the two calculation engines. |
 | `opnca_app()` | The interactive app. |
 
-The [reference index](https://jprybylski.github.io/opnca-r/reference/) lists every
+The [reference index](https://mantra-opnca.github.io/opnca-r/reference/) lists every
 exported function. The C-QTc, dose-proportionality and metabolite functions are
 experimental research modules and are not part of the production NCA engine; see
 their article for current arguments and limitations.
@@ -97,7 +97,7 @@ their article for current arguments and limitations.
 ## Getting help
 
 Report bugs and request features at
-<https://github.com/jprybylski/opnca-r/issues>.
+<https://github.com/mantra-opnca/opnca-r/issues>.
 
 ## Development
 

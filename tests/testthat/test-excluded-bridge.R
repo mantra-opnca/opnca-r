@@ -1,6 +1,6 @@
 # An interior observation removed through the `excluded` (or `missing`) mask
 # must be bridged exactly like a deleted row under the default policy
-# (jprybylski/opnca#48): before the core fix, `excluded` silently dropped the
+# (mantra-opnca/opnca#48): before the core fix, `excluded` silently dropped the
 # adjacent interval's area from AUClast/AUCinf.
 
 cohort_with_masks <- function() {

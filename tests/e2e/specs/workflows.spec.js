@@ -1050,7 +1050,7 @@ test("morphometry: excluded observations are left out of the reconstruction, sho
 });
 
 test("an excluded interior point is bridged: the Results AUClast equals the deleted-row value, and Morphometry agrees", async ({ page }) => {
-  // jprybylski/opnca#48: the engine used to drop the adjacent interval's area, halving AUClast.
+  // mantra-opnca/opnca#48: the engine used to drop the adjacent interval's area, halving AUClast.
   const monitor = await open(page);
   const auclastOf = async (id) => {
     const col = await page.locator("#rs-params th", { hasText: "AUClast" }).evaluate((th) => th.cellIndex);

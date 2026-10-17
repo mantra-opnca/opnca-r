@@ -41,7 +41,7 @@ jobs:
       - uses: actions/checkout@v6
 
       # Vendored crate versions must match src/rust/UPSTREAM (the opnca Rust
-      # release they were synced from); see jprybylski/opnca-r#10.
+      # release they were synced from); see mantra-opnca/opnca-r#10.
       - name: Check Rust crate versions
         shell: bash
         run: .github/scripts/check-crate-versions.sh
