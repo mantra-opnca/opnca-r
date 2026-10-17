@@ -11,7 +11,7 @@ vignette: >
 knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 ```
 
-> **Research use only.** opnca is a research tool. It has not been validated for
+> Research use only. opnca is a research tool. It has not been validated for
 > clinical, diagnostic, or regulatory use, and its own validation covers a selection
 > of synthetic cases. Verifying that results are accurate and suitable for your
 > application is your responsibility.
@@ -20,13 +20,13 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 
 `opnca` runs pharmacokinetic noncompartmental analysis (NCA) as a single
 batch-level call into a Rust tensor-native engine, rather than an R-side loop
-over one profile at a time. Every exported function in this package sends a
-whole dataset to Rust in one call and gets back a data frame of results;
-nothing here reimplements the scientific calculations in R.
+over one profile at a time. Each exported function sends a whole dataset to the
+Rust engine in one call and receives a data frame of results, and none of the
+scientific calculations is reimplemented in R.
 
-This vignette covers the core calculation workflow: `opnca()`, and the two
-functions that inspect an `opnca()` result, `diagnostics()` and
-`terminal_candidates()`. Other vignettes cover bioequivalence/outliers/BLQ,
+This vignette covers the core calculation workflow, namely `opnca()` and the two
+functions that inspect its result, `diagnostics()` and `terminal_candidates()`.
+Other vignettes cover bioequivalence/outliers/BLQ,
 cohort morphometry, optimal sampling design, the regulatory research modules
 (C-QTc, dose-proportionality, metabolite/unbound), FIM compartmental
 analysis, and validation/benchmarking.
@@ -34,9 +34,9 @@ analysis, and validation/benchmarking.
 ## Input shape
 
 `opnca()` expects one row per observation, with (by default) columns
-`USUBJID`, `ACTUAL_TIME`, `CONC`, `DOSE`, and `ROUTE` — column names can be
-remapped via the `id`/`time`/`concentration`/`dose`/`route` arguments if your
-data uses different names. All five are required; in particular `ROUTE` must
+`USUBJID`, `ACTUAL_TIME`, `CONC`, `DOSE`, and `ROUTE`; column names can be
+remapped via the `id`/`time`/`concentration`/`dose`/`route` arguments if the
+data use different names. All five are required; in particular `ROUTE` must
 hold `iv-bolus`, `iv-infusion` or `extravascular` for every profile (aliases such
 as `iv`, `infusion`, `po` and `oral` also work), because the route decides which
 parameters can be estimated. See the "Route" section of `?opnca`. Time is elapsed time from dosing, so an `iv-bolus` profile whose first sample is after time 0 has its dose-time-to-first-sample area added from a back-extrapolated `C0` (flagged `c0_back_extrapolated`; see `iv_bolus_c0` and the "IV bolus without a dose-time sample" section of `?opnca`). This package bundles a small single-subject
@@ -68,7 +68,7 @@ as.data.frame(fit)
 
 `diagnostics()` re-derives the terminal-phase selection diagnostics (points
 used, slope, adjusted R², percent AUC extrapolated) from the same tensor
-computation that produced `fit` — it does not re-run a separate per-subject
+computation that produced `fit`, and does not re-run a separate per-subject
 algorithm:
 
 ```{r diagnostics}
@@ -77,9 +77,9 @@ diagnostics(fit)
 
 ## Terminal-suffix candidates
 
-`terminal_candidates()` shows every terminal-suffix candidate that was
-evaluated for each profile, not just the one that was ultimately selected —
-useful for understanding *why* a particular terminal window was chosen:
+`terminal_candidates()` shows every terminal-suffix candidate evaluated for
+each profile together with the one that was selected, which helps explain why a
+particular terminal window was chosen:
 
 ```{r terminal-candidates}
 terminal_candidates(fit)

@@ -257,14 +257,14 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 
 #' Run a tensor-native (or reference-engine) NCA calculation
 #'
-#' The exported R function makes **one batch-level Rust call** for the whole dataset
-#' (spec section 11.8, section 13.6) - never an R-side `lapply()` over subjects.
+#' The exported R function makes one batch-level Rust call for the whole dataset
+#' (spec section 11.8, section 13.6) and never an R-side `lapply()` over subjects.
 #'
 #' @param data A data frame with one row per observation.
 #' @param id,time,nominal_time,concentration,dose Column names in `data`
 #'   (strings). `nominal_time` is optional and is retained only for scheduled-occasion
 #'   sparse analyses; ordinary NCA continues to use actual `time`.
-#' @param route **Required.** Name of the column in `data` that holds the
+#' @param route Required. Name of the column in `data` that holds the
 #'   administration route of each profile (default `"ROUTE"`). There is no
 #'   default route and a literal value cannot be passed: add the column first
 #'   (for example `data$ROUTE <- "extravascular"` for an oral-only study). Accepted
@@ -375,7 +375,7 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #' `opnca()` ingests whole batches of concentration-time profiles and executes all
 #' NCA operators simultaneously in compiled Rust tensors with zero per-profile R looping.
 #'
-#' **Clinical Trial Simulations & Metadata Retention**:
+#' Clinical trial simulations and metadata retention:
 #' When analyzing large-scale simulation panels with multi-column design keys
 #' (e.g. `SIM_ID`, `ARM`, `USUBJID`):
 #' 1. Create a composite unique profile ID: `sim_data$profile_id <- paste(sim_data$SIM_ID, sim_data$USUBJID, sep = "_")`.
@@ -594,7 +594,7 @@ diagnostics.opnca_fit <- function(x) {
 #' Terminal-suffix candidate frontier for an `opnca_fit` (spec section 13.4, section 13.7)
 #'
 #' One batch-level Rust call returning every evaluated terminal-suffix candidate for
-#' every profile (not just the one selected) - sourced from the reference engine's
+#' every profile (not just the one selected), sourced from the reference engine's
 #' rolling-sufficient-statistics enumeration for display, since the tensor engine has
 #' no public per-candidate-frontier type yet (only the final selected result); the
 #' `opnca_fit`'s own `results` always come from the tensor engine unless
@@ -1326,7 +1326,7 @@ print.opnca_morphometry <- function(x, ...) {
 #'   intercept in the prediction (default `FALSE`; `TRUE` is for pre-computed
 #'   delta-delta-QTc data or an active-vs-placebo baseline test).
 #' @param diagnostics Run linearity/hysteresis/baseline-correction diagnostics
-#'   (default `TRUE`; ignored for `mode = "joint"`, whose pooled design isn't
+#'   (default `TRUE`; ignored for `mode = "joint"`, whose pooled design is not
 #'   representable as plain per-observation diagnostics).
 #' @param baseline_qt_ms,baseline_rr_ms Optional baseline QT/RR (or already
 #'   rate-corrected QTc/RR) numeric vectors for the baseline-rate-correction
@@ -1547,8 +1547,8 @@ print.opnca_dose_proportionality <- function(x, ...) {
 #' @param parent_auc,metabolite_auc,parent_cmax,metabolite_cmax,parent_mw,metabolite_mw,parent_dose
 #'   Column names for `mode = "ratio"` (defaults `"PARENT_AUC"`,
 #'   `"METABOLITE_AUC"`, `"PARENT_CMAX"`, `"METABOLITE_CMAX"`, `"PARENT_MW"`,
-#'   `"METABOLITE_MW"`, `"PARENT_DOSE"`; `parent_dose` is optional -- omit it or
-#'   leave the column absent to skip apparent-formation-clearance estimation).
+#'   `"METABOLITE_MW"`, `"PARENT_DOSE"`; `parent_dose` is optional, and omitting it or
+#'   leaving the column absent skips apparent-formation-clearance estimation).
 #' @param mist Also run the ICH M3(R2)/FDA-MIST >10%-of-total-exposure
 #'   disproportionate-metabolite screen, per subject and on cohort mean exposure
 #'   (default `TRUE`).
@@ -1563,7 +1563,7 @@ print.opnca_dose_proportionality <- function(x, ...) {
 #' @param total_auc,total_cmax,fu,fu_cv_percent,fu_n_replicates,dose,vss Column
 #'   names for `mode = "unbound_linear"` (defaults `"TOTAL_AUC"`,
 #'   `"TOTAL_CMAX"`, `"FU"`, `"FU_CV_PERCENT"`, `"FU_N_REPLICATES"`, `"DOSE"`,
-#'   `"VSS"`; `fu_cv_percent`/`fu_n_replicates` are optional -- when both are
+#'   `"VSS"`; `fu_cv_percent`/`fu_n_replicates` are optional; when both are
 #'   present, the unbound-AUC/Cmax 90% CI from `fu` measurement uncertainty is
 #'   also returned).
 #' @param time,total_concentration Column names for `mode =
@@ -1973,7 +1973,7 @@ print.opnca_fim <- function(x, ...) {
 #' specialized composition of established ideas (see
 #' [the optimal sampling design article](https://mantra-opnca.github.io/opnca-r/articles/optimal-sampling-design.html) / the CLI guide chapter for the
 #' full comparison to D'Argenio & Katz 1983, Hughes et al. 2019, and
-#' general-purpose optimal-design software such as PFIM/PopED) -- not a claim
+#' general-purpose optimal-design software such as PFIM/PopED), which makes no claim
 #' of general optimal-design novelty.
 #'
 #' Multiple prior scenarios are optimized jointly: the returned design
@@ -1986,7 +1986,7 @@ print.opnca_fim <- function(x, ...) {
 #'   and optionally `bioavailability` (defaults to 1.0 if the column is
 #'   absent).
 #' @param n_samples Number of sampling times to propose (an explicit
-#'   constraint -- the returned design always has exactly this many points).
+#'   constraint; the returned design always has exactly this many points).
 #' @param min_time,max_time Sampling window bounds (defaults 0/24).
 #' @param min_spacing Minimum allowed spacing between adjacent proposed
 #'   sample times (default 0.25).

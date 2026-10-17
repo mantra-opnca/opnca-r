@@ -5,18 +5,18 @@
 [![Codecov test coverage](https://codecov.io/gh/mantra-opnca/opnca-r/branch/main/graph/badge.svg)](https://codecov.io/gh/mantra-opnca/opnca-r)
 <!-- badges: end -->
 
-**opnca** is an R package for non-compartmental analysis (NCA) of
+opnca is an R package for non-compartmental analysis (NCA) of
 concentration-time data. It calculates exposure and terminal-phase parameters for
 whole datasets at once, with explicit, configurable policies for terminal-phase
 selection, below-quantification-limit (BLQ) values, missing observations and
-excluded points. The numerical work is done by a compiled Rust engine, so large
-batches are fast, and the R functions only prepare the data and shape the results.
+excluded points. The numerical work is done by a compiled Rust engine, and the R
+functions only prepare the data and shape the results.
 
 It also includes bioequivalence summaries, outlier screening, cohort morphometry,
 compartmental model comparison, sampling-design tools, and a point-and-click
 web app (`opnca_app()`) for exploring a dataset without writing code.
 
-> **Research use only.** opnca is a research tool. It has not been validated for
+> Research use only. opnca is a research tool. It has not been validated for
 > clinical, diagnostic, or regulatory use. Its own validation covers a selection of
 > synthetic cases, not any particular dataset or intended use, so it is your
 > responsibility to verify that the results are accurate and suitable for your
@@ -26,7 +26,7 @@ web app (`opnca_app()`) for exploring a dataset without writing code.
 
 Documentation, a [getting-started guide](https://mantra-opnca.github.io/opnca-r/articles/a01-getting-started.html)
 and an [article for every module](https://mantra-opnca.github.io/opnca-r/articles/) are at
-**<https://mantra-opnca.github.io/opnca-r/>**.
+<https://mantra-opnca.github.io/opnca-r/>.
 
 ## Installation
 
@@ -95,7 +95,7 @@ The [reference index](https://mantra-opnca.github.io/opnca-r/reference/) lists e
 exported function. The C-QTc, dose-proportionality and metabolite functions are
 experimental research modules and are not part of the production NCA engine; see
 the [regulatory research modules article](https://mantra-opnca.github.io/opnca-r/articles/regulatory-research-modules.html)
-for current arguments and limitations.
+for arguments and limitations.
 
 ## Getting help
 

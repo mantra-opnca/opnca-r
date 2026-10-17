@@ -39,7 +39,7 @@ opnca_tensors(
 (strings). \code{nominal_time} is optional and is retained only for scheduled-occasion
 sparse analyses; ordinary NCA continues to use actual \code{time}.}
 
-\item{route}{\strong{Required.} Name of the column in \code{data} that holds the
+\item{route}{Required. Name of the column in \code{data} that holds the
 administration route of each profile (default \code{"ROUTE"}). There is no
 default route and a literal value cannot be passed: add the column first
 (for example \code{data$ROUTE <- "extravascular"} for an oral-only study). Accepted
@@ -99,7 +99,7 @@ re-deriving the alignment, or to hand the same aligned data to NumPy, PyTorch or
 TensorFlow (see \code{\link[=as_numpy]{as_numpy()}}).
 }
 \details{
-The function makes \strong{one batch-level Rust call} into the core's analysis-tensor
+The function makes one batch-level Rust call into the core's analysis-tensor
 snapshot API (schema \code{opnca-analysis-tensors/v1}, the same one behind
 \verb{opnca tensors}); R neither builds the padded tensors nor reimplements the BLQ and
 missingness policies. It computes no NCA metrics.

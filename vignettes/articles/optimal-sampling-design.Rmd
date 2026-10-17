@@ -8,12 +8,12 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 
 `opnca_sampling_design()` proposes a sampling schedule of a fixed number of
 time points that minimizes expected exposure-estimation error, given one or
-more *prior* one-compartment PK parameter scenarios (for example, CL/V/ka
-estimates scaled from preclinical or IVIVE data). It is a pharmacokinetically
-specialized composition of established gradient-based optimal-design ideas
-(see D'Argenio & Katz 1983, Hughes et al. 2019) — not a claim of general
-optimal-design novelty, and it does not replace general-purpose optimal
-design software such as PFIM or PopED for more complex models.
+more prior one-compartment PK parameter scenarios (for example, CL/V/ka
+estimates scaled from preclinical or IVIVE data). Although it builds on
+established gradient-based optimal-design methods (see D'Argenio & Katz 1983,
+Hughes et al. 2019) specialized to pharmacokinetic exposure endpoints, it does
+not replace general-purpose optimal design software such as PFIM or PopED for
+more complex models.
 
 ## Priors
 
@@ -28,10 +28,10 @@ priors <- read.csv(system.file("extdata", "sampling_design_priors.csv", package 
 priors
 ```
 
-Multiple rows are optimized *jointly* — the returned design minimizes the
-mean loss across all scenarios, i.e. a design that's robust to which
-scenario turns out closest to the truth, not one tuned to a single guess or
-a worst-case guarantee.
+Multiple rows are optimized jointly, so the returned design minimizes the mean
+loss across all scenarios. It is therefore expected to perform reasonably
+whichever scenario turns out closest to the truth, although it is neither tuned
+to a single scenario nor a worst-case (minimax) design.
 
 ## Proposing a design
 
@@ -50,10 +50,9 @@ design$diagnostics
 
 ## Weighting the objective
 
-By default the objective only scores AUC-estimation accuracy. `weight_cmax`
-and `weight_terminal` add (respectively) a smooth Cmax/Tmax-capture proxy and
-a terminal-phase sample-spread proxy — both are `0` (disabled) unless
-requested:
+By default the objective scores only AUC-estimation accuracy. `weight_cmax`
+and `weight_terminal` add, respectively, a smooth Cmax/Tmax-capture proxy and a
+terminal-phase sample-spread proxy; both are `0` (disabled) unless requested:
 
 ```{r weighted}
 design_weighted <- opnca_sampling_design(
@@ -63,8 +62,8 @@ design_weighted <- opnca_sampling_design(
 design_weighted$diagnostics[, c("true_cmax", "achieved_cmax_proxy", "terminal_spread")]
 ```
 
-Both proxy terms are documented as smooth *proxies* for their respective
-estimation-quality goals, not a unique or canonical formulation — see
-`docs/guide/17_optimal_sampling_design.md` in the parent `opnca` repository
-for the full derivation and a self-simulation study showing the optimized
-design substantially outperforms naive even spacing on AUC/Cmax recovery.
+Both proxy terms are smooth approximations to their respective
+estimation-quality goals and are not a unique or canonical formulation. The
+full derivation, together with a self-simulation study comparing the optimized
+design with even spacing for AUC and Cmax recovery, is in
+`docs/guide/17_optimal_sampling_design.md` in the parent `opnca` repository.

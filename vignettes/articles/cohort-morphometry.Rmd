@@ -10,9 +10,9 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 Riemannian exposure manifold across a whole study's profiles, samples a
 posterior over plausible dense concentration-time curves via MCMC, and
 reports model-assisted NCA exposure parameters with credible intervals
-alongside the plain observed values — useful when you want a smoothed,
-uncertainty-aware trajectory for each subject rather than a single point
-estimate.
+alongside the plain observed values, which is useful when a smoothed,
+uncertainty-aware trajectory is wanted for each subject rather than a single
+point estimate.
 
 ```{r setup}
 library(opnca)
@@ -21,8 +21,9 @@ cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"
 head(cohort)
 ```
 
-`mcmc_draws` controls the number of posterior shape samples (higher is more
-accurate but slower); this vignette uses a small number to keep it fast:
+`mcmc_draws` controls the number of posterior shape samples (more draws are
+expected to be more accurate but slower); this vignette uses a small number to
+keep the run time short:
 
 ```{r morphometry}
 morph <- opnca_morphometry(cohort, mcmc_draws = 20L, dense_points = 50L)
@@ -39,17 +40,17 @@ credible interval:
 head(as.data.frame(morph), 10)
 ```
 
-Note that route-dependent metrics like `Cl`/`Vz` are correctly reported as
-`NaN` under extravascular dosing, where systemic clearance/volume aren't
-identifiable without an IV reference arm — the same route-identifiability
-rule the core NCA engine applies (see `vignette("a01-getting-started")`).
+Route-dependent metrics such as `Cl` and `Vz` are reported as `NaN` under
+extravascular dosing, since systemic clearance and volume are not identifiable
+without an IV reference arm; the core NCA engine applies the same
+route-identifiability rule (see `vignette("a01-getting-started")`).
 
 ## Attributions: detected morphological features
 
-`morph$attributions` reports per-subject feature detections — Tmax/Cmax
-location, curvature at the peak, transit lag, plateau/spike/secondary-peak
-flags — which drive how strongly the smoothness prior relaxes near each
-subject's own peak:
+`morph$attributions` reports per-subject feature detections (Tmax and Cmax
+location, curvature at the peak, transit lag, and plateau, spike and
+secondary-peak flags), which determine how strongly the smoothness prior relaxes
+near each subject's own peak:
 
 ```{r attributions}
 morph$attributions
@@ -57,12 +58,12 @@ morph$attributions
 
 ## Tuning the smoothness
 
-`base_smoothing_penalty` is the main tuning knob: higher values produce a
-visibly smoother reconstructed curve at the cost of the fit hugging the raw
-observations less tightly. The package's own development notes found a 10x
-multiplier over the default (16.0) a good way to *see* the effect on real
-data without introducing overshoot artifacts — useful context if you find
-the default reconstruction "hugs" the data more than expected:
+`base_smoothing_penalty` is the main tuning parameter. Higher values produce a
+visibly smoother reconstructed curve, at the cost of the fit following the raw
+observations less closely. The package's development notes found that a 10-fold
+multiplier over the default (16.0) made the effect visible on real data without
+introducing overshoot artifacts, which may be useful if the default
+reconstruction follows the data more closely than expected:
 
 ```{r smoother}
 morph_smoother <- opnca_morphometry(cohort, base_smoothing_penalty = 160.0,
@@ -72,6 +73,7 @@ morph_smoother$exposures[morph_smoother$exposures$metric == "AucLast",
 ```
 
 Point-level and exposure-metric coverage from this sampler is uneven across
-noise/curve-complexity regimes — it is not claimed to be uniformly
-well-calibrated. See `docs/guide/13_cohort_morphometry_and_manifolds.md` in
-the parent `opnca` repository for the full calibration study.
+noise and curve-complexity regimes, so it should not be regarded as uniformly
+well calibrated. The full calibration study is in
+`docs/guide/13_cohort_morphometry_and_manifolds.md` in the parent `opnca`
+repository.

@@ -49,7 +49,7 @@ opnca(
 (strings). \code{nominal_time} is optional and is retained only for scheduled-occasion
 sparse analyses; ordinary NCA continues to use actual \code{time}.}
 
-\item{route}{\strong{Required.} Name of the column in \code{data} that holds the
+\item{route}{Required. Name of the column in \code{data} that holds the
 administration route of each profile (default \code{"ROUTE"}). There is no
 default route and a literal value cannot be passed: add the column first
 (for example \code{data$ROUTE <- "extravascular"} for an oral-only study). Accepted
@@ -135,14 +135,14 @@ An \code{opnca_fit} object. Use \code{as.data.frame()}, \code{\link[=diagnostics
 or \code{\link[=terminal_candidates]{terminal_candidates()}} to inspect it.
 }
 \description{
-The exported R function makes \strong{one batch-level Rust call} for the whole dataset
-(spec section 11.8, section 13.6) - never an R-side \code{lapply()} over subjects.
+The exported R function makes one batch-level Rust call for the whole dataset
+(spec section 11.8, section 13.6) and never an R-side \code{lapply()} over subjects.
 }
 \details{
 \code{opnca()} ingests whole batches of concentration-time profiles and executes all
 NCA operators simultaneously in compiled Rust tensors with zero per-profile R looping.
 
-\strong{Clinical Trial Simulations & Metadata Retention}:
+Clinical trial simulations and metadata retention:
 When analyzing large-scale simulation panels with multi-column design keys
 (e.g. \code{SIM_ID}, \code{ARM}, \code{USUBJID}):
 \enumerate{

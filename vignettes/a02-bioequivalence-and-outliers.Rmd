@@ -16,7 +16,7 @@ library(opnca)
 ```
 
 
-> **Research use only.** opnca is a research tool. It has not been validated for
+> Research use only. opnca is a research tool. It has not been validated for
 > clinical, diagnostic, or regulatory use, and its own validation covers a selection
 > of synthetic cases. Verifying that results are accurate and suitable for your
 > application is your responsibility.
@@ -39,16 +39,16 @@ result
 ```
 
 `opnca_bioequivalence()` also reports a conventional difference-from-zero
-("rBA") result alongside the TOST equivalence decision — both are always
-computed from the same fit, never one silently standing in for the other:
+("rBA") result alongside the TOST equivalence decision. Both are computed from
+the same fit, so neither silently stands in for the other:
 
 ```{r be-frame}
 as.data.frame(result)[, c("metric", "gmr", "ci_lower", "ci_upper", "is_be_regulatory",
                            "p_value_difference", "is_significantly_different")]
 ```
 
-Joint bivariate (AUC-and-Cmax-together) TOST, a Studentized wild bootstrap-t,
-and decision-sensitivity leverage are all opt-in:
+Joint bivariate (AUC and Cmax together) TOST, a Studentized wild bootstrap-t,
+and decision-sensitivity leverage are available as options:
 
 ```{r be-joint}
 joint_result <- opnca_bioequivalence(be, design = "2x2", joint = TRUE)
@@ -69,9 +69,9 @@ outliers
 ```
 
 `bias_sensitivity` reports how much each observation moves the reported
-cohort geometric (or arithmetic) mean — unlike bioequivalence's decision
-sensitivity, this needs no crossover design and works on a single-arm
-cohort:
+cohort geometric (or arithmetic) mean. Unlike the decision sensitivity used in
+bioequivalence, it needs no crossover design and therefore applies to a
+single-arm cohort:
 
 ```{r outliers-bias}
 outliers$bias_sensitivity
@@ -80,11 +80,11 @@ outliers$bias_sensitivity
 ## BLQ and multiple-imputation policies
 
 `opnca()` accepts explicit policy objects for below-limit-of-quantification
-handling and missing-data imputation, rather than silently blending
-model-assisted estimates into ordinary observed-only results.
-`blq_model("censored_lognormal")` opts into Phase 8's censored-likelihood
-terminal-phase estimate, always labeled `Estimand = "ModelAssisted"` and
-kept alongside (not instead of) the conventional observed-only row:
+handling and missing-data imputation, so that model-assisted estimates are
+never blended silently into ordinary observed-only results.
+`blq_model("censored_lognormal")` selects the censored-likelihood terminal-phase
+estimate, which is always labeled `Estimand = "ModelAssisted"` and is reported
+alongside the conventional observed-only row (when `include_observed_only = TRUE`):
 
 ```{r blq-model}
 censored <- blq_model("censored_lognormal", include_observed_only = TRUE)

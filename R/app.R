@@ -124,7 +124,7 @@ OpncaAppSession <- R6::R6Class(
 #' binds to loopback only and validates the `Host` header of every request
 #' (DNS-rebinding protection: a malicious page open in another tab cannot
 #' address this server by any hostname other than the exact loopback
-#' authority it's bound to). It is not intended to be reachable from other
+#' authority it is bound to). It is not intended to be reachable from other
 #' machines, and is not meant to be run anywhere a genuinely untrusted
 #' party could reach `127.0.0.1` on the same machine.
 #'
@@ -139,8 +139,8 @@ OpncaAppSession <- R6::R6Class(
 #' @examples
 #' \dontrun{
 #' # With no `data`, the app opens with the bundled theoph_sample.csv demo -
-#' # the same dataset used throughout vignette("a01-getting-started") - so
-#' # there's always something to click through right away:
+#' # the same dataset used throughout vignette("a01-getting-started"), so
+#' # there is always something to click through right away:
 #' session <- opnca_app()
 #' session$url()
 #' stop_opnca_app(session)

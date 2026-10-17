@@ -83,7 +83,7 @@ intercept in the prediction (default \code{FALSE}; \code{TRUE} is for pre-comput
 delta-delta-QTc data or an active-vs-placebo baseline test).}
 
 \item{diagnostics}{Run linearity/hysteresis/baseline-correction diagnostics
-(default \code{TRUE}; ignored for \code{mode = "joint"}, whose pooled design isn't
+(default \code{TRUE}; ignored for \code{mode = "joint"}, whose pooled design is not
 representable as plain per-observation diagnostics).}
 
 \item{baseline_qt_ms, baseline_rr_ms}{Optional baseline QT/RR (or already

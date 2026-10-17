@@ -7,11 +7,11 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 ```
 
 `opnca_fim()` evaluates candidate compartmental PK model structures across an
-information-geometric Riemannian parameter manifold, ranks them via a
+information-geometric Riemannian parameter manifold, ranks them with a
 Geometric Information Criterion (GIC), and performs cohort-level structural
-synthesis plus Cochran's Q / I² inter-individual-variability (IIV) screening
-— with copy-paste-ready initial-estimate export for NONMEM, Monolix, Pumas,
-and nlmixr2.
+synthesis plus Cochran's Q / I² inter-individual-variability (IIV) screening.
+Initial estimates can also be exported as code blocks for NONMEM, Monolix,
+Pumas and nlmixr2.
 
 ```{r setup}
 library(opnca)
@@ -19,9 +19,8 @@ library(opnca)
 
 ## Cohort mode: structural identification and IIV screening
 
-`mode = "cohort"` (the default) screens a whole cohort at once and
-recommends one structure for the group, alongside per-parameter IIV
-screening:
+`mode = "cohort"` (the default) screens a whole cohort at once and recommends
+one structure for the group, together with per-parameter IIV screening:
 
 ```{r fim-cohort}
 cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
@@ -41,8 +40,8 @@ fim_cohort$cohort_parameters
 
 ## Profile mode: one subject at a time
 
-`mode = "profile"` instead ranks candidate structures for a single profile
-(here, the bundled single-subject Theophylline-shaped fixture):
+`mode = "profile"` ranks candidate structures for a single profile (here, the
+bundled single-subject Theophylline-shaped fixture):
 
 ```{r fim-profile}
 theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
@@ -53,8 +52,8 @@ fim_profile
 ## Initial-estimates mode
 
 `mode = "initial_estimates"` anchors a chosen structure to NCA-derived
-starting values via a natural-gradient refinement, useful for seeding an
-NLME tool without hand-deriving starting parameters:
+starting values via a natural-gradient refinement, which can be used to seed an
+NLME tool without deriving starting parameters by hand:
 
 ```{r fim-initial-estimates}
 fim_ie <- opnca_fim(theoph, mode = "initial_estimates",
@@ -64,5 +63,5 @@ fim_ie$refined_parameters
 ```
 
 `export_ie = TRUE` (the default) produces the `nlmixr2`/NONMEM syntax blocks
-shown in the printed output above — set it to `FALSE` to skip generating
-them if you only need the numeric estimates.
+shown in the printed output above. Setting it to `FALSE` skips generating them
+when only the numeric estimates are needed.

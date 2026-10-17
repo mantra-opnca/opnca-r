@@ -55,8 +55,8 @@ per-argument descriptions below and
 
 \item{parent_auc, metabolite_auc, parent_cmax, metabolite_cmax, parent_mw, metabolite_mw, parent_dose}{Column names for \code{mode = "ratio"} (defaults \code{"PARENT_AUC"},
 \code{"METABOLITE_AUC"}, \code{"PARENT_CMAX"}, \code{"METABOLITE_CMAX"}, \code{"PARENT_MW"},
-\code{"METABOLITE_MW"}, \code{"PARENT_DOSE"}; \code{parent_dose} is optional -- omit it or
-leave the column absent to skip apparent-formation-clearance estimation).}
+\code{"METABOLITE_MW"}, \code{"PARENT_DOSE"}; \code{parent_dose} is optional, and omitting it or
+leaving the column absent skips apparent-formation-clearance estimation).}
 
 \item{mist}{Also run the ICH M3(R2)/FDA-MIST >10\%-of-total-exposure
 disproportionate-metabolite screen, per subject and on cohort mean exposure
@@ -76,7 +76,7 @@ which kinetics are classified formation-rate-limited ("flip-flop")
 \item{total_auc, total_cmax, fu, fu_cv_percent, fu_n_replicates, dose, vss}{Column
 names for \code{mode = "unbound_linear"} (defaults \code{"TOTAL_AUC"},
 \code{"TOTAL_CMAX"}, \code{"FU"}, \code{"FU_CV_PERCENT"}, \code{"FU_N_REPLICATES"}, \code{"DOSE"},
-\code{"VSS"}; \code{fu_cv_percent}/\code{fu_n_replicates} are optional -- when both are
+\code{"VSS"}; \code{fu_cv_percent}/\code{fu_n_replicates} are optional; when both are
 present, the unbound-AUC/Cmax 90\% CI from \code{fu} measurement uncertainty is
 also returned).}
 

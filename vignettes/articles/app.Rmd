@@ -6,18 +6,18 @@ title: "A tour of the interactive app"
 knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = FALSE)
 ```
 
-`opnca_app()` is a local workbench for getting from a concentration-time
-dataset to trustworthy NCA results: load and check the data, look at every
-individual profile, choose and inspect the terminal-phase rules that decide
-each half-life, run `opnca()`, and take away both the results and the exact R
-code that produced them. It is a small
-[plumber2](https://plumber2.posit.co) API plus a hand-written HTML/JS front
-end - no Shiny, no build step - and everything, including the plotting library
-and font, ships inside the package, so it works offline. Nothing leaves your
-machine: the server binds to localhost only.
+`opnca_app()` is a local workbench for moving from a concentration-time
+dataset to NCA results that can be checked. The data are loaded and validated,
+every individual profile is inspected, the terminal-phase rules that decide
+each half-life are chosen and examined, `opnca()` is run, and both the results
+and the exact R code that produced them are taken away. The app is a small
+[plumber2](https://plumber2.posit.co) API with a hand-written HTML/JS front
+end, with no Shiny and no build step. Everything, including the plotting
+library and font, ships inside the package, so it works offline, and nothing
+leaves the machine because the server binds to localhost only.
 
-This page follows one analysis from start to finish. See
-`vignette("a09-interactive-app")` for launch options, the HTTP API and the
+This page follows one analysis from start to finish.
+`vignette("a09-interactive-app")` covers launch options, the HTTP API and the
 security model.
 
 ```{r launch}
@@ -29,38 +29,38 @@ session <- opnca_app()   # opens your browser on a free localhost port
 
 ![The Data view: demo dataset cards, a drag-and-drop upload area, a summary of the loaded dataset, the column mapping and a preview of the first rows.](img/data-view-light.png)
 
-The **Data** view is where every session starts. Pick a bundled demo dataset
-or drop in a CSV (parsed by the local R session, capped at 5 MB). Besides the
-single-dose Theophylline and synthetic cohort examples there are two for dose
-work: a synthetic *ascending-dose study* (five dose cohorts, for grouping and
-comparing by dose) and a synthetic *multiple-dose regimen* (a first-dose and a
-steady-state profile per subject, with a 12 h dosing interval). Loading a
-different dataset clears any results from the previous one. Once something is
-loaded you get:
+The **Data** view is where every session starts. A bundled demo dataset can be
+picked, or a CSV dropped in (parsed by the local R session and capped at 5 MB).
+Besides the single-dose Theophylline and synthetic cohort examples, two demos
+are intended for dose work: a synthetic *ascending-dose study* (five dose
+cohorts, for grouping and comparing by dose) and a synthetic *multiple-dose
+regimen* (a first-dose and a steady-state profile per subject, with a 12 h
+dosing interval). Loading a different dataset clears any results from the
+previous one. Once a dataset is loaded, the view provides:
 
-* **A format check.** The summary card reports rows, columns and subjects, and
-  runs `check_data_format()`: which column-naming convention (opnca-native,
-  ADaM PC/EX or NONMEM-style) the data looks like, and any gaps it found,
-  before you spend time on an analysis that can't run.
-* **Data checks** that run as soon as the columns are mapped: numeric times
+* A format check. The summary card reports rows, columns and subjects, and
+  runs `check_data_format()` to identify which column-naming convention
+  (opnca-native, ADaM PC/EX or NONMEM-style) the data resemble, and any gaps
+  it found, before time is spent on an analysis that cannot run.
+* Data checks that run as soon as the columns are mapped: numeric times
   and concentrations, negative or missing values, repeated sample times,
   profiles with too few points to ever give a half-life, missing or
-  inconsistent doses. Findings are graded - a *note* is context, a *check*
+  inconsistent doses. Findings are graded: a *note* is context, a *check*
   means the analysis will run but something may be missing, and an *error*
   means the data cannot be analysed as mapped (a clock time such as `08:30`
   in the time column, a negative concentration). Errors switch the Analyze
   view's *Run analysis* button off until they are fixed.
-* **A column mapping** for subject, time, concentration and route, plus dose
+* A column mapping for subject, time, concentration and route, plus dose
   and an optional *excluded* flag. The route is required: it must name a column
   holding `iv-bolus`, `iv-infusion` or `extravascular` for every profile
   (aliases such as `iv`, `infusion`, `po` and `oral` work; `intravascular` does
   not), and an unmapped or unrecognised route is a data-check error that blocks
   the analysis. Columns are guessed from common names
-  (`USUBJID`, `ACTUAL_TIME`, `CONC`, `DOSE`, ...). Change any of them and the
-  choice is remembered in your browser and applied to every other view - you
-  map the data once, not once per screen.
-* **A preview** of the first rows, sortable by column, so a swapped time and
-  concentration column or a stray header row is obvious immediately.
+  (`USUBJID`, `ACTUAL_TIME`, `CONC`, `DOSE`, ...). Any change is remembered in
+  the browser and applied to every other view, so the data only need to be
+  mapped once.
+* A preview of the first rows, sortable by column, so that a swapped time and
+  concentration column or a stray header row is evident immediately.
 
 ![Data checks on a file whose time column contains clock times: the card turns red, explains the problem, and the analysis is blocked.](img/data-checks-error.png)
 
@@ -69,41 +69,41 @@ loaded you get:
 ![The Profiles view: a strip of every subject with its half-life, the selected subject's concentration-time plot with the terminal regression drawn on it, and the terminal-phase rules alongside.](img/profile-viewer.png)
 
 The half-life in an NCA report is only as good as the terminal phase behind
-it, so the **Profiles** view puts that phase in front of you for each
-subject. A strip across the top shows every profile as a thumbnail with its
-half-life (or a *no terminal* badge where opnca could not find one) - a quick
-way to spot the odd subject out. Below it, the selected profile is plotted with:
+it, so the **Profiles** view shows that phase for each subject. A strip across
+the top shows every profile as a thumbnail with its half-life (or a *no
+terminal* badge where opnca could not find one), which makes the odd subject
+out easy to spot. Below the strip, the selected profile is plotted with:
 
-* the **points in the terminal regression** filled in, and the other
+* the points in the terminal regression filled in, and the other
   observations open;
-* the **regression line** itself, dashed, drawn from the start of the
+* the regression line itself, dashed, drawn from the start of the
   selected window;
 * the numbers behind the half-life: half-life, λz, adjusted R², number of
   points, the window's time range, how many half-lives it spans, and the
   percent of AUC extrapolated (flagged for review when it is high).
 
-Step through subjects with the Prev / Next buttons or the left and right arrow
-keys; **L** toggles a log axis (where a good terminal phase looks like a
-straight line) and **T** hides or shows the regression. *All profiles*
+Subjects are stepped through with the Prev / Next buttons or the left and right
+arrow keys; **L** toggles a log axis (on which a good terminal phase looks like
+a straight line) and **T** hides or shows the regression. *All profiles*
 overlays every subject. Two collapsible panels list the plotted points and
-every **candidate window** opnca considered, with the rule (if any) that
-rejected it, so you can see *why* a particular window won.
+every candidate window opnca considered, with the rule (if any) that
+rejected it, so the reason a particular window was selected can be seen.
 
 ### Tune the rules, see the effect
 
 ![The same profile after raising the minimum number of points to six: a different window is selected, the half-life changes, and the badges across the strip update.](img/profile-viewer-rules.png)
 
-You do not pick terminal points by hand - opnca chooses them by rule, and the
-view shows you what those rules will do. The panel on the right holds the
+Terminal points are not picked by hand; opnca chooses them by rule, and the
+view shows the effect of those rules. The panel on the right holds the
 terminal-phase rules (minimum points, whether to exclude Tmax, the adjusted-R²
 tolerance and optional adjusted-R², half-life-span and percent-AUC
-thresholds, and the selection convention). Change one and the engine is
-re-run for every profile: the plot, the numbers and the strip all update, and
-the line "N of M profiles have a terminal phase under these rules" tells you
-what the rule costs across the cohort. Profiles a rule leaves without a
-terminal phase say which rule rejected their candidate windows.
+thresholds, and the selection convention). Changing one re-runs the engine for
+every profile, so the plot, the numbers and the strip all update, and the line
+"N of M profiles have a terminal phase under these rules" shows what the rule
+costs across the cohort. Profiles that a rule leaves without a terminal phase
+state which rule rejected their candidate windows.
 
-The rules are shared with the Analyze view, so whatever you settle on here is
+The rules are shared with the Analyze view, so whatever is settled on here is
 already in the `opnca()` call it generates.
 
 ![The same view with a log concentration axis, where the terminal phase is a straight line.](img/profile-viewer-log.png)
@@ -113,61 +113,62 @@ already in the `opnca()` call it generates.
 ![The Profiles view when only Cmax, Tmax and AUClast are selected: no regression, no rules panel, no half-lives.](img/profile-no-terminal.png)
 
 A terminal phase is only worth drawing when the analysis estimates one. If
-none of the selected parameters depends on it - no half-life, no AUCinf, no
-clearance or volume - the Profiles view drops the regression line, the rules
-panel and the half-life badges and simply becomes a profile browser, with a
+none of the selected parameters depends on it (no half-life, no AUCinf, no
+clearance or volume), the Profiles view drops the regression line, the rules
+panel and the half-life badges and becomes a profile browser, with a
 one-line note and a button that adds the half-life and AUCinf parameters if
-you change your mind. The terminal-phase section of the Analyze view folds
-away the same way, and the rules are left out of the generated code.
+they are wanted after all. The terminal-phase section of the Analyze view folds
+away in the same way, and the rules are left out of the generated code.
 
 ![Sparse sampling: two samples per subject cannot support a terminal phase, and the view says so once instead of failing profile by profile.](img/profile-sparse.png)
 
-The same happens when the data cannot support a terminal phase - for example
-sparse designs with fewer than three positive concentrations per subject. The
-Data view notes it once (and only if you actually asked for terminal
-parameters), the Profiles view explains that half-life and AUCinf will not be
+The same behavior applies when the data cannot support a terminal phase, for
+example in sparse designs with fewer than three positive concentrations per
+subject. The Data view notes this once (and only if terminal parameters were
+requested), the Profiles view explains that half-life and AUCinf will not be
 available, and the exposure parameters (Cmax, AUClast, ...) are unaffected.
 
 ### Exclude observations, by hand or by rule
 
 ![A hand-excluded point: struck out on the plot, left out of the connecting line and the regression, listed in the Exclusions panel with the R code to reproduce it.](img/profile-exclusions.png)
 
-Click a point on the plot to exclude it; click the struck-out cross to restore
-it (the *Points* table has the same Exclude / Restore buttons for keyboard use,
-and a profile can be excluded as a whole). An excluded observation is no
-longer part of the profile: it is drawn as a cross, is not joined into the
-line, does not enter the terminal regression (or the search for Tmax), and is
-passed to the analysis through the `excluded` column. The **Exclusions** panel
-lists everything excluded with its source - *manual*, or the screening tier
-that flagged it when applied from the Outliers view, which only flags until
-you apply its result - and offers to restore items, and shows the R code that
-recreates the same exclusions in a script. Because the results depend on what
-is excluded, changing exclusions after an analysis has run marks the Results
-as out of date.
+Clicking a point on the plot excludes it, and clicking the struck-out cross
+restores it (the *Points* table has the same Exclude / Restore buttons for
+keyboard use, and a profile can be excluded as a whole). An excluded
+observation is not part of the profile: it is drawn as a cross, is not joined
+into the line, does not enter the terminal regression (or the search for Tmax),
+and is passed to the analysis through the `excluded` column. The **Exclusions**
+panel lists everything excluded with its source (*manual*, or the screening
+tier that flagged the point when it was applied from the Outliers view, which
+only flags until its result is applied), offers to restore items, and shows the
+R code that recreates the same exclusions in a script. Because the results
+depend on what is excluded, changing exclusions after an analysis has run marks
+the Results as out of date.
 
 ## 3. Set up the analysis
 
 ![The Analyze view: metric presets and groups, engine and BLQ options, terminal-phase rules, and the generated R code with the Run button.](img/analyze-view.png)
 
-The **Analyze** view builds a complete `opnca()` call from your choices, and
-the R code on the right updates as you edit - it is exactly what runs, so you
-can copy it into a script to reproduce the result.
+The **Analyze** view builds a complete `opnca()` call from the choices made, and
+the R code on the right updates as they are edited. It is exactly what runs, so
+it can be copied into a script to reproduce the result.
 
 * Pick the metrics you want, grouped by what they describe (exposure and peak,
   terminal phase, clearance and volume, steady state, dose-normalised), or
   start from a preset: *Standard NCA*, *Steady-state*, *Everything* or *Clear*.
-* For the steady-state parameters, enter the **dosing interval** (tau). Each
+* For the steady-state parameters, enter the dosing interval (tau). Each
   profile is taken to be one dosing interval at steady state, timed from its
   dose; the multiple-dose demo fills it in as 12.
 * Choose the engine and the below-limit-of-quantification method.
-* Review the **terminal-phase rules** - the same ones as on the Profiles view,
-  kept in step, with a link back to preview their effect on every profile.
+* Review the terminal-phase rules, which are the same as on the Profiles view
+  and are kept in step with it, with a link back to preview their effect on
+  every profile.
 * Read and copy the code. Every code panel in the app is syntax-highlighted
-  and has a **Copy** button; what you copy is plain R text, and it runs as it
+  and has a **Copy** button; the copied text is plain R and runs as it
   stands. A bundled example is read from the installed package with
-  `system.file()` and named after the example (`theoph_sample`); your own data
-  is called `df`, a stand-in for your data frame, since `data` is already a base
-  R function.
+  `system.file()` and named after the example (`theoph_sample`), whereas your
+  own data is called `df`, a stand-in for your data frame, since `data` is
+  already a base R function.
 * Press **Run analysis**. `opnca()` is called once with exactly these
   options and the Results view opens.
 
@@ -177,19 +178,20 @@ can copy it into a script to reproduce the result.
 
 The **Results** view has four tabs:
 
-* **Parameters** - one row per subject and one column per parameter, with
+* **Parameters**: one row per subject and one column per parameter, with
   units in the headings. Click a heading to sort, type in the filter box to
   find a subject. A dash means the value could not be calculated (hover it for
   the reason, for example *not identifiable* when no terminal phase was
   found), and a high percent-AUC-extrapolated value is highlighted for review.
   A banner above the table counts what is missing.
-* **Summary** - n, mean, SD, CV%, median, minimum, maximum, geometric mean and
+* **Summary**: n, mean, SD, CV%, median, minimum, maximum, geometric mean and
   geometric CV% for every parameter, using sample SD and computing the
   geometric statistics on strictly positive values only.
-* **Profiles** - overlay, mean ± SD, or a grid of small panels (one per
+* **Profiles**: overlay, mean ± SD, or a grid of small panels (one per
   subject, each on its own scale, paged) with a log-scale toggle.
-* **Boxplots** - one panel per parameter, with every subject's value shown
-  over the box; choose which parameters to draw, and switch to a log scale.
+* **Boxplots**: one panel per parameter, with every subject's value shown
+  over the box; the parameters to draw can be chosen, and a log scale is
+  available.
 
 ![The Summary tab.](img/results-summary.png)
 
@@ -204,7 +206,7 @@ When the dataset has more than one dose level, a *Group by* selector splits
 the table, statistics and plots by dose: the parameter table gains a Dose
 column, the summary gets one row per parameter and dose (with its own n), the
 profile plots colour and legend each dose, and the boxplots draw one box per
-dose. The selector is only offered when the profiles actually differ in dose.
+dose. The selector is offered only when the profiles differ in dose.
 
 ![The Summary tab grouped by dose: one row per parameter and dose. The top dose has n = 2 for the half-life-based parameters because two of its subjects were not sampled long enough for a terminal phase.](img/results-grouped-summary.png)
 
@@ -214,10 +216,10 @@ dose. The selector is only offered when the profiles actually differ in dose.
 
 ![Two profiles were only sampled to 2 h, so they have no terminal phase: their half-life, λz and AUCinf cells are dashes, sorted last, and a banner counts what is missing.](img/results-missing.png)
 
-A dash means opnca could not produce the value, not that it is zero. Hover it
-for the reason. Summary statistics count only the values that exist, and the
-n column shows how many that was, so a group mean is never quietly computed
-from fewer subjects than you think.
+A dash means that opnca could not produce the value, which is different from a
+value of zero, and the reason is shown on hover. Summary statistics count only
+the values that exist and the n column gives that count, so the number of
+subjects behind each group mean is always visible.
 
 ![The Profiles tab in grid mode: every subject in its own panel with its half-life.](img/results-profiles-grid.png)
 
@@ -227,28 +229,29 @@ from fewer subjects than you think.
 
 ![The Export view: table downloads, a figure download, and the analysis record with the R script that repeats the run.](img/export-view.png)
 
-The **Export** view takes a finished run away as files:
+The **Export** view provides a finished run as files:
 
-* **Tables** - the parameter table wide (one row per subject, units in the
+* Tables: the parameter table wide (one row per subject, units in the
   headings) or long (one row per subject and parameter, with unit and status),
   and the summary statistics, as CSV. Missing values are left blank, and text
   that a spreadsheet would read as a formula is neutralised.
-* **Figure** - the concentration-time profiles (linear or log) or a boxplot of
+* Figure: the concentration-time profiles (linear or log) or a boxplot of
   one parameter, redrawn at a fixed size as PNG or SVG. Excluded observations
   are left out, and files are always dark-on-white whatever theme the app is in.
-* **Analysis record** - a JSON file describing the run: the column mapping,
+* Analysis record: a JSON file describing the run, including the column mapping,
   engine and BLQ method, the parameters, the terminal-phase rules (or null when
   they were not used), every exclusion with its source, the opnca version and
-  an MD5 fingerprint of the data. Alongside it, an R script that loads your
-  copy of the data, recreates the exclusions, repeats the `opnca()` call and
-  writes the wide table. If the data or exclusions change after the run, the
+  an MD5 fingerprint of the data. Alongside it comes an R script that loads the
+  user's copy of the data, recreates the exclusions, repeats the `opnca()` call
+  and writes the wide table. If the data or exclusions change after the run, the
   view warns that the export is out of date.
 
 ![Once Morphometry or FIM has been run, their tables can be downloaded from the same view.](img/export-advanced.png)
 
 Morphometry and FIM tables (exposures, cohort features, ranked candidates,
-parameter estimates, ...) are listed under *Advanced analyses* as soon as you have run
-those tools, each as a CSV, marked out of date if the data changed afterwards.
+parameter estimates, ...) are listed under *Advanced analyses* once those tools
+have been run, each as a CSV, and are marked out of date if the data changed
+afterwards.
 
 ## 6. Screen for outliers
 
@@ -256,42 +259,42 @@ those tools, each as a CSV, marked out of date if the data changed afterwards.
 
 The three advanced tools share one deliberately quiet layout: a run bar with
 the one choice that matters and a **Run** button, a line saying whether
-observations are excluded right now, and two optional folds - **Settings**
+observations are currently excluded, and two optional folds, **Settings**
 (columns, thresholds, the rarely changed options) and **R code** (exactly what
 runs, with a Copy button). Results appear below.
 
-**Outliers** runs `screen_outliers()` in five tiers, each of which you can
-switch on or off with the chips: single observations that break a rule
+**Outliers** runs `screen_outliers()` in five tiers, each of which can be
+switched on or off with the chips: single observations that break a rule
 (z-score, MAD, IQR, Dixon, Grubbs, curvature), whole profiles whose shape
 differs from the cohort, extreme parameter values, and two sensitivity
 analyses (how much each sample time, and each profile, moves the result).
 
 ![After a run: a card per tier with its count, then a per-profile review.](img/outliers-result.png)
 
-Screening only flags. The tier cards give a count first, and the **Review by
-profile** panel is where you decide:
+Screening only flags observations. Each tier card gives a count, and the
+**Review by profile** panel is where the decision to exclude is made:
 
 ![Review by profile: pick a profile from the strip (the badge counts its flagged points), tick the points to exclude, untick to keep, and apply. Here the big peak was kept on purpose and is ringed in red.](img/outliers-review.png)
 
 * The strip lists every profile with a badge for its flagged points (a flag
   icon marks a whole profile flagged by tier 2 or 3).
-* The plot draws what *would* be excluded as red crosses, flagged points you
-  decided to keep as red rings, and already-excluded points as grey crosses.
-  Click a point to tick or untick it.
+* The plot draws the points that would be excluded as red crosses, flagged
+  points that were kept as red rings, and already-excluded points as grey
+  crosses. Click a point to tick or untick it.
 * The table lists the selected profile's points with the rules that flagged
   each one. Flagged points start ticked (the screening's proposal). Untick one
   to keep it; tick an unflagged one to add it; untick an already-excluded
   point to restore it. *Tick all* and *Untick all* act on the whole profile.
-* **Apply changes** sends only the difference. Flagged points that you
-  excluded keep their rule as the source, points you added by hand are
+* **Apply changes** sends only the difference. Flagged points that were
+  excluded keep their rule as the source, points added by hand are
   recorded as manual, and restores are restores.
 
 ![After "Apply changes": the exclusions are listed in the run bar, struck out in the table and drawn as crosses, while the kept peak stays in.](img/outliers-applied.png)
 
-The cards' *Exclude these points* buttons remain as a shortcut for "accept all
-of this tier". Exclusions made here are the same ones you make by hand on the
-Profiles view: they carry their source, are drawn struck out everywhere, and can
-be reviewed there or restored from here.
+The *Exclude these points* button on each card remains as a shortcut for
+accepting all of a tier. Exclusions made here are the same as those made by
+hand on the Profiles view: they carry their source, are drawn struck out
+everywhere, and can be reviewed there or restored from here.
 
 An excluded observation is treated as absent: AUClast and AUCinf over the
 remaining points are the same as if the row had been deleted, including when the
@@ -303,21 +306,21 @@ the adjacent intervals).
 
 ![Morphometry after a run: the summary, the subject strip, the curve, and the tables.](img/morphometry-result.png)
 
-**Morphometry** runs `opnca_morphometry()`: it reconstructs each subject's
-curve with an uncertainty band and detects the features the cohort shares.
-Use it to see what the profiles have in common before (or instead of) fitting
+**Morphometry** runs `opnca_morphometry()`, which reconstructs each subject's
+curve with an uncertainty band and detects the features the cohort shares. It
+is used to see what the profiles have in common before (or instead of) fitting
 a model. The summary counts subjects with a secondary peak, rejected spikes,
 and the largest gap between a reconstructed exposure and the one measured from
 the observed samples.
 
 Morphometry honours exclusions. The line under **Run** says how many
-observations are excluded (and warns if the tool's own *Excluded* column is set
-to none, in which case they would still be used); a subject whose samples were
-left out carries a badge in the strip.
+observations are excluded (and warns if the *Excluded* column of the tool itself
+is set to none, in which case they would still be used); a subject whose samples
+were left out carries a badge in the strip.
 
 ![One subject whose big peak was excluded: the curve is reconstructed without it, the cross shows what was left out, and the tables list only this subject. The measured exposures follow the remaining points.](img/morphometry-excluded.png)
 
-Pick a subject to see its observed points, reconstructed curve and interval,
+Picking a subject shows its observed points, reconstructed curve and interval,
 with the excluded observation drawn as a grey cross. The *Exposures* and
 *Cohort features* tabs then list only that subject. If exclusions change after a
 run, the result stays on screen with a banner saying it is out of date.
@@ -327,13 +330,14 @@ run, the result stays on screen with a banner saying it is out of date.
 ![FIM at rest: one question, one button.](img/fim-idle.png)
 
 **FIM** runs `opnca_fim()`, which ranks candidate compartmental structures by
-the Fisher information they carry. The first choice is what you want:
+the Fisher information they carry. The first choice is the question to be
+answered:
 
-* *cohort* - one structure for the whole study, with recommendations for which
+* *cohort*: one structure for the whole study, with recommendations for which
   parameters need between-subject variability;
-* *profile* - the ranking for one subject (pick it from the selector; fits are
-  cached so revisiting a subject is instant);
-* *initial estimates* - starting values from the non-compartmental results,
+* *profile*: the ranking for one subject (picked from the selector; fits are
+  cached, so revisiting a subject is immediate);
+* *initial estimates*: starting values from the non-compartmental results,
   with no structure search.
 
 The error model, candidate search and cohort screening options are under
@@ -341,22 +345,23 @@ The error model, candidate search and cohort screening options are under
 
 ![A cohort run: the recommended structure, how many subjects and candidates were compared, and the candidates' coverage and delta-GIC.](img/fim-cohort.png)
 
-After a cohort run there is a *Switch to profile mode* button: it is the quickest
-way to look at one subject's fit. A cohort run also summarises which structure
-won for how many subjects.
+After a cohort run there is a *Switch to profile mode* button, which is the
+quickest way to look at one subject's fit. A cohort run also summarises which
+structure won for how many subjects.
 
 ### Compare models for one subject
 
 ![Profile mode: the strip marks subjects whose top structure is not well identified, and the Compare models tab lays the candidates side by side.](img/fim-profile-compare.png)
 
-In *profile* mode, pick a subject from the strip and run. The plot shows the
-observed points with the engine's top structure fitted to them, and the
-**Compare models** tab answers the question the raw ranking hides: *is the model
-with the best criterion a model you can trust?*
+In *profile* mode, a subject is picked from the strip and run. The plot shows
+the observed points with the top structure of the engine fitted to them, and
+the **Compare models** tab addresses a question that the raw ranking hides,
+namely whether the model with the best criterion can be trusted.
 
-* A sentence at the top says it in words. Here the lowest-AIC structure is flagged
-  *overparameterized* (a condition number of 4.5e7 and a largest RSE of 43%), and
-  the best well-identified structure is 61 AIC units worse.
+* A sentence at the top states the conclusion in words. Here the lowest-AIC
+  structure is flagged *overparameterized* (a condition number of 4.5e7 and a
+  largest RSE of 43%), and the best well-identified structure is 61 AIC units
+  worse.
 * Choose the criterion (AIC, BIC, GIC or deviance), and filter to converged
   candidates or to well-identified ones. Structures that fit identically are
   grouped (`×2`), with their names one click away.
@@ -367,47 +372,49 @@ with the best criterion a model you can trust?*
 * Tick up to four models, in the table or by clicking a bar or a point, to mark
   them in both charts. The table has every criterion, sortable, and the raw ranking
   remains in *All candidates*.
-* Subjects you have fitted get a warning badge (hover it for the reason) in the strip when their top
-  structure is not well identified, so the subject to look at stands out.
+* Subjects that have been fitted get a warning badge (hover it for the reason) in
+  the strip when their top structure is not well identified, so the subject to
+  look at stands out.
 
 The concentration plots in FIM, Morphometry and Outliers, like those on the Profiles and Results views, have a **Log scale** button; a log axis leaves out zero and negative concentrations.
 
-The solid curve on the plot is the engine's top structure. Every model you mark is drawn
-on the same plot as a dotted curve (above, the well-identified one-compartment model
-next to the two-compartment model that fits the peak better), and the parameter
-estimates of the marked models sit side by side with their RSE %, so you can see
-what the better-fitting model costs in precision. The curves for the best ten come
-back with the fit (`opnca_fim(top_k = 10)`); any other model you mark is fitted on
-its own when you tick it.
+The solid curve on the plot is the top structure of the engine. Every model that is
+marked is drawn on the same plot as a dotted curve (above, the well-identified
+one-compartment model next to the two-compartment model that fits the peak
+better), and the parameter estimates of the marked models sit side by side with
+their RSE %, so the cost in precision of the better-fitting model can be seen.
+The curves for the best ten come back with the fit (`opnca_fim(top_k = 10)`);
+any other model that is marked is fitted on its own when it is ticked.
 
 ### Exclusions in FIM
 
 ![With cohort-03's peak excluded, the point is drawn as a cross, the fit ignores it, and the best structure changes.](img/fim-profile-excluded.png)
 
 FIM fits only the observations that are not excluded. The plot draws the ones it
-left out as grey crosses, so a dropped point is never silent. Compare this with the
-earlier figure, where the peak was fitted: without it the one-compartment model is no longer
-an overparameterized winner. If every observation of a subject is excluded, FIM says so
-instead of trying to fit nothing.
+left out as grey crosses, so a dropped point is always visible. Compared with the
+earlier figure, where the peak was fitted, the one-compartment model is no longer
+an overparameterized winner once the peak is excluded. If every observation of a
+subject is excluded, FIM reports this instead of trying to fit nothing.
 
 ![The Initial estimates tab: copyable, highlighted starting values for NONMEM, Monolix, Pumas and nlmixr2.](img/fim-initial-estimates.png)
 
-The results come as tabs. *Initial estimates* holds one highlighted code block
-per tool, each with a Copy button, ready to paste into a control file or script.
+The results are organized in tabs. The *Initial estimates* tab holds one
+highlighted code block per tool, each with a Copy button, ready to paste into a
+control file or script.
 
 ## Getting around
 
 ![The help drawer explains the current view; `?` opens it from anywhere.](img/help-drawer.png)
 
-The **?** button in the top bar (or the `?` key) opens a short explanation of the view
-you are on, what is easy to miss, and the keyboard shortcuts.
+The **?** button in the top bar (or the `?` key) opens a short explanation of the
+current view, the points that are easy to miss, and the keyboard shortcuts.
 
 A left rail lists the views in workflow order, with a link for each
 (`#/data`, `#/codegen`, ...), so the browser's Back button and bookmarks work.
 The chip in the top bar always shows which dataset the analysis screens are
 using.
 
-The app follows your operating system's colour scheme; the *Theme* button in
+The app follows the colour scheme of the operating system; the *Theme* button in
 the rail cycles through automatic, light and dark. The layout collapses to a
 single column on narrow windows.
 

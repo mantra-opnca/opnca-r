@@ -6,12 +6,12 @@ title: "Validation and benchmarking"
 knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 ```
 
-`opnca` ships two independently implemented engines for every core NCA
-calculation: the production **tensor** engine (whole-batch tensor operators,
-no per-profile loop) and a **reference** engine (an ordinary, independently
-written profile-wise implementation used as a correctness cross-check —
-never the speed baseline). `validate_engines()` and `benchmark_opnca()`
-expose that comparison directly from R.
+`opnca` includes two independently implemented engines for every core NCA
+calculation. The production tensor engine applies whole-batch tensor operators
+without a per-profile loop, whereas the reference engine is an ordinary
+profile-wise implementation, written independently, that is used as a
+correctness cross-check. `validate_engines()` and `benchmark_opnca()` expose the
+comparison from R.
 
 ```{r setup}
 library(opnca)
@@ -32,13 +32,15 @@ all(comparison$agree)
 
 ## Timing comparison
 
-`benchmark_opnca()` is a lightweight, explicit-control wall-clock harness —
-the same approach as `opnca-cli benchmark`, not a Criterion replacement (see
-`benches/README.md` in the parent `opnca` repository for the rigorous
-statistical benchmark claims). It compares the tensor engine against the
-reference engine in both its `refit` (naive, quadratic-leaning) and
-`rolling` (sufficient-statistics) terminal modes, across a sweep of batch
-sizes:
+`benchmark_opnca()` is a lightweight wall-clock harness that uses the same
+approach as `opnca-cli benchmark`; it does not replace the Criterion benchmarks,
+whose statistical design is described in `benches/README.md` in the parent
+`opnca` repository. It compares the tensor engine with the reference engine in
+both of its terminal modes, `refit` (a naive refit of every suffix, with work
+that grows quadratically in the number of samples) and `rolling` (rolling
+sufficient statistics), across a sweep of batch sizes. Timings from a small run
+such as this one depend on the machine and are illustrative only, so they do not
+by themselves establish a speed advantage:
 
 ```{r benchmark}
 timing <- benchmark_opnca(
@@ -49,10 +51,10 @@ timing <- benchmark_opnca(
 timing
 ```
 
-`include_pknca = TRUE` is deliberately rejected — PKNCA is a scientific
-correctness comparator for this project, never a speed baseline (mixing a
-Rust-vs-R timing comparison in would conflate language-runtime differences
-with any genuine algorithmic effect):
+`include_pknca = TRUE` is rejected because PKNCA is a scientific correctness
+comparator for this project and not a speed baseline. A Rust-versus-R timing
+comparison would conflate differences in language runtime with any algorithmic
+effect:
 
 ```{r pknca-rejected, error = TRUE}
 benchmark_opnca(include_pknca = TRUE)

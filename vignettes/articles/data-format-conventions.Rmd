@@ -15,9 +15,10 @@ a common starting point for these analyses, but not a universal one:
 independent labs working with animal data, or organizations that already
 work in a NONMEM-style layout, often hand `opnca()` something shaped
 differently from its own native column convention. `check_data_format()` and
-`suggest_opnca_args()` help bridge that gap - they check and suggest, they
-never transform. This package never renames a column, coerces a type, or
-converts a unit on your behalf; you always remain the one calling `opnca()`.
+`suggest_opnca_args()` help bridge that gap by checking the data and suggesting
+arguments, but neither transforms anything. The package never renames a column,
+coerces a type or converts a unit, so the user always remains the one calling
+`opnca()`.
 
 ## The three conventions
 
@@ -36,13 +37,10 @@ converts a unit on your behalf; you always remain the one calling `opnca()`.
 | `excluded` | `EXCLUDED` | `PCREASND` | *(no standard column)* |
 
 `id`, `time`, `concentration`, `dose` and `route` are required. The route is
-not optional, even for a study with one route: the engine needs it for every
-profile (see the next section).
+required even for a study with a single route, because the engine needs it for
+every profile (see the next section).
 
-This table mirrors the monorepo's `docs/guide/03_data_formats.md` and the
-three internal spec tables in `R/data_conventions.R`
-(`.opnca_native_spec()`/`.adam_pc_ex_spec()`/`.nonmem_spec()`) - if one
-changes, update the others too.
+This table mirrors `docs/guide/03_data_formats.md` in the monorepo.
 
 ## Route values
 
@@ -63,13 +61,14 @@ and spaces as nothing, so `"IV_Bolus"` and `"iv bolus"` both work.
 A missing column, a blank value or any other spelling stops
 `opnca()` (and `opnca_morphometry()`, `screen_outliers()`,
 `opnca_bioequivalence()`, `validate_engines()` and `opnca_fim()`) with a message that names
-the offending values. In particular `"intravascular"` is not accepted, and
-ADaM `EXROUTE` terms such as `"ORAL"` or `"INTRAVENOUS"` need recoding (the
-former happens to match; the latter does not - use `"iv-bolus"` or
-`"iv-infusion"`). `opnca_fim()` applies the same rule (its `route` may also be one route string
-for every row). The interactive app shows the
-same rule: the Route column is marked required, and the Data checks report an
-unmapped, blank or unrecognised route as an error that blocks the analysis.
+the offending values. In particular, `"intravascular"` is not accepted, and
+ADaM `EXROUTE` terms such as `"ORAL"` or `"INTRAVENOUS"` may need recoding:
+`"ORAL"` matches once case is ignored, whereas `"INTRAVENOUS"` does not and
+should become `"iv-bolus"` or `"iv-infusion"`. `opnca_fim()` applies the same
+rule, although its `route` argument may also be a single route string for every
+row. The interactive app follows the same rule: the Route column is marked
+required, and the Data checks report an unmapped, blank or unrecognised route as
+an error that blocks the analysis.
 
 ### IV bolus and the time origin
 
@@ -106,10 +105,9 @@ report
 ```
 
 The report identifies the data as ADaM PC/EX, echoes the `ng/mL`/`mg` unit
-labels it found verbatim (no conversion), and flags known structural gaps -
-here, that ADaM has no single required elapsed-time column and no boolean
-BLQ column. `suggest_opnca_args()` turns the report into arguments for
-`opnca()`:
+labels it found verbatim (no conversion), and flags known structural gaps
+(here, that ADaM has no single required elapsed-time column and no boolean BLQ
+column). `suggest_opnca_args()` turns the report into arguments for `opnca()`:
 
 ```{r adam-suggest}
 args <- suggest_opnca_args(report)
@@ -135,30 +133,30 @@ nonmem_report <- check_data_format(nonmem_data)
 nonmem_report
 ```
 
-The report's issues call out structural gaps this package will not
-paper over for you:
+The report's issues identify structural gaps that the package does not resolve
+automatically:
 
 * `AMT` is recorded on the `EVID == 1` dosing-event row only, while `opnca()`
   expects a dose value present on every observation row. A typical fix,
-  performed by you before calling `opnca()`:
+  performed by the user before calling `opnca()`:
 
   ```{r nonmem-fix-dose}
   nonmem_data$DOSE <- nonmem_data$AMT[nonmem_data$EVID == 1][1]
   nonmem_data <- nonmem_data[nonmem_data$EVID == 0, ]
   ```
 
-* NONMEM-style datasets have no standard route column at all, but `opnca()`
-  requires one - add it (here, a single-route study, so a literal value is
-  enough; see "Route values" above for the accepted spellings):
+* NONMEM-style datasets have no standard route column, whereas `opnca()`
+  requires one. It can be added as below (a single-route study, so a literal
+  value is enough; see "Route values" above for the accepted spellings):
 
   ```{r nonmem-fix-route}
   nonmem_data$ROUTE <- "extravascular"
   ```
 
-* A NONMEM `RATE` column is an infusion *rate* (amount per time), not a duration, so
-  it is never matched to `infusion_duration`; NONMEM's duration data item is `DUR`.
-  If a dataset carries only `RATE`, the report says so, and you derive the duration
-  yourself from the dosing record (`DUR = AMT / RATE` for `RATE > 0`; NM-TRAN's
+* A NONMEM `RATE` column is an infusion rate (amount per time) and not a duration,
+  so it is never matched to `infusion_duration`; NONMEM's duration data item is
+  `DUR`. If a dataset carries only `RATE`, the report says so, and the duration can
+  be derived from the dosing record (`DUR = AMT / RATE` for `RATE > 0`; NM-TRAN's
   `RATE = -1`/`-2` codes mean the rate or duration is modelled, so there is nothing
   to derive from them):
 
@@ -168,10 +166,9 @@ paper over for you:
   nonmem_data$DUR[dosing] <- nonmem_data$AMT[dosing] / nonmem_data$RATE[dosing]
   ```
 
-With those user-authored fixes in place, the suggested arguments (minus
-`dose`/`route`, which now need the new column names spliced in by hand - the
-warning about `route` is expected, since NONMEM has no standard route column)
-work as expected:
+With those fixes in place, the suggested arguments work once `dose` and `route`
+are pointed at the new columns by hand (the warning about `route` is expected,
+since NONMEM has no standard route column):
 
 ```{r nonmem-suggest}
 args <- suggest_opnca_args(check_data_format(nonmem_data, standard = "nonmem"))
@@ -183,9 +180,8 @@ as.data.frame(fit)
 
 ## Units are reported, not converted
 
-> `check_data_format()`'s `units` table always echoes whatever unit label a
-> dataset carries (`PCSTRESU`, `EXDOSU`, ...) verbatim. It never attempts to
-> parse or convert between units (e.g. `ng/mL` to `mg/L`) - if your data mixes
-> units across subjects or occasions, that's something to resolve before
-> calling `opnca()`, and this function will only ever tell you what label it
-> found, not fix it for you.
+> The `units` table of `check_data_format()` echoes the unit label that a
+> dataset carries (`PCSTRESU`, `EXDOSU`, ...) verbatim and does not parse or
+> convert between units (e.g. `ng/mL` to `mg/L`). If the data mix units across
+> subjects or occasions, this has to be resolved before calling `opnca()`, since
+> the function only reports the label it found.

@@ -6,7 +6,7 @@
 #' re-deriving the alignment, or to hand the same aligned data to NumPy, PyTorch or
 #' TensorFlow (see [as_numpy()]).
 #'
-#' The function makes **one batch-level Rust call** into the core's analysis-tensor
+#' The function makes one batch-level Rust call into the core's analysis-tensor
 #' snapshot API (schema `opnca-analysis-tensors/v1`, the same one behind
 #' `opnca tensors`); R neither builds the padded tensors nor reimplements the BLQ and
 #' missingness policies. It computes no NCA metrics.

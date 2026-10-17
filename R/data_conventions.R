@@ -316,8 +316,8 @@
 #' dose unit labels found against opnca's own native convention
 #' (`USUBJID`/`ACTUAL_TIME`/`CONC`/...; see [the data format conventions article](https://mantra-opnca.github.io/opnca-r/articles/data-format-conventions.html)
 #' and the monorepo's `docs/guide/03_data_formats.md`), CDISC ADaM PC/EX, and a
-#' common NONMEM-style layout - and reports which one the data looks like,
-#' what's missing or mismatched, and what unit labels (if any) were found.
+#' common NONMEM-style layout, and reports which one the data looks like,
+#' what is missing or mismatched, and what unit labels (if any) were found.
 #'
 #' This function never transforms `data` and never calls into the Rust
 #' engine: it inspects `names()`/`class()`/sampled values only, and unit

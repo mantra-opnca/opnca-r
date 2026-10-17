@@ -27,7 +27,7 @@ and optionally \code{bioavailability} (defaults to 1.0 if the column is
 absent).}
 
 \item{n_samples}{Number of sampling times to propose (an explicit
-constraint -- the returned design always has exactly this many points).}
+constraint; the returned design always has exactly this many points).}
 
 \item{min_time, max_time}{Sampling window bounds (defaults 0/24).}
 
@@ -67,7 +67,7 @@ differentiable composite objective. This is a pharmacokinetically
 specialized composition of established ideas (see
 \href{https://mantra-opnca.github.io/opnca-r/articles/optimal-sampling-design.html}{the optimal sampling design article} / the CLI guide chapter for the
 full comparison to D'Argenio & Katz 1983, Hughes et al. 2019, and
-general-purpose optimal-design software such as PFIM/PopED) -- not a claim
+general-purpose optimal-design software such as PFIM/PopED), which makes no claim
 of general optimal-design novelty.
 }
 \details{

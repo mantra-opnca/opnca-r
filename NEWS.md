@@ -1,5 +1,16 @@
 # opnca
 
+# opnca (development version)
+
+* Repository, site and issue links point at the `mantra-opnca` organization instead of
+  the personal `jprybylski` account (`DESCRIPTION`, `_pkgdown.yml`, README, help pages).
+* The pkgdown navbar adds a "Get started" link and builds the Articles menu from the
+  `articles:` index, so the menu cannot drift from the index. The launch-options article
+  is retitled "Launching the app: options, API and security" and the regulatory article
+  is retitled "Regulatory research modules".
+* Articles, README and help pages were rewritten to the maintainers' documentation
+  style; the unqualified speed statement in the README was removed.
+
 # opnca 0.2.4
 
 ## IV bolus without a dose-time sample (core opnca#58, opnca-r#15)
