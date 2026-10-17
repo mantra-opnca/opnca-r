@@ -1,8 +1,8 @@
 ---
-title: "Interactive app"
+title: "Launching the app: options, API and security"
 output: rmarkdown::html_vignette
 vignette: >
-  %\VignetteIndexEntry{Interactive app}
+  %\VignetteIndexEntry{Launching the app: options, API and security}
   %\VignetteEngine{knitr::rmarkdown}
   %\VignetteEncoding{UTF-8}
 ---

@@ -24,7 +24,8 @@ web app (`opnca_app()`) for exploring a dataset without writing code.
 > warranty of any kind (see the licence). This applies equally to the command-line
 > interface in the core [opnca](https://github.com/mantra-opnca/opnca) repository.
 
-Documentation, a getting-started guide and an article for every module are at
+Documentation, a [getting-started guide](https://mantra-opnca.github.io/opnca-r/articles/a01-getting-started.html)
+and an [article for every module](https://mantra-opnca.github.io/opnca-r/articles/) are at
 **<https://mantra-opnca.github.io/opnca-r/>**.
 
 ## Installation
@@ -56,8 +57,9 @@ All five columns are required. `route` must hold `iv-bolus`, `iv-infusion` or
 `oral` also work); see the "Route" section of `?opnca`.
 
 Arguments name the columns in your data. `suggest_opnca_args()` proposes arguments for your data, and `check_data_format()`
-reports problems before you run anything. The getting-started article walks
-through both.
+reports problems before you run anything. The
+[getting-started article](https://mantra-opnca.github.io/opnca-r/articles/a01-getting-started.html)
+walks through both.
 
 ## The web app
 
@@ -92,7 +94,8 @@ walk-through with screenshots.
 The [reference index](https://mantra-opnca.github.io/opnca-r/reference/) lists every
 exported function. The C-QTc, dose-proportionality and metabolite functions are
 experimental research modules and are not part of the production NCA engine; see
-their article for current arguments and limitations.
+the [regulatory research modules article](https://mantra-opnca.github.io/opnca-r/articles/regulatory-research-modules.html)
+for current arguments and limitations.
 
 ## Getting help
 

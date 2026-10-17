@@ -3,58 +3,37 @@ template:
   bootstrap: 5
 
 navbar:
+  structure:
+    left: [intro, reference, articles, news]
+    right: [search, github, lightswitch]
   components:
-    articles:
-      text: Articles
-      menu:
-        - text: "Start here"
-        - text: "Getting started"
-          href: articles/a01-getting-started.html
-        - text: "Bioequivalence, outliers, BLQ"
-          href: articles/a02-bioequivalence-and-outliers.html
-        - text: "Interactive app"
-        - text: "A tour of the interactive app"
-          href: articles/app.html
-        - text: "Launch options, API and security"
-          href: articles/a09-interactive-app.html
-        - text: "Modules"
-        - text: "Cohort morphometry"
-          href: articles/cohort-morphometry.html
-        - text: "Optimal sampling design"
-          href: articles/optimal-sampling-design.html
-        - text: "FIM compartmental analysis"
-          href: articles/fim-compartmental-analysis.html
-        - text: "Regulatory research modules"
-          href: articles/regulatory-research-modules.html
-        - text: "Analysis tensors"
-          href: articles/analysis-tensors.html
-        - text: "Reference material"
-        - text: "Data format conventions"
-          href: articles/data-format-conventions.html
-        - text: "Validation and benchmarking"
-          href: articles/validation-and-benchmarking.html
+    intro:
+      text: Get started
+      href: articles/a01-getting-started.html
 
 articles:
   - title: "Start here"
+    navbar: "Start here"
     contents:
       - a01-getting-started
       - a02-bioequivalence-and-outliers
   - title: "Interactive app"
+    navbar: "Interactive app"
     desc: "A screenshot walk-through of the app, and how to launch and secure it."
     contents:
       - articles/app
       - a09-interactive-app
   - title: "Modules"
+    navbar: "Modules"
+    desc: "Cohort morphometry, optimal sampling design, FIM compartmental analysis, regulatory research modules, and the aligned analysis tensors."
     contents:
       - articles/cohort-morphometry
       - articles/optimal-sampling-design
       - articles/fim-compartmental-analysis
       - articles/regulatory-research-modules
-  - title: "Analysis tensors"
-    desc: "Inspect and export the aligned data an analysis consumes, including NumPy, PyTorch and TensorFlow."
-    contents:
       - articles/analysis-tensors
   - title: "Reference material"
+    navbar: "Reference material"
     contents:
       - articles/data-format-conventions
       - articles/validation-and-benchmarking
