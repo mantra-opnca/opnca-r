@@ -88,6 +88,21 @@ where
         integration: &IntegrationPolicy,
         terminal: &TerminalSelectionPolicy,
     ) -> Result<TerminalMetricsBatch, B::Error> {
+        let exposure = self.compute_exposure_metrics(batch, integration)?;
+        self.compute_terminal_metrics_with_exposure(batch, integration, terminal, exposure)
+    }
+
+    /// [`Self::compute_terminal_metrics`] on exposure metrics the caller has already
+    /// computed for the same prepared batch and integration policy (the AUC/AUMC-last,
+    /// `Clast` and `Tlast` bases of the selection), so that the exposure kernel is not
+    /// run twice.
+    pub fn compute_terminal_metrics_with_exposure(
+        &self,
+        batch: &BatchInput,
+        integration: &IntegrationPolicy,
+        terminal: &TerminalSelectionPolicy,
+        exposure: crate::exposure::ExposureMetricsBatch,
+    ) -> Result<TerminalMetricsBatch, B::Error> {
         let usable = crate::usable_mask(batch);
         let (n_profiles, t) = batch.concentration.dim();
         let cmax_index = self
@@ -104,7 +119,6 @@ where
             eligible_base
         };
 
-        let exposure = self.compute_exposure_metrics(batch, integration)?;
         let auc_last = exposure.auc_last_for(integration.method).clone();
         let aumc_last = exposure.aumc_last_for(integration.method).clone();
         let clast = exposure.clast;

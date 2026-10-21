@@ -210,6 +210,38 @@ impl TensorNcaBackend for NdarrayBackend {
 /// several separately-materialized `opnca-tensor-engine`-level primitive calls as
 /// Phase 2's simple metrics did.
 impl FusedNcaKernels for NdarrayBackend {
+    /// Packs the batch into the blocked layout (`[N/8, T, 8]`), runs
+    /// [`layout::exposure_metrics_blocked_aosoa`], and returns the results in profile order.
+    fn exposure_metrics_blocked(
+        &self,
+        time: &Self::FloatTensor,
+        conc: &Self::FloatTensor,
+        usable: &Self::BoolTensor,
+        barrier: &Self::BoolTensor,
+        aumc_linear_rule: AumcLinearRule,
+    ) -> Result<ExposureMetricsTensorSet<Self>, Self::Error> {
+        check_same_shape(time, usable)?;
+        check_same_shape(conc, usable)?;
+        if barrier.dim() != usable.dim() {
+            return Err(NdarrayBackendError::ShapeMismatch {
+                expected: usable.dim(),
+                got: barrier.dim(),
+            });
+        }
+        let (time_b, n) = layout::to_blocked_aosoa::<8>(time);
+        let (conc_b, _) = layout::to_blocked_aosoa::<8>(conc);
+        let (usable_b, _) = layout::to_blocked_aosoa_bool::<8>(usable);
+        let (barrier_b, _) = layout::to_blocked_aosoa_bool::<8>(barrier);
+        layout::exposure_metrics_blocked_aosoa::<8>(
+            &time_b,
+            &conc_b,
+            &usable_b,
+            &barrier_b,
+            n,
+            aumc_linear_rule,
+        )
+    }
+
     #[inline]
     fn exposure_metrics(
         &self,

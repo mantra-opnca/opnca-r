@@ -242,6 +242,25 @@ pub trait FusedNcaKernels: TensorNcaBackend {
     where
         Self: Sized;
 
+    /// The same panel as [`Self::exposure_metrics`], computed on a blocked layout
+    /// (eight profiles per block, the values of the block at one sample index
+    /// adjacent in memory); the inputs and results are in profile order. A backend
+    /// without a blocked kernel keeps this default, which runs the profile-major
+    /// kernel.
+    fn exposure_metrics_blocked(
+        &self,
+        time: &Self::FloatTensor,
+        conc: &Self::FloatTensor,
+        usable: &Self::BoolTensor,
+        barrier: &Self::BoolTensor,
+        aumc_linear_rule: opnca_policy::AumcLinearRule,
+    ) -> Result<ExposureMetricsTensorSet<Self>, Self::Error>
+    where
+        Self: Sized,
+    {
+        self.exposure_metrics(time, conc, usable, barrier, aumc_linear_rule)
+    }
+
     /// Compute segment-level exposure and whichever reductions `requested` asks for,
     /// in one pass over the previous-valid bridging structure (spec §5.1-§5.5).
     /// `usable` is the caller's already-combined `observed & !missing & !excluded`

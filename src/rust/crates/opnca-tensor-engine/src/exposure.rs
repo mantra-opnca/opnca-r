@@ -93,15 +93,46 @@ where
         batch: &BatchInput,
         integration: &IntegrationPolicy,
     ) -> Result<ExposureMetricsBatch, B::Error> {
+        self.compute_exposure_metrics_with_layout(batch, integration, false)
+    }
+
+    /// [`Self::compute_exposure_metrics`] with the fused kernel run on the blocked layout
+    /// (`opnca_policy::ExposureStrategy::Blocked`); the results are those of the
+    /// profile-major kernel to rounding, in profile order.
+    #[inline]
+    pub fn compute_exposure_metrics_blocked(
+        &self,
+        batch: &BatchInput,
+        integration: &IntegrationPolicy,
+    ) -> Result<ExposureMetricsBatch, B::Error> {
+        self.compute_exposure_metrics_with_layout(batch, integration, true)
+    }
+
+    fn compute_exposure_metrics_with_layout(
+        &self,
+        batch: &BatchInput,
+        integration: &IntegrationPolicy,
+        blocked: bool,
+    ) -> Result<ExposureMetricsBatch, B::Error> {
         let usable = crate::usable_mask(batch);
         let barrier = crate::barrier_mask(batch, integration.bridge_missing);
-        let metrics = self.backend.exposure_metrics(
-            &batch.actual_time,
-            &batch.concentration,
-            &usable,
-            &barrier,
-            integration.aumc_linear_rule,
-        )?;
+        let metrics = if blocked {
+            self.backend.exposure_metrics_blocked(
+                &batch.actual_time,
+                &batch.concentration,
+                &usable,
+                &barrier,
+                integration.aumc_linear_rule,
+            )?
+        } else {
+            self.backend.exposure_metrics(
+                &batch.actual_time,
+                &batch.concentration,
+                &usable,
+                &barrier,
+                integration.aumc_linear_rule,
+            )?
+        };
 
         let mut out = ExposureMetricsBatch {
             cmax: metrics.cmax,

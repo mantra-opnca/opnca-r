@@ -297,6 +297,13 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #'   independently implemented comparison engine, spec section 13.1).
 #' @param reference_terminal `"rolling"` (default) or `"refit"` - only used when
 #'   `engine = "reference"`.
+#' @param exposure_engine `"fused"` (default) or `"blocked"`: how the tensor engine computes
+#'   the extrema and the areas to the last sample. `"blocked"` runs the same fused kernel on a
+#'   blocked layout in which the values of eight profiles at one sample index are adjacent
+#'   (the batch is packed before and unpacked after the kernel). The results are those of
+#'   `"fused"` to rounding, and the terminal-slope selection is unchanged. Only for
+#'   `engine = "tensor"` without `model = blq_model("censored_lognormal")` or multiple
+#'   imputation.
 #' @param integration `"linear-up-log-down"` (default; linear on rising segments, log on
 #'   declining ones), `"linear"`, or `"log-down"` (log on every positive, unequal segment,
 #'   rising ones included; it differs from the default exactly through the rising
@@ -411,6 +418,7 @@ opnca <- function(data,
                    imputation = imputation_model(),
                    engine = c("tensor", "reference"),
                    reference_terminal = c("rolling", "refit"),
+                   exposure_engine = c("fused", "blocked"),
                    integration = c("linear-up-log-down", "linear", "log-down"),
                    aumc_linear_rule = c("trapezoid-on-moment", "exact-piecewise-linear"),
                    iv_bolus_c0 = c("back-extrapolate", "none"),
@@ -421,6 +429,7 @@ opnca <- function(data,
                    chunk_size = NULL) {
   engine <- match.arg(engine)
   reference_terminal <- match.arg(reference_terminal)
+  exposure_engine <- match.arg(exposure_engine)
   integration <- match.arg(integration)
   aumc_linear_rule <- match.arg(aumc_linear_rule)
   iv_bolus_c0 <- match.arg(iv_bolus_c0)
@@ -473,6 +482,7 @@ opnca <- function(data,
     metrics = metrics,
     engine = engine,
     reference_terminal = reference_terminal,
+    exposure_engine = exposure_engine,
     integration_method = integration,
     iv_bolus_c0 = iv_bolus_c0,
     aumc_linear_rule = aumc_linear_rule,
@@ -517,6 +527,7 @@ opnca <- function(data,
         blq_terminal = blq_terminal, missingness = missingness,
         model = model, imputation = imputation,
         engine = engine, reference_terminal = reference_terminal,
+        exposure_engine = exposure_engine,
         integration = integration, aumc_linear_rule = aumc_linear_rule,
         iv_bolus_c0 = iv_bolus_c0,
         metrics = metrics, terminal = terminal,

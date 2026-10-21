@@ -637,6 +637,7 @@ fn rust_calculate(
     metrics: Strings,
     engine: &str,
     reference_terminal: &str,
+    exposure_engine: &str,
     integration_method: &str,
     iv_bolus_c0: &str,
     aumc_linear_rule: &str,
@@ -801,6 +802,28 @@ fn rust_calculate(
         None
     };
 
+    let exposure_strategy = match exposure_engine {
+        "fused" => opnca_policy::ExposureStrategy::Fused,
+        "blocked" => opnca_policy::ExposureStrategy::Blocked,
+        other => {
+            return Err(Error::from(format!(
+                "unknown exposure_engine {other:?}, expected \"fused\" or \"blocked\""
+            )))
+        }
+    };
+    if exposure_strategy != opnca_policy::ExposureStrategy::Fused {
+        if engine != "tensor" {
+            return Err(Error::from(
+                "exposure_engine = \"blocked\" only applies to engine = \"tensor\" (the reference engine has its own independent exposure implementation)",
+            ));
+        }
+        if censored.is_some() || imputation.is_some() {
+            return Err(Error::from(
+                "exposure_engine = \"blocked\" is not wired into the censored-lognormal or multiple-imputation paths; use exposure_engine = \"fused\" (the default) with these modes",
+            ));
+        }
+    }
+
     let results = match engine {
         "tensor" => {
             let eng = TensorEngine::new(NdarrayBackend);
@@ -829,7 +852,7 @@ fn rust_calculate(
                     policy,
                     &memory_policy,
                 ),
-                (None, None) => gather::gather_tensor_chunked(
+                (None, None) => gather::gather_tensor_chunked_with_strategy(
                     &eng,
                     &cols,
                     &metric_ids,
@@ -839,6 +862,7 @@ fn rust_calculate(
                     &blq_policy,
                     missingness,
                     &memory_policy,
+                    exposure_strategy,
                 ),
             }
             .map_err(|e| Error::from(e.to_string()))?

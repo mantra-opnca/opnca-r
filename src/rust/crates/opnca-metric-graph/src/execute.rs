@@ -176,6 +176,9 @@ where
             match plan.exposure_strategy {
                 ExposureStrategy::Fused => engine.compute_exposure_metrics(batch, integration),
                 ExposureStrategy::Apso => engine.compute_exposure_metrics_apso(batch, integration),
+                ExposureStrategy::Blocked => {
+                    engine.compute_exposure_metrics_blocked(batch, integration)
+                }
             }
             .map_err(|e| GraphError::Backend(e.to_string()))?,
         )
@@ -185,11 +188,20 @@ where
 
     let term =
         if required.contains(&OperatorNode::Terminal) || required.contains(&OperatorNode::Dose) {
-            Some(
-                engine
-                    .compute_terminal_metrics(batch, integration, &plan.terminal)
-                    .map_err(|e| GraphError::Backend(e.to_string()))?,
-            )
+            // The terminal-slope selection takes its AUC/AUMC-last bases from the exposure
+            // metrics already computed, unless they came from the APSO algebra (which agrees
+            // with the fused kernel to rounding, not exactly), so the kernel runs once.
+            let result = match (plan.exposure_strategy, exposure.as_ref()) {
+                (ExposureStrategy::Fused | ExposureStrategy::Blocked, Some(e)) => engine
+                    .compute_terminal_metrics_with_exposure(
+                        batch,
+                        integration,
+                        &plan.terminal,
+                        e.clone(),
+                    ),
+                _ => engine.compute_terminal_metrics(batch, integration, &plan.terminal),
+            };
+            Some(result.map_err(|e| GraphError::Backend(e.to_string()))?)
         } else {
             None
         };

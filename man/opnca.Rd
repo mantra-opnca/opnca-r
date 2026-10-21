@@ -28,6 +28,7 @@ opnca(
   imputation = imputation_model(),
   engine = c("tensor", "reference"),
   reference_terminal = c("rolling", "refit"),
+  exposure_engine = c("fused", "blocked"),
   integration = c("linear-up-log-down", "linear", "log-down"),
   aumc_linear_rule = c("trapezoid-on-moment", "exact-piecewise-linear"),
   iv_bolus_c0 = c("back-extrapolate", "none"),
@@ -92,6 +93,14 @@ independently implemented comparison engine, spec section 13.1).}
 
 \item{reference_terminal}{\code{"rolling"} (default) or \code{"refit"} - only used when
 \code{engine = "reference"}.}
+
+\item{exposure_engine}{\code{"fused"} (default) or \code{"blocked"}: how the tensor engine computes
+the extrema and the areas to the last sample. \code{"blocked"} runs the same fused kernel on a
+blocked layout in which the values of eight profiles at one sample index are adjacent
+(the batch is packed before and unpacked after the kernel). The results are those of
+\code{"fused"} to rounding, and the terminal-slope selection is unchanged. Only for
+\code{engine = "tensor"} without \code{model = blq_model("censored_lognormal")} or multiple
+imputation.}
 
 \item{integration}{\code{"linear-up-log-down"} (default; linear on rising segments, log on
 declining ones), \code{"linear"}, or \code{"log-down"} (log on every positive, unequal segment,

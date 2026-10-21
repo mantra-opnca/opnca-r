@@ -339,14 +339,18 @@ impl MemoryPolicy {
 /// through the Associative Pharmacokinetic Summary Operators algebra
 /// (`opnca_tensor_engine::apso::segmented_scan_batch`, issue #12) instead of
 /// the default fused batch kernel; see
-/// docs/guide/14_associative_operators.md for the measured comparison. Only
-/// consulted by `execute_tensor_plan` — the independently implemented
-/// reference engine never reads this field.
+/// docs/guide/14_associative_operators.md for the measured comparison. `Blocked`
+/// runs the same fused kernel on a blocked array-of-structures-of-arrays layout
+/// (`[N/8, T, 8]`: the values of eight profiles at one sample index are adjacent),
+/// which packs the batch before and unpacks the results after the kernel; results
+/// are those of `Fused` to rounding. Only consulted by `execute_tensor_plan` — the
+/// independently implemented reference engine never reads this field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum ExposureStrategy {
     #[default]
     Fused,
     Apso,
+    Blocked,
 }
 
 /// The complete scientific configuration for one run (spec §11.6).
