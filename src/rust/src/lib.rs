@@ -876,13 +876,45 @@ fn rust_calculate(
         }
     };
 
-    let mut profile_ids: Vec<String> = Vec::new();
-    for id in &cols.ids {
-        if !profile_ids.contains(id) {
-            profile_ids.push(id.clone());
+    let profile_ids = first_seen_ids(&cols.ids);
+    results_to_list(&profile_ids, &results)
+}
+
+/// Distinct ids in order of first appearance, in time linear in the number of rows.
+fn first_seen_ids(ids: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for id in ids {
+        if seen.insert(id.as_str()) {
+            out.push(id.clone());
         }
     }
-    results_to_list(&profile_ids, &results)
+    out
+}
+
+#[cfg(test)]
+mod first_seen_ids_tests {
+    use super::first_seen_ids;
+
+    #[test]
+    fn keeps_first_appearance_order_with_interleaved_repeats() {
+        let ids: Vec<String> = ["b", "a", "b", "c", "a", "c", "d"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(first_seen_ids(&ids), ["b", "a", "c", "d"]);
+    }
+
+    #[test]
+    fn handles_many_profiles() {
+        let ids: Vec<String> = (0..20_000)
+            .flat_map(|p| (0..11).map(move |_| format!("S{p}")))
+            .collect();
+        let out = first_seen_ids(&ids);
+        assert_eq!(out.len(), 20_000);
+        assert_eq!(out[0], "S0");
+        assert_eq!(out[19_999], "S19999");
+    }
 }
 
 /// `validate_engines()`'s Rust half: run both engines on the *user's own* batch (not a

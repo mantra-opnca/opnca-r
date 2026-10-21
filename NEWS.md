@@ -2,6 +2,7 @@
 
 # opnca 0.2.4
 
+* `opnca()` listed profile ids with a linear scan per input row, so its time grew with the square of the number of profiles (about 17 of 18 s for 50,200 profiles of 11 samples). Ids are now collected in first-seen order in linear time; results are unchanged (#18).
 * Repository, site and issue links point at the `mantra-opnca` organization instead of
   the personal `jprybylski` account (`DESCRIPTION`, `_pkgdown.yml`, README, help pages).
 * The pkgdown navbar adds a "Get started" link and builds the Articles menu from the
