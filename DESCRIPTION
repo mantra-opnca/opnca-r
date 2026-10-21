@@ -3,10 +3,10 @@ Title: Tensor-Native Pharmacokinetic NCA
 Version: 0.2.4
 Authors@R:
     person("John", "Prybylski", , "jprybylski@gmail.com", role = c("aut", "cre", "cph"))
-Description: High-performance pharmacokinetic noncompartmental analysis (NCA)
-    implemented as tensor operators and whole-batch scans. Provides fast,
-    exact analytical calculations, bioequivalence testing, outlier screening,
-    and multiple imputation. For research use only: not validated for clinical,
+Description: Pharmacokinetic noncompartmental analysis (NCA) implemented in
+    Rust as tensor operators and whole-batch scans, with a profile-wise
+    reference implementation. Provides exact analytical calculations,
+    bioequivalence testing, outlier screening, and multiple imputation. For research use only: not validated for clinical,
     diagnostic or regulatory use; users are responsible for verifying results
     for their own application.
 License: Apache License (== 2.0)
