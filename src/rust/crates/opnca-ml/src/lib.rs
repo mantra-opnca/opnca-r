@@ -125,9 +125,11 @@ pub use reconstruction::{
     PointReliabilityDiagnostics, ProfileReconstructor, QueryGridPolicy, ReconstructionDiagnostics,
     ReconstructionProvenance, ReconstructionRequest, ReconstructionTile,
 };
+#[allow(deprecated)]
+pub use simulation::run_tensor_resident_simulation_pipeline;
 pub use simulation::{
-    compute_batched_exposure, evaluate_batched_bioequivalence, run_profile_wise_unrolled_pipeline,
-    run_tensor_resident_simulation_pipeline, simulate_batched_population_pk,
-    student_t_critical_value, BioequivalenceCriteria, BioequivalenceReport, PipelineTelemetry,
-    SimulationBatch, SimulationConfig,
+    compute_batched_exposure, evaluate_batched_bioequivalence, run_inline_loop_pipeline,
+    run_profile_wise_unrolled_pipeline, run_whole_batch_engine_pipeline,
+    simulate_batched_population_pk, student_t_critical_value, BioequivalenceCriteria,
+    BioequivalenceReport, PipelineTelemetry, SimulationBatch, SimulationConfig,
 };

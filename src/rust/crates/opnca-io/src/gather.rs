@@ -10,7 +10,7 @@ use opnca_likelihood::{
     CensoredTerminalConfig, LikelihoodCriterion, MultipleImputationConfig,
 };
 use opnca_metric_graph::{
-    execute_reference_plan, execute_tensor_plan, hash_from_components, unit_for,
+    compute_input_hash, execute_reference_plan, execute_tensor_plan, hash_from_components, unit_for,
 };
 use opnca_policy::{
     BlqPolicy, DiagnosticPolicy, ExecutionPlan, ExposureStrategy, IntegrationPolicy,
@@ -217,6 +217,7 @@ where
 
     let fit = fit_censored_terminal_candidates(batch, &censored.config)
         .map_err(|error| GatherError::Backend(error.to_string()))?;
+    let input_hash = compute_input_hash(batch);
     let prepared = engine
         .apply_conventional_policies(batch, blq, missingness)
         .map_err(GatherError::Backend)?;
@@ -386,6 +387,7 @@ where
                         blq,
                         missingness,
                     )),
+                    input_hash: Some(input_hash.clone()),
                     observations: Some(prepared.provenance[profile].clone()),
                     model: Some(model.clone()),
                     imputation: None,
@@ -471,6 +473,7 @@ where
     config
         .validate()
         .map_err(|error| GatherError::InvalidModelAssistedRequest(error.to_string()))?;
+    let input_hash = compute_input_hash(batch);
     let prepared = engine
         .apply_conventional_policies(batch, blq, missingness)
         .map_err(GatherError::Backend)?;
@@ -610,6 +613,7 @@ where
                             blq,
                             missingness,
                         )),
+                        input_hash: Some(input_hash.clone()),
                         observations: Some(prepared.provenance[profile].clone()),
                         model: None,
                         imputation: Some(ImputationProvenance {

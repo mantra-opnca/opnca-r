@@ -1,7 +1,9 @@
 //! Batched Two One-Sided Tests (TOST) and Bioequivalence (BE) decision engine.
 //!
-//! Evaluates bioequivalence acceptance across multi-dimensional tensor batches
-//! without profile-wise unrolling or host-loop interpreters.
+//! Evaluates bioequivalence acceptance across a `[simulation, design, subject, period]` array of
+//! exposures. The exposure kernel here (`compute_batched_exposure`) is a scalar loop over the
+//! array, not a call to the tensor engine; the aggregation (`report_from_exposure`) is shared by
+//! every pipeline in `resident_pipeline`, so that pipelines differ only in how exposures are made.
 
 use ndarray::{Array1, Array2, Array4};
 use serde::{Deserialize, Serialize};
@@ -47,7 +49,8 @@ pub struct BioequivalenceReport {
     pub be_pass_joint: Array2<bool>,
 }
 
-/// Evaluates batched exposure metrics (linear AUC and Cmax) from a 5D simulation batch.
+/// Evaluates linear AUC and Cmax from a 5D simulation batch with scalar loops over the array
+/// (inline trapezoid; no missing-value or policy handling, no call to the tensor engine).
 ///
 /// Returns `(auc, cmax)` tensors of shape `[simulations, designs, subjects, periods]`.
 pub fn compute_batched_exposure(
@@ -100,6 +103,16 @@ pub fn evaluate_batched_bioequivalence(
     }
 
     let (auc, cmax) = compute_batched_exposure(batch)?;
+    Ok(report_from_exposure(&auc, &cmax, criteria))
+}
+
+/// TOST decisions and power aggregation from exposures `[simulations, designs, subjects, periods]`
+/// (period 0 reference, period 1 test).
+pub(crate) fn report_from_exposure(
+    auc: &Array4<f64>,
+    cmax: &Array4<f64>,
+    criteria: &BioequivalenceCriteria,
+) -> BioequivalenceReport {
     let (n_sim, n_des, n_subj, _) = auc.dim();
 
     let mut pass_auc = Array2::from_elem((n_sim, n_des), false);
@@ -117,13 +130,13 @@ pub fn evaluate_batched_bioequivalence(
         for s in 0..n_sim {
             // AUC TOST
             let (is_be_auc, gmr_a) =
-                evaluate_tost_single(&auc, s, d, n_subj, t_crit, log_lower, log_upper);
+                evaluate_tost_single(auc, s, d, n_subj, t_crit, log_lower, log_upper);
             pass_auc[[s, d]] = is_be_auc;
             gmr_auc[[s, d]] = gmr_a;
 
             // Cmax TOST
             let (is_be_cmax, gmr_c) =
-                evaluate_tost_single(&cmax, s, d, n_subj, t_crit, log_lower, log_upper);
+                evaluate_tost_single(cmax, s, d, n_subj, t_crit, log_lower, log_upper);
             pass_cmax[[s, d]] = is_be_cmax;
             gmr_cmax[[s, d]] = gmr_c;
 
@@ -151,14 +164,14 @@ pub fn evaluate_batched_bioequivalence(
         mean_gmr_cmax[d] = (0..n_sim).map(|s| gmr_cmax[[s, d]]).sum::<f64>() / n_sim as f64;
     }
 
-    Ok(BioequivalenceReport {
+    BioequivalenceReport {
         power_auc,
         power_cmax,
         power_joint,
         mean_gmr_auc,
         mean_gmr_cmax,
         be_pass_joint: pass_joint,
-    })
+    }
 }
 
 pub(crate) fn evaluate_tost_single(

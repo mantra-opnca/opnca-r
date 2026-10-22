@@ -3,7 +3,9 @@
 //! Evaluates three distinct memory representations on a single CPU core:
 //! 1. **Profile-Major `[N, T]`**: Standard row-major layout where time has unit stride.
 //! 2. **Time-Major `[T, N]`**: Transposed layout where profiles are contiguous at each time step,
-//!    enabling contiguous SIMD vector loads across independent subjects during time-sequential recurrences.
+//!    intended to allow contiguous vector loads across independent subjects during time-sequential
+//!    recurrences. Measured with equal work in every condition (benches/layout_simd.rs, issue #64),
+//!    this layout was slower than profile-major and the blocked layout no faster.
 //! 3. **Blocked / AoSoA `[N_blocks, T, L]`**: Array-of-Structures-of-Arrays layout with fixed lane width $L \in \{4, 8\}$.
 
 use ndarray::{Array2, Array3};

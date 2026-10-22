@@ -331,6 +331,8 @@ fn results_to_list(
     let mut within_imputation_variance_col = Vec::new();
     let mut total_variance_col = Vec::new();
     let mut uncertainty_kind_col = Vec::new();
+    let mut plan_hash_col = Vec::new();
+    let mut input_hash_col = Vec::new();
 
     for (pid, row) in profile_ids.iter().zip(results.iter()) {
         for r in row {
@@ -349,6 +351,8 @@ fn results_to_list(
             );
             engine_col.push(r.provenance.engine.clone());
             backend_col.push(r.provenance.backend.clone());
+            plan_hash_col.push(r.provenance.plan_hash.clone().unwrap_or_default());
+            input_hash_col.push(r.provenance.input_hash.clone().unwrap_or_default());
             let p = r.provenance.observations.clone().unwrap_or_default();
             structural_cells_col.push(p.structural_cells as i32);
             missing_cells_col.push(p.missing_cells as i32);
@@ -496,6 +500,8 @@ fn results_to_list(
             "within_imputation_variance",
             "total_variance",
             "uncertainty_kind",
+            "plan_hash",
+            "input_hash",
         ],
         [
             Robj::from(profile_col),
@@ -550,6 +556,8 @@ fn results_to_list(
             Robj::from(within_imputation_variance_col),
             Robj::from(total_variance_col),
             Robj::from(uncertainty_kind_col),
+            Robj::from(plan_hash_col),
+            Robj::from(input_hash_col),
         ],
     )
 }

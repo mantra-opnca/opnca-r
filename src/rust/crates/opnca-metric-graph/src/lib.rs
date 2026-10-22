@@ -21,7 +21,9 @@ pub use engine::NcaEngine;
 pub use error::GraphError;
 pub use execute::{execute_reference_plan, execute_tensor_plan, unit_for};
 pub use graph::{ExecutionSchedule, GraphExplanation, MetricGraph, NodeExplanation};
-pub use hash::{compute_plan_hash, compute_plan_hash_with_engine, hash_from_components};
+pub use hash::{
+    compute_input_hash, compute_plan_hash, compute_plan_hash_with_engine, hash_from_components,
+};
 pub use nodes::{
     direct_prerequisites_for_metric, is_supported, primary_node_for_metric, OperatorNode,
 };
@@ -69,6 +71,66 @@ mod tests {
                     dose: "mg".into(),
                 },
             },
+        }
+    }
+
+    #[test]
+    fn input_hash_is_stable_and_sensitive_to_data_only() {
+        let batch = sample_batch();
+        let hash = compute_input_hash(&batch);
+        assert_eq!(hash.len(), 64);
+        assert_eq!(hash, compute_input_hash(&sample_batch()));
+
+        let mut changed = sample_batch();
+        changed.concentration[[0, 2]] = 4.0000001;
+        assert_ne!(hash, compute_input_hash(&changed));
+
+        let mut flagged = sample_batch();
+        flagged.blq[[0, 4]] = true;
+        assert_ne!(hash, compute_input_hash(&flagged));
+
+        let mut renamed = sample_batch();
+        renamed.metadata.profile_ids[0] = ProfileId("SUBJ-2".into());
+        assert_ne!(hash, compute_input_hash(&renamed));
+    }
+
+    #[test]
+    fn input_hash_ignores_values_in_structural_padding() {
+        let mut zero_padded = sample_batch();
+        zero_padded.structural[[0, 4]] = true;
+        zero_padded.concentration[[0, 4]] = 0.0;
+        zero_padded.actual_time[[0, 4]] = 0.0;
+        let mut nan_padded = zero_padded.clone();
+        nan_padded.concentration[[0, 4]] = f64::NAN;
+        nan_padded.actual_time[[0, 4]] = f64::NAN;
+        assert_eq!(
+            compute_input_hash(&zero_padded),
+            compute_input_hash(&nan_padded)
+        );
+    }
+
+    #[test]
+    fn both_engines_carry_the_same_plan_and_input_hash() {
+        let batch = sample_batch();
+        let plan = sample_plan(vec![MetricId::Cmax, MetricId::AucLast]);
+        let tensor = TensorEngine::new(NdarrayBackend)
+            .execute(&batch, &plan)
+            .unwrap();
+        let reference = ReferenceEngine::new(ReferenceTerminalMode::RollingSufficientStatistics)
+            .execute(&batch, &plan)
+            .unwrap();
+        let expected = compute_input_hash(&batch);
+        for row in tensor.iter().chain(reference.iter()) {
+            for result in row {
+                assert_eq!(
+                    result.provenance.input_hash.as_deref(),
+                    Some(expected.as_str())
+                );
+                assert_eq!(
+                    result.provenance.plan_hash,
+                    tensor[0][0].provenance.plan_hash
+                );
+            }
         }
     }
 

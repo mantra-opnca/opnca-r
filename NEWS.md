@@ -2,6 +2,7 @@
 
 # opnca 0.2.4
 
+* `as.data.frame()` of an `opnca()` result gains the trailing columns `plan_hash` and `input_hash`. The first is the SHA-256 of the calculation specification (metrics and policies; the same for both engines) and the second that of the input batch before any policy is applied, so a result can be tied to the data and the settings that produced it. Neither covers the software version or toolchain. The crates are re-synced to the core with this change (opnca `f4d3cfc`).
 * `opnca()` gains `exposure_engine = "blocked"` (default `"fused"`): the fused exposure kernel is run on a blocked layout in which the values of eight profiles at one sample index are adjacent. Results equal those of `"fused"` to rounding and the terminal-slope selection is unchanged; it is rejected with `engine = "reference"` and with the censored and multiple-imputation modes (#19, engine change in opnca#63). The exposure metrics are also no longer computed twice when terminal-slope metrics are requested.
 * `opnca()` listed profile ids with a linear scan per input row, so its time grew with the square of the number of profiles (about 17 of 18 s for 50,200 profiles of 11 samples). Ids are now collected in first-seen order in linear time; results are unchanged (#18).
 

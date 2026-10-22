@@ -11,6 +11,22 @@ use opnca_types::{
 
 use crate::ReferenceEngine;
 
+/// First profile of each (subject, period) cell, built once so the per-subject lookups are
+/// constant time (a scan over all profiles per subject made the reference quadratic in subjects).
+pub(crate) fn first_profile_by_subject_period(
+    profile_subject: &[usize],
+    profile_period: &[usize],
+    n_profiles: usize,
+) -> std::collections::HashMap<(usize, usize), usize> {
+    let mut first = std::collections::HashMap::with_capacity(n_profiles);
+    for p in 0..n_profiles {
+        first
+            .entry((profile_subject[p], profile_period[p]))
+            .or_insert(p);
+    }
+    first
+}
+
 /// Profile-wise reference implementation of bioequivalence evaluation.
 #[allow(
     clippy::wildcard_in_or_patterns,
@@ -33,13 +49,16 @@ pub fn evaluate_bioequivalence_reference(
             let n_subjects = design.subject_sequence.len();
             let mut seq0_diffs = Vec::new();
             let mut seq1_diffs = Vec::new();
+            let first = crate::bioequivalence::first_profile_by_subject_period(
+                &design.profile_subject,
+                &design.profile_period,
+                n_profiles,
+            );
 
             for s in 0..n_subjects {
                 let seq = design.subject_sequence[s];
-                let p0 = (0..n_profiles)
-                    .find(|&p| design.profile_subject[p] == s && design.profile_period[p] == 0);
-                let p1 = (0..n_profiles)
-                    .find(|&p| design.profile_subject[p] == s && design.profile_period[p] == 1);
+                let p0 = first.get(&(s, 0)).copied();
+                let p1 = first.get(&(s, 1)).copied();
 
                 if let (Some(p0), Some(p1)) = (p0, p1) {
                     let d = 0.5 * (log_vals[p1] - log_vals[p0]);

@@ -184,6 +184,8 @@ pub fn write_csv(path: &Path, envelope: &ResultsEnvelope) -> Result<(), IoError>
             "within_imputation_variance",
             "total_variance",
             "uncertainty_kind",
+            "plan_hash",
+            "input_hash",
         ])
         .map_err(|source| IoError::Csv {
             path: path.display().to_string(),
@@ -332,6 +334,8 @@ pub fn write_csv(path: &Path, envelope: &ResultsEnvelope) -> Result<(), IoError>
                     imputation
                         .map(|x| x.uncertainty_kind.as_str())
                         .unwrap_or(""),
+                    r.provenance.plan_hash.as_deref().unwrap_or(""),
+                    r.provenance.input_hash.as_deref().unwrap_or(""),
                 ])
                 .map_err(|source| IoError::Csv {
                     path: path.display().to_string(),
@@ -374,6 +378,7 @@ mod tests {
                 engine: "tensor".into(),
                 backend: "ndarray-cpu".into(),
                 plan_hash: None,
+                input_hash: None,
                 observations: None,
                 model: None,
                 imputation: None,

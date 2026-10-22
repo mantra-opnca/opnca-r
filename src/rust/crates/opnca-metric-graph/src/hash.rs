@@ -1,10 +1,11 @@
 //! Deterministic execution plan hashing (spec §11.6, §11.11, §13.7).
 
+use ndarray::Array2;
 use opnca_policy::{
     BlqPolicy, DiagnosticPolicy, ExecutionPlan, IntegrationPolicy, IntervalPolicy,
     MissingnessPolicy, NumericalPolicy, RoutePolicy, TerminalSelectionPolicy,
 };
-use opnca_types::MetricId;
+use opnca_types::{BatchInput, MetricId};
 use sha2::{Digest, Sha256};
 
 /// Compute a deterministic 64-character hex SHA-256 hash of an [`ExecutionPlan`]
@@ -15,6 +16,59 @@ pub fn compute_plan_hash(plan: &ExecutionPlan) -> String {
     hasher.update(json.as_bytes());
     let result = hasher.finalize();
     format!("{result:x}")
+}
+
+/// Deterministic SHA-256 of an engine input batch, taken before any policy is applied.
+///
+/// Covers the concentration, actual-time, nominal-time and quantification-limit tensors
+/// (shape and IEEE-754 bit patterns, in row-major order), the five observation-state
+/// masks, and the profile metadata (identifiers, dose, route, infusion duration,
+/// interval bounds, urine data, first-dose join, units). Values in structural padding
+/// cells are hashed as zero, so the same data hash alike whether a loader pads with
+/// zero or NaN. Together with [`compute_plan_hash`], which covers the calculation
+/// specification only, this identifies what was calculated and on what.
+pub fn compute_input_hash(batch: &BatchInput) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"opnca-input/v1");
+    let structural = &batch.structural;
+    let floats = |hasher: &mut Sha256, name: &str, tensor: Option<&Array2<f64>>| {
+        hasher.update(name.as_bytes());
+        match tensor {
+            None => hasher.update([0u8]),
+            Some(t) => {
+                hasher.update([1u8]);
+                hasher.update((t.nrows() as u64).to_le_bytes());
+                hasher.update((t.ncols() as u64).to_le_bytes());
+                for ((i, j), v) in t.indexed_iter() {
+                    let masked = structural.get((i, j)).copied().unwrap_or(false);
+                    let value = if masked { 0.0 } else { *v };
+                    hasher.update(value.to_bits().to_le_bytes());
+                }
+            }
+        }
+    };
+    floats(&mut hasher, "concentration", Some(&batch.concentration));
+    floats(&mut hasher, "actual_time", Some(&batch.actual_time));
+    floats(&mut hasher, "nominal_time", batch.nominal_time.as_ref());
+    floats(&mut hasher, "lloq", batch.lloq.as_ref());
+    for (name, mask) in [
+        ("structural", &batch.structural),
+        ("observed", &batch.observed),
+        ("blq", &batch.blq),
+        ("missing", &batch.missing),
+        ("excluded", &batch.excluded),
+    ] {
+        hasher.update(name.as_bytes());
+        hasher.update((mask.nrows() as u64).to_le_bytes());
+        hasher.update((mask.ncols() as u64).to_le_bytes());
+        for v in mask.iter() {
+            hasher.update([u8::from(*v)]);
+        }
+    }
+    hasher.update(b"metadata");
+    let metadata = serde_json::to_string(&batch.metadata).unwrap_or_default();
+    hasher.update(metadata.as_bytes());
+    format!("{:x}", hasher.finalize())
 }
 
 /// Compute a plan hash incorporating engine and backend metadata.

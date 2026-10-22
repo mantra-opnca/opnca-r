@@ -196,6 +196,7 @@ where
                     engine: "tensor:profile-reconstruction".into(),
                     backend: "ndarray-cpu:f64-readout".into(),
                     plan_hash: None,
+                    input_hash: None,
                     observations: None,
                     model: None,
                     imputation: None,

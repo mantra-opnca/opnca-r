@@ -262,7 +262,14 @@ pub struct ObservationProvenance {
 pub struct MetricProvenance {
     pub engine: String,
     pub backend: String,
+    /// SHA-256 of the execution plan (metrics and policies). Identifies the calculation
+    /// specification only; it does not cover the input data (see `input_hash`).
     pub plan_hash: Option<String>,
+    /// SHA-256 of the engine input batch before any policy is applied (concentrations,
+    /// actual and nominal times, quantification limits, observation-state masks, and
+    /// profile metadata). The same data give the same hash from the CLI and the R interface.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_hash: Option<String>,
     /// Present when conventional observation-state policies were applied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observations: Option<ObservationProvenance>,

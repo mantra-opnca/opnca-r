@@ -1,11 +1,21 @@
-//! Pipeline comparison: Tensor-Resident execution vs. Profile-Wise unrolled baseline.
+//! Three ways to run the same simulation $\to$ exposure $\to$ TOST $\to$ power pipeline.
 //!
-//! Demonstrates the speedup and memory efficiency of keeping high-dimensional
-//! simulation dimensions as tensor axes rather than looping over profile objects.
+//! The simulation (`simulate_batched_population_pk`) is a sequential scalar loop over one random
+//! number stream and is shared by all three, so the pipelines differ only in how exposures are made:
+//!
+//! - [`run_inline_loop_pipeline`]: scalar loops over the 5D array with an inline trapezoid (the
+//!   cheapest possible profile-wise implementation; no policy, missing-value or BLQ handling);
+//! - [`run_whole_batch_engine_pipeline`]: one `TensorEngine::compute_exposure_metrics` call per
+//!   design on a single `BatchInput` that holds every profile of that design;
+//! - [`run_profile_wise_unrolled_pipeline`]: one `BatchInput` and one engine call per profile. This
+//!   measures the cost of constructing a general-purpose input object for every profile, not a
+//!   difference between tensor and profile-wise execution.
+//!
+//! None of them uses an accelerator.
 
 use std::time::Instant;
 
-use ndarray::{array, Array2};
+use ndarray::{s, Array2, Array4};
 use opnca_backend_ndarray::NdarrayBackend;
 use opnca_policy::{IntegrationMethod, IntegrationPolicy};
 use opnca_tensor_engine::TensorEngine;
@@ -14,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use super::batched_pk::{simulate_batched_population_pk, SimulationConfig};
 use super::bioequivalence::{
-    evaluate_batched_bioequivalence, student_t_critical_value, BioequivalenceCriteria,
+    evaluate_batched_bioequivalence, report_from_exposure, BioequivalenceCriteria,
     BioequivalenceReport,
 };
 use crate::MlError;
@@ -32,8 +42,24 @@ pub struct PipelineTelemetry {
     pub mode: String,
 }
 
-/// Runs the complete tensor-resident simulation $\to$ exposure $\to$ TOST $\to$ power pipeline.
-pub fn run_tensor_resident_simulation_pipeline(
+fn telemetry(
+    config: &SimulationConfig,
+    n_designs: usize,
+    start: Instant,
+    mode: &str,
+) -> PipelineTelemetry {
+    let duration = start.elapsed().as_secs_f64();
+    let total_profiles = config.simulations * n_designs * config.subjects * config.periods;
+    PipelineTelemetry {
+        total_profiles,
+        duration_ms: duration * 1000.0,
+        throughput_profiles_per_sec: total_profiles as f64 / duration.max(1e-9),
+        mode: mode.into(),
+    }
+}
+
+/// Simulation, scalar-loop exposure with an inline trapezoid, TOST, and power aggregation.
+pub fn run_inline_loop_pipeline(
     config: &SimulationConfig,
     designs: &[Vec<f64>],
     criteria: &BioequivalenceCriteria,
@@ -41,20 +67,136 @@ pub fn run_tensor_resident_simulation_pipeline(
     let start = Instant::now();
     let batch = simulate_batched_population_pk(config, designs)?;
     let report = evaluate_batched_bioequivalence(&batch, criteria)?;
-    let duration = start.elapsed().as_secs_f64();
-
-    let total_profiles = config.simulations * designs.len() * config.subjects * config.periods;
-    let telemetry = PipelineTelemetry {
-        total_profiles,
-        duration_ms: duration * 1000.0,
-        throughput_profiles_per_sec: total_profiles as f64 / duration.max(1e-9),
-        mode: "tensor_resident_whole_batch".into(),
-    };
-
-    Ok((report, telemetry))
+    Ok((
+        report,
+        telemetry(config, designs.len(), start, "inline_scalar_loops"),
+    ))
 }
 
-/// Runs the unrolled profile-wise baseline, materializing individual `BatchInput` objects.
+/// Deprecated name of [`run_inline_loop_pipeline`]; the pipeline never used the tensor engine.
+#[deprecated(
+    note = "this is a scalar loop, not a tensor-engine pipeline; use run_inline_loop_pipeline"
+)]
+pub fn run_tensor_resident_simulation_pipeline(
+    config: &SimulationConfig,
+    designs: &[Vec<f64>],
+    criteria: &BioequivalenceCriteria,
+) -> Result<(BioequivalenceReport, PipelineTelemetry), MlError> {
+    run_inline_loop_pipeline(config, designs, criteria)
+}
+
+fn linear_policy() -> IntegrationPolicy {
+    IntegrationPolicy {
+        method: IntegrationMethod::Linear,
+        bridge_missing: true,
+        actual_time_required: true,
+        aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
+        iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
+    }
+}
+
+fn batch_input(
+    concentration: Array2<f64>,
+    actual_time: Array2<f64>,
+    ids: Vec<ProfileId>,
+    dose: f64,
+) -> BatchInput {
+    let (n, t) = concentration.dim();
+    BatchInput {
+        concentration,
+        actual_time,
+        nominal_time: None,
+        structural: Array2::from_elem((n, t), false),
+        observed: Array2::from_elem((n, t), true),
+        blq: Array2::from_elem((n, t), false),
+        missing: Array2::from_elem((n, t), false),
+        excluded: Array2::from_elem((n, t), false),
+        lloq: None,
+        layout: AxisLayout::DenseRectangular,
+        metadata: BatchMetadata {
+            profile_ids: ids,
+            dose: Array2::from_elem((n, 1), dose),
+            route: vec![Route::Extravascular; n],
+            infusion_duration: None,
+            interval_bounds: None,
+            urine: None,
+            first_dose_profile_index: None,
+            units: UnitSpecification {
+                concentration: "mg/L".into(),
+                time: "h".into(),
+                dose: "mg".into(),
+            },
+        },
+    }
+}
+
+fn profile_id(sim: usize, d: usize, subj: usize, p: usize) -> ProfileId {
+    ProfileId(format!("s{sim}_d{d}_sub{subj}_p{p}"))
+}
+
+/// Simulation, then one tensor-engine call per design on a single `BatchInput` holding every
+/// profile of that design (rows ordered simulation, subject, period).
+pub fn run_whole_batch_engine_pipeline(
+    config: &SimulationConfig,
+    designs: &[Vec<f64>],
+    criteria: &BioequivalenceCriteria,
+) -> Result<(BioequivalenceReport, PipelineTelemetry), MlError> {
+    let start = Instant::now();
+    let batch = simulate_batched_population_pk(config, designs)?;
+    let (n_sim, n_des, n_subj, n_per, _) = batch.concentration.dim();
+    let engine = TensorEngine::new(NdarrayBackend);
+    let policy = linear_policy();
+    let mut auc = Array4::zeros((n_sim, n_des, n_subj, n_per));
+    let mut cmax = Array4::zeros((n_sim, n_des, n_subj, n_per));
+
+    for d in 0..n_des {
+        let len = designs[d].len();
+        let n = n_sim * n_subj * n_per;
+        let mut conc = Array2::zeros((n, len));
+        let mut ids = Vec::with_capacity(n);
+        let mut row = 0;
+        for sim in 0..n_sim {
+            for subj in 0..n_subj {
+                for p in 0..n_per {
+                    conc.row_mut(row).assign(&batch.concentration.slice(s![
+                        sim,
+                        d,
+                        subj,
+                        p,
+                        0..len
+                    ]));
+                    ids.push(profile_id(sim, d, subj, p));
+                    row += 1;
+                }
+            }
+        }
+        let time = Array2::from_shape_fn((n, len), |(_, t)| batch.design_times[[d, t]]);
+        let input = batch_input(conc, time, ids, config.base_params.dose);
+        let exp = engine
+            .compute_exposure_metrics(&input, &policy)
+            .map_err(|e| MlError::Readout(e.to_string()))?;
+        let mut row = 0;
+        for sim in 0..n_sim {
+            for subj in 0..n_subj {
+                for p in 0..n_per {
+                    auc[[sim, d, subj, p]] = exp.auc_last_linear[[row, 0]];
+                    cmax[[sim, d, subj, p]] = exp.cmax[[row, 0]];
+                    row += 1;
+                }
+            }
+        }
+    }
+
+    let report = report_from_exposure(&auc, &cmax, criteria);
+    Ok((
+        report,
+        telemetry(config, n_des, start, "whole_batch_engine_call_per_design"),
+    ))
+}
+
+/// Simulation, then one `BatchInput` and one engine call per profile. The time is dominated by
+/// building the input object for every profile: it measures that construction overhead, not a
+/// difference between tensor and profile-wise execution.
 pub fn run_profile_wise_unrolled_pipeline(
     config: &SimulationConfig,
     designs: &[Vec<f64>],
@@ -62,141 +204,44 @@ pub fn run_profile_wise_unrolled_pipeline(
 ) -> Result<(BioequivalenceReport, PipelineTelemetry), MlError> {
     let start = Instant::now();
     let batch = simulate_batched_population_pk(config, designs)?;
-
-    let (n_sim, n_des, n_subj, n_per, _max_times) = batch.concentration.dim();
+    let (n_sim, n_des, n_subj, n_per, _) = batch.concentration.dim();
     let engine = TensorEngine::new(NdarrayBackend);
-    let policy = IntegrationPolicy {
-        method: IntegrationMethod::Linear,
-        bridge_missing: true,
-        actual_time_required: true,
-        aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
-        iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
-    };
-
-    // Arrays to collect results
-    let mut auc = ndarray::Array4::zeros((n_sim, n_des, n_subj, n_per));
-    let mut cmax = ndarray::Array4::zeros((n_sim, n_des, n_subj, n_per));
+    let policy = linear_policy();
+    let mut auc = Array4::zeros((n_sim, n_des, n_subj, n_per));
+    let mut cmax = Array4::zeros((n_sim, n_des, n_subj, n_per));
 
     for d in 0..n_des {
-        let times_len = designs[d].len();
-        let time_row = batch
-            .design_times
-            .slice(ndarray::s![d, 0..times_len])
-            .to_owned()
-            .into_shape_with_order((1, times_len))
-            .unwrap();
-
-        for s in 0..n_sim {
+        let len = designs[d].len();
+        let time_row = batch.design_times.slice(s![d, 0..len]).to_owned();
+        for sim in 0..n_sim {
             for subj in 0..n_subj {
                 for p in 0..n_per {
                     let conc_row = batch
                         .concentration
-                        .slice(ndarray::s![s, d, subj, p, 0..times_len])
+                        .slice(s![sim, d, subj, p, 0..len])
                         .to_owned()
-                        .into_shape_with_order((1, times_len))
+                        .into_shape_with_order((1, len))
                         .unwrap();
-
-                    // Materialize individual BatchInput profile
-                    let profile_batch = BatchInput {
-                        concentration: conc_row,
-                        actual_time: time_row.clone(),
-                        nominal_time: None,
-                        structural: Array2::from_elem((1, times_len), false),
-                        observed: Array2::from_elem((1, times_len), true),
-                        blq: Array2::from_elem((1, times_len), false),
-                        missing: Array2::from_elem((1, times_len), false),
-                        excluded: Array2::from_elem((1, times_len), false),
-                        lloq: None,
-                        layout: AxisLayout::DenseRectangular,
-                        metadata: BatchMetadata {
-                            profile_ids: vec![ProfileId(format!("s{s}_d{d}_sub{subj}_p{p}"))],
-                            dose: array![[config.base_params.dose]],
-                            route: vec![Route::Extravascular],
-                            infusion_duration: None,
-                            interval_bounds: None,
-                            urine: None,
-                            first_dose_profile_index: None,
-                            units: UnitSpecification {
-                                concentration: "mg/L".into(),
-                                time: "h".into(),
-                                dose: "mg".into(),
-                            },
-                        },
-                    };
-
+                    let profile = batch_input(
+                        conc_row,
+                        time_row.clone().into_shape_with_order((1, len)).unwrap(),
+                        vec![profile_id(sim, d, subj, p)],
+                        config.base_params.dose,
+                    );
                     let exp = engine
-                        .compute_exposure_metrics(&profile_batch, &policy)
+                        .compute_exposure_metrics(&profile, &policy)
                         .map_err(|e| MlError::Readout(e.to_string()))?;
-
-                    auc[[s, d, subj, p]] = exp.auc_last_linear[[0, 0]];
-                    cmax[[s, d, subj, p]] = exp.cmax[[0, 0]];
+                    auc[[sim, d, subj, p]] = exp.auc_last_linear[[0, 0]];
+                    cmax[[sim, d, subj, p]] = exp.cmax[[0, 0]];
                 }
             }
         }
     }
 
-    // TOST evaluation
-    let t_crit = student_t_critical_value(n_subj - 1, criteria.alpha);
-    let log_lower = criteria.lower_limit.ln();
-    let log_upper = criteria.upper_limit.ln();
-
-    let mut pass_auc = Array2::from_elem((n_sim, n_des), false);
-    let mut pass_cmax = Array2::from_elem((n_sim, n_des), false);
-    let mut pass_joint = Array2::from_elem((n_sim, n_des), false);
-    let mut gmr_auc = Array2::zeros((n_sim, n_des));
-    let mut gmr_cmax = Array2::zeros((n_sim, n_des));
-
-    for d in 0..n_des {
-        for s in 0..n_sim {
-            let (is_be_auc, gmr_a) = super::bioequivalence::evaluate_tost_single(
-                &auc, s, d, n_subj, t_crit, log_lower, log_upper,
-            );
-            pass_auc[[s, d]] = is_be_auc;
-            gmr_auc[[s, d]] = gmr_a;
-
-            let (is_be_cmax, gmr_c) = super::bioequivalence::evaluate_tost_single(
-                &cmax, s, d, n_subj, t_crit, log_lower, log_upper,
-            );
-            pass_cmax[[s, d]] = is_be_cmax;
-            gmr_cmax[[s, d]] = gmr_c;
-
-            pass_joint[[s, d]] = is_be_auc && is_be_cmax;
-        }
-    }
-
-    let mut power_auc = ndarray::Array1::zeros(n_des);
-    let mut power_cmax = ndarray::Array1::zeros(n_des);
-    let mut power_joint = ndarray::Array1::zeros(n_des);
-    let mut mean_gmr_auc = ndarray::Array1::zeros(n_des);
-    let mut mean_gmr_cmax = ndarray::Array1::zeros(n_des);
-
-    for d in 0..n_des {
-        power_auc[d] = (0..n_sim).filter(|&s| pass_auc[[s, d]]).count() as f64 / n_sim as f64;
-        power_cmax[d] = (0..n_sim).filter(|&s| pass_cmax[[s, d]]).count() as f64 / n_sim as f64;
-        power_joint[d] = (0..n_sim).filter(|&s| pass_joint[[s, d]]).count() as f64 / n_sim as f64;
-        mean_gmr_auc[d] = (0..n_sim).map(|s| gmr_auc[[s, d]]).sum::<f64>() / n_sim as f64;
-        mean_gmr_cmax[d] = (0..n_sim).map(|s| gmr_cmax[[s, d]]).sum::<f64>() / n_sim as f64;
-    }
-
-    let duration = start.elapsed().as_secs_f64();
-    let total_profiles = n_sim * n_des * n_subj * n_per;
-    let telemetry = PipelineTelemetry {
-        total_profiles,
-        duration_ms: duration * 1000.0,
-        throughput_profiles_per_sec: total_profiles as f64 / duration.max(1e-9),
-        mode: "profile_wise_unrolled_baseline".into(),
-    };
-
+    let report = report_from_exposure(&auc, &cmax, criteria);
     Ok((
-        BioequivalenceReport {
-            power_auc,
-            power_cmax,
-            power_joint,
-            mean_gmr_auc,
-            mean_gmr_cmax,
-            be_pass_joint: pass_joint,
-        },
-        telemetry,
+        report,
+        telemetry(config, n_des, start, "per_profile_batchinput_construction"),
     ))
 }
 
@@ -204,33 +249,53 @@ pub fn run_profile_wise_unrolled_pipeline(
 mod tests {
     use super::*;
 
-    #[test]
-    fn resident_and_unrolled_pipelines_agree_exactly_on_power_and_gmr() {
-        let config = SimulationConfig {
-            simulations: 20,
-            subjects: 12,
+    fn cfg(simulations: usize, subjects: usize, seed: u64) -> SimulationConfig {
+        SimulationConfig {
+            simulations,
+            subjects,
             periods: 2,
-            seed: 42,
+            seed,
             ..Default::default()
-        };
+        }
+    }
+
+    #[test]
+    fn the_three_pipelines_agree_on_decisions_power_and_gmr() {
+        let config = cfg(20, 12, 42);
         let designs = vec![
             vec![0.0, 1.0, 2.0, 4.0, 8.0, 24.0],
             vec![0.0, 2.0, 6.0, 24.0],
         ];
         let criteria = BioequivalenceCriteria::default();
 
-        let (res_report, res_telem) =
-            run_tensor_resident_simulation_pipeline(&config, &designs, &criteria).unwrap();
-        let (unroll_report, unroll_telem) =
+        let (inline, t_inline) = run_inline_loop_pipeline(&config, &designs, &criteria).unwrap();
+        let (whole, t_whole) =
+            run_whole_batch_engine_pipeline(&config, &designs, &criteria).unwrap();
+        let (unrolled, t_unrolled) =
             run_profile_wise_unrolled_pipeline(&config, &designs, &criteria).unwrap();
 
-        assert_eq!(res_report.power_joint, unroll_report.power_joint);
-        assert_eq!(res_report.be_pass_joint, unroll_report.be_pass_joint);
-        for d in 0..designs.len() {
-            assert!((res_report.mean_gmr_auc[d] - unroll_report.mean_gmr_auc[d]).abs() < 1e-10);
-            assert!((res_report.mean_gmr_cmax[d] - unroll_report.mean_gmr_cmax[d]).abs() < 1e-10);
+        for other in [&whole, &unrolled] {
+            assert_eq!(inline.be_pass_joint, other.be_pass_joint);
+            assert_eq!(inline.power_joint, other.power_joint);
+            for d in 0..designs.len() {
+                assert!((inline.mean_gmr_auc[d] - other.mean_gmr_auc[d]).abs() < 1e-10);
+                assert!((inline.mean_gmr_cmax[d] - other.mean_gmr_cmax[d]).abs() < 1e-10);
+            }
         }
+        assert_eq!(t_inline.total_profiles, t_whole.total_profiles);
+        assert_eq!(t_inline.total_profiles, t_unrolled.total_profiles);
+    }
 
-        assert_eq!(res_telem.total_profiles, unroll_telem.total_profiles);
+    #[test]
+    fn deprecated_name_still_runs_the_inline_pipeline() {
+        let config = cfg(5, 6, 7);
+        let designs = vec![vec![0.0, 1.0, 4.0, 24.0]];
+        let criteria = BioequivalenceCriteria::default();
+        #[allow(deprecated)]
+        let (old, t) =
+            run_tensor_resident_simulation_pipeline(&config, &designs, &criteria).unwrap();
+        let (new, _) = run_inline_loop_pipeline(&config, &designs, &criteria).unwrap();
+        assert_eq!(old.be_pass_joint, new.be_pass_joint);
+        assert_eq!(t.mode, "inline_scalar_loops");
     }
 }

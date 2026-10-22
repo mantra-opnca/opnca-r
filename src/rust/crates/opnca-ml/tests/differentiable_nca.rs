@@ -193,7 +193,7 @@ proptest! {
 }
 
 #[test]
-fn tensor_resident_and_profile_wise_agree_across_multiple_designs() {
+fn the_three_simulation_pipelines_agree_across_multiple_designs() {
     let config = SimulationConfig {
         simulations: 30,
         subjects: 18,
@@ -208,13 +208,17 @@ fn tensor_resident_and_profile_wise_agree_across_multiple_designs() {
     ];
     let criteria = BioequivalenceCriteria::default();
 
-    let (res_report, res_telem) =
-        run_tensor_resident_simulation_pipeline(&config, &designs, &criteria).unwrap();
+    let (res_report, res_telem) = run_inline_loop_pipeline(&config, &designs, &criteria).unwrap();
+    let (whole_report, whole_telem) =
+        run_whole_batch_engine_pipeline(&config, &designs, &criteria).unwrap();
     let (unroll_report, unroll_telem) =
         run_profile_wise_unrolled_pipeline(&config, &designs, &criteria).unwrap();
 
-    assert_eq!(res_report.power_joint, unroll_report.power_joint);
-    assert_eq!(res_report.be_pass_joint, unroll_report.be_pass_joint);
+    for other in [&whole_report, &unroll_report] {
+        assert_eq!(res_report.power_joint, other.power_joint);
+        assert_eq!(res_report.be_pass_joint, other.be_pass_joint);
+    }
     assert_eq!(res_telem.total_profiles, unroll_telem.total_profiles);
+    assert_eq!(res_telem.total_profiles, whole_telem.total_profiles);
     assert_eq!(res_telem.total_profiles, 30 * 3 * 18 * 2);
 }

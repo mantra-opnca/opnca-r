@@ -12,7 +12,7 @@ use opnca_types::{
 
 use crate::error::GraphError;
 use crate::graph::MetricGraph;
-use crate::hash::compute_plan_hash;
+use crate::hash::{compute_input_hash, compute_plan_hash};
 use crate::nodes::OperatorNode;
 
 fn ok_or_insufficient(value: f64) -> (Option<f64>, ResultStatus, Vec<QualityFlag>) {
@@ -148,6 +148,7 @@ where
     let graph = MetricGraph::new();
     let required = graph.required_nodes(&plan.metrics)?;
 
+    let input_hash_str = compute_input_hash(batch);
     let prepared = engine
         .apply_conventional_policies(batch, &plan.blq, plan.missingness)
         .map_err(|e| GraphError::Backend(e.to_string()))?;
@@ -489,6 +490,7 @@ where
                     engine: "tensor".into(),
                     backend: "ndarray-cpu".into(),
                     plan_hash: Some(plan_hash_str.clone()),
+                    input_hash: Some(input_hash_str.clone()),
                     observations: Some(prepared.provenance[i].clone()),
                     model: None,
                     imputation: None,
@@ -512,6 +514,7 @@ pub fn execute_reference_plan(
     let graph = MetricGraph::new();
     let required = graph.required_nodes(&plan.metrics)?;
 
+    let input_hash_str = compute_input_hash(batch);
     let prepared = engine
         .apply_conventional_policies(batch, &plan.blq, plan.missingness)
         .map_err(|e| GraphError::Backend(e.to_string()))?;
@@ -726,6 +729,7 @@ pub fn execute_reference_plan(
                     engine: engine_label.to_string(),
                     backend: "reference".into(),
                     plan_hash: Some(plan_hash_str.clone()),
+                    input_hash: Some(input_hash_str.clone()),
                     observations: Some(prepared.provenance[i].clone()),
                     model: None,
                     imputation: None,
