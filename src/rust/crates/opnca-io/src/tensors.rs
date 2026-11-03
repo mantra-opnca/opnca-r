@@ -25,6 +25,7 @@ use serde::Serialize;
 
 use crate::bundle::compute_file_sha256;
 use crate::error::IoError;
+use crate::grouping::{GroupingError, ProfileGroups};
 
 /// Engine that prepares the `prepared` stage. The two are implemented independently and
 /// must export identical snapshots.
@@ -147,7 +148,20 @@ pub struct ExportManifest {
     /// Always `"conventional"`: model-assisted (censored-likelihood / imputed) tensors
     /// are not representable in this schema version.
     pub data_basis: &'static str,
+    /// Grouping metadata (issue #68), aligned with the snapshots' `profile_id`
+    /// coordinate; omitted when no grouping columns are selected. Never part of any
+    /// snapshot tensor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_groups: Option<ProfileGroupsManifest>,
     pub snapshots: Vec<SnapshotManifest>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProfileGroupsManifest {
+    pub columns: Vec<String>,
+    /// `values[p][c]`: profile `p` (in `profile_id` coordinate order), column `c`;
+    /// `null` when missing.
+    pub values: Vec<Vec<Option<String>>>,
 }
 
 fn numpy_dtype(dtype: TensorDtype) -> &'static str {
@@ -175,6 +189,7 @@ pub fn build_manifest(
         input_file: context.input_file.as_ref().map(|p| p.display().to_string()),
         input_sha256,
         data_basis: "conventional",
+        profile_groups: None,
         snapshots: snapshots
             .iter()
             .map(|snapshot| SnapshotManifest {
@@ -207,6 +222,16 @@ pub fn write_export(
     snapshots: &[AnalysisTensorSnapshot],
     context: &ExportContext,
 ) -> Result<PathBuf, IoError> {
+    write_export_grouped(npz_path, snapshots, context, &ProfileGroups::none())
+}
+
+/// [`write_export`], recording `groups` in the manifest when any columns are selected.
+pub fn write_export_grouped(
+    npz_path: &Path,
+    snapshots: &[AnalysisTensorSnapshot],
+    context: &ExportContext,
+    groups: &ProfileGroups,
+) -> Result<PathBuf, IoError> {
     if snapshots.iter().all(|s| s.tensors.is_empty()) {
         return Err(IoError::InvalidValue {
             column: "fields".into(),
@@ -220,7 +245,26 @@ pub fn write_export(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let manifest = build_manifest(snapshots, &npz_file, context)?;
+    let mut manifest = build_manifest(snapshots, &npz_file, context)?;
+    if !groups.is_empty() {
+        let profiles = snapshots
+            .first()
+            .map(|s| s.coordinates.profile_id.clone())
+            .unwrap_or_default();
+        let values = profiles
+            .iter()
+            .map(|p| {
+                groups
+                    .values_of(p)
+                    .map(<[Option<String>]>::to_vec)
+                    .ok_or_else(|| GroupingError::UnknownProfile(p.clone()))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        manifest.profile_groups = Some(ProfileGroupsManifest {
+            columns: groups.columns().to_vec(),
+            values,
+        });
+    }
     let manifest_path = manifest_path_for(npz_path);
     let json = serde_json::to_string_pretty(&manifest)?;
     std::fs::write(&manifest_path, json).map_err(|source| IoError::Write {

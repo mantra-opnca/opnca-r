@@ -52,6 +52,10 @@ pub struct TerminalMetricsBatch {
     pub n_points: Array2<f64>,
     pub lambda_z: Array2<f64>,
     pub intercept: Array2<f64>,
+    /// Time-origin anchor of `intercept` (spec §7.3: each profile's last eligible
+    /// time). The fitted log concentration at time `t` is
+    /// `intercept - lambda_z * (t - anchor_time)`.
+    pub anchor_time: Array2<f64>,
     pub adjusted_r2: Array2<f64>,
     pub half_life: Array2<f64>,
     pub start_time: Array2<f64>,
@@ -240,6 +244,7 @@ where
             n_points: chosen.n,
             lambda_z,
             intercept,
+            anchor_time: chosen.anchor,
             adjusted_r2,
             half_life,
             start_time,
@@ -514,6 +519,7 @@ where
             n_points,
             lambda_z: lambda_z_sel,
             intercept: intercept_sel,
+            anchor_time: anchor,
             adjusted_r2: adjusted_r2_sel,
             half_life: half_life_sel,
             start_time: start_time_sel,

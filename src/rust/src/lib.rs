@@ -4833,6 +4833,265 @@ fn rust_tensors(
     Ok(out)
 }
 
+// ---------------------------------------------------------------------------------------
+// Grouping (opnca-r#21, opnca#68): thin wrappers over the core's `opnca_io::grouping`, the
+// implementation `opnca calculate --group-col/--group-summary` and the MCP server use, so
+// group labels, counts and statistics agree across the three interfaces.
+// ---------------------------------------------------------------------------------------
+
+// Zero-length vectors are never iterated: R 4.5+ does not give them a data pointer,
+// so reading one through extendr aborts the session instead of returning nothing.
+fn strings_vec(x: &Strings) -> Vec<String> {
+    if x.len() == 0 {
+        return Vec::new();
+    }
+    to_string_vec(x)
+}
+
+fn strings_opt(x: &Strings) -> Vec<Option<String>> {
+    if x.len() == 0 {
+        return Vec::new();
+    }
+    x.iter()
+        .map(|v| {
+            if v.is_na() {
+                None
+            } else {
+                Some(AsRef::<str>::as_ref(v).to_string())
+            }
+        })
+        .collect()
+}
+
+fn strings_from_opt(v: &[Option<String>]) -> Strings {
+    Strings::from_values(v.iter().map(|x| match x {
+        Some(s) => Rstr::from(s.as_str()),
+        None => Rstr::na(),
+    }))
+}
+
+fn doubles_from_opt(v: impl Iterator<Item = Option<f64>>) -> Doubles {
+    let v: Vec<Option<f64>> = v.collect();
+    Doubles::from_values(v.into_iter().map(|x| match x {
+        Some(x) => Rfloat::from(x),
+        None => Rfloat::na(),
+    }))
+}
+
+fn integers_from_opt(v: impl Iterator<Item = Option<usize>>) -> Integers {
+    let v: Vec<Option<usize>> = v.collect();
+    Integers::from_values(v.into_iter().map(|x| match x {
+        Some(x) => Rint::from(x as i32),
+        None => Rint::na(),
+    }))
+}
+
+fn list_of_strings(x: &List, what: &str) -> extendr_api::Result<Vec<Vec<Option<String>>>> {
+    x.values()
+        .map(|v| {
+            Strings::try_from(v)
+                .map(|s| strings_opt(&s))
+                .map_err(|_| Error::from(format!("{what} must be character vectors")))
+        })
+        .collect()
+}
+
+/// Composite profile keys for a multi-column `id`: each row's values joined with `|`,
+/// with `\` and `|` escaped (the MCP prepared datasets' `PROFILE_KEY` rule).
+/// @noRd
+#[extendr]
+fn rust_composite_key(parts: List) -> extendr_api::Result<Strings> {
+    let cols = list_of_strings(&parts, "id columns")?;
+    let n = cols.first().map(Vec::len).unwrap_or(0);
+    if cols.iter().any(|c| c.len() != n) {
+        return Err(Error::from("id columns must have equal length"));
+    }
+    let keys: Vec<Option<String>> = (0..n)
+        .map(|i| {
+            let row: Option<Vec<String>> = cols.iter().map(|c| c[i].clone()).collect();
+            row.map(|r| opnca_io::grouping::composite_profile_key(&r))
+        })
+        .collect();
+    Ok(strings_from_opt(&keys))
+}
+
+/// Per-profile grouping values from row-level data, validated constant within each
+/// profile. Returns `profile_id`, one normalised character vector per column (`NA` when
+/// missing) under `values`, and the `notes` about missing values.
+/// @noRd
+#[extendr]
+fn rust_profile_groups(ids: Strings, columns: Strings, values: List) -> extendr_api::Result<List> {
+    let ids = strings_vec(&ids);
+    let columns = strings_vec(&columns);
+    let values = list_of_strings(&values, "grouping columns")?;
+    let groups = opnca_io::grouping::ProfileGroups::from_rows(&ids, &columns, &values)
+        .map_err(|e| Error::from(e.to_string()))?;
+    let profiles = groups.profiles().to_vec();
+    let per_column: Vec<Robj> = (0..columns.len())
+        .map(|c| {
+            let v: Vec<Option<String>> = profiles
+                .iter()
+                .map(|p| groups.values_of(p).and_then(|v| v[c].clone()))
+                .collect();
+            Robj::from(strings_from_opt(&v))
+        })
+        .collect();
+    Ok(list!(
+        profile_id = profiles,
+        values = List::from_names_and_values(&columns, per_column)?,
+        notes = groups.missing_notes()
+    ))
+}
+
+/// Grouped descriptive summary of `opnca()` result columns by the declared grouping
+/// columns (`group_values`, aligned with `group_profiles`), or by the `by` subset.
+/// @noRd
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn rust_group_summary(
+    profile_id: Strings,
+    metric: Strings,
+    estimand: Strings,
+    unit: Strings,
+    status: Strings,
+    value: Doubles,
+    flags: Strings,
+    sensitivity_index: Integers,
+    sensitivity_shift_log: Doubles,
+    group_profiles: Strings,
+    group_columns: Strings,
+    group_values: List,
+    by: Nullable<Strings>,
+) -> extendr_api::Result<List> {
+    let columns = strings_vec(&group_columns);
+    let values = list_of_strings(&group_values, "grouping columns")?;
+    let groups = if columns.is_empty() {
+        opnca_io::grouping::ProfileGroups::none()
+    } else {
+        opnca_io::grouping::ProfileGroups::from_rows(
+            &strings_vec(&group_profiles),
+            &columns,
+            &values,
+        )
+        .map_err(|e| Error::from(e.to_string()))?
+    };
+    let pid = strings_vec(&profile_id);
+    let metric = strings_vec(&metric);
+    let estimand = strings_vec(&estimand);
+    let unit = strings_vec(&unit);
+    let status = strings_vec(&status);
+    let flags = strings_opt(&flags);
+    let value: Vec<Option<f64>> = if value.len() == 0 {
+        Vec::new()
+    } else {
+        value
+            .iter()
+            .map(|v| (!v.is_na() && v.0.is_finite()).then_some(v.0))
+            .collect()
+    };
+    let sidx: Vec<Option<usize>> = if sensitivity_index.len() == 0 {
+        Vec::new()
+    } else {
+        sensitivity_index
+            .iter()
+            .map(|v| (!v.is_na() && v.0 >= 0).then_some(v.0 as usize))
+            .collect()
+    };
+    let shift: Vec<f64> = if sensitivity_shift_log.len() == 0 {
+        Vec::new()
+    } else {
+        sensitivity_shift_log.iter().map(|v| v.0).collect()
+    };
+    let n = pid.len();
+    for (name, len) in [
+        ("metric", metric.len()),
+        ("estimand", estimand.len()),
+        ("unit", unit.len()),
+        ("status", status.len()),
+        ("value", value.len()),
+        ("flags", flags.len()),
+        ("sensitivity_index", sidx.len()),
+        ("sensitivity_shift_log", shift.len()),
+    ] {
+        if len != n {
+            return Err(Error::from(format!(
+                "{name} has {len} values for {n} result rows"
+            )));
+        }
+    }
+    let inputs: Vec<opnca_io::grouping::SummaryInput> = (0..n)
+        .map(|i| {
+            let f: Vec<&str> = flags[i]
+                .as_deref()
+                .map(|f| f.split(';').filter(|x| !x.is_empty()).collect())
+                .unwrap_or_default();
+            opnca_io::grouping::SummaryInput {
+                profile_id: pid[i].clone(),
+                metric: metric[i].clone(),
+                estimand: estimand[i].clone(),
+                unit: unit[i].clone(),
+                status: status[i].clone(),
+                value: value[i],
+                flagged: opnca_io::grouping::is_quality_flagged(&f),
+                sensitivity_index: sidx[i],
+                sensitivity_shift_log: sidx[i].map(|_| shift[i]),
+            }
+        })
+        .collect();
+    let by: Option<Vec<String>> = match by {
+        Nullable::NotNull(b) => Some(strings_vec(&b)),
+        Nullable::Null => None,
+    };
+    let summary = opnca_io::grouping::summarize(&inputs, &groups, by.as_deref())
+        .map_err(|e| Error::from(e.to_string()))?;
+    let rows = &summary.rows;
+    let mut names: Vec<String> = summary.group_columns.clone();
+    let mut cols: Vec<Robj> = (0..summary.group_columns.len())
+        .map(|c| {
+            let v: Vec<Option<String>> = rows.iter().map(|r| r.group.0[c].1.clone()).collect();
+            Robj::from(strings_from_opt(&v))
+        })
+        .collect();
+    let text = |f: fn(&opnca_io::grouping::GroupSummaryRow) -> &String| -> Robj {
+        Robj::from(rows.iter().map(|r| f(r).clone()).collect::<Vec<_>>())
+    };
+    let count = |f: fn(&opnca_io::grouping::GroupSummaryRow) -> usize| -> Robj {
+        Robj::from(rows.iter().map(|r| f(r) as i32).collect::<Vec<_>>())
+    };
+    let num = |f: fn(&opnca_io::grouping::GroupSummaryRow) -> Option<f64>| -> Robj {
+        Robj::from(doubles_from_opt(rows.iter().map(f)))
+    };
+    for (name, col) in [
+        ("metric", text(|r| &r.metric)),
+        ("estimand", text(|r| &r.estimand)),
+        (
+            "sensitivity_index",
+            Robj::from(integers_from_opt(rows.iter().map(|r| r.sensitivity_index))),
+        ),
+        ("sensitivity_shift_log", num(|r| r.sensitivity_shift_log)),
+        ("unit", text(|r| &r.unit)),
+        ("n_profiles", count(|r| r.n_profiles)),
+        ("n_contributing", count(|r| r.n_contributing)),
+        ("n_not_identifiable", count(|r| r.n_not_identifiable)),
+        ("n_insufficient_data", count(|r| r.n_insufficient_data)),
+        ("n_failed", count(|r| r.n_failed)),
+        ("n_flagged", count(|r| r.n_flagged)),
+        ("n_positive", count(|r| r.n_positive)),
+        ("mean", num(|r| r.mean)),
+        ("sd", num(|r| r.sd)),
+        ("cv_pct", num(|r| r.cv_pct)),
+        ("geomean", num(|r| r.geomean)),
+        ("geocv_pct", num(|r| r.geocv_pct)),
+        ("median", num(|r| r.median)),
+        ("min", num(|r| r.min)),
+        ("max", num(|r| r.max)),
+    ] {
+        names.push(name.to_string());
+        cols.push(col);
+    }
+    List::from_names_and_values(&names, cols)
+}
+
 extendr_module! {
     mod opnca;
     fn rust_calculate;
@@ -4848,4 +5107,7 @@ extendr_module! {
     fn rust_metabolite;
     fn rust_fim;
     fn rust_sampling_design;
+    fn rust_composite_key;
+    fn rust_profile_groups;
+    fn rust_group_summary;
 }

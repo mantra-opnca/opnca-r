@@ -59,6 +59,13 @@ previous one. Once a dataset is loaded, the view provides:
   (`USUBJID`, `ACTUAL_TIME`, `CONC`, `DOSE`, ...). Any change is remembered in
   the browser and applied to every other view, so the data only need to be
   mapped once.
+* Optional grouping columns: any number of the dataset's other columns (for
+  example `COHORT`, `ARM` and `DOSE`), ticked in the order the results should be
+  grouped. They are profile metadata, not part of the subject ID, and they never
+  change a parameter. A value that changes within a profile is a data-check
+  error, since it usually means the subject ID does not separate the profiles,
+  and a profile whose value is blank or `NA` is a check and is shown as its own
+  *(missing)* group.
 * A preview of the first rows, sortable by column, so that a swapped time and
   concentration column or a stray header row is evident immediately.
 
@@ -202,11 +209,22 @@ script.
 
 ![The R code panel on the Results view.](img/results-code.png)
 
-When the dataset has more than one dose level, a *Group by* selector splits
-the table, statistics and plots by dose: the parameter table gains a Dose
-column, the summary gets one row per parameter and dose (with its own n), the
-profile plots colour and legend each dose, and the boxplots draw one box per
-dose. The selector is offered only when the profiles differ in dose.
+When grouping columns are chosen on the Data view, the *Group by* selector
+offers their full combination (for example `COHORT × ARM × DOSE`) and starts on
+it. The parameter table gains one column per grouping column, the profile
+plots colour and legend each group, the boxplots draw one box per group, and
+the Summary tab shows the grouped summary that `summary(fit)` returns for the
+same call: one row per parameter and group, with the number of profiles, the
+number that contributed a value and the number without one beside the
+statistics. These are the same statistics as `opnca calculate --group-summary`
+and the MCP server's grouped summaries. Missing grouping values appear as
+*(missing)*. The generated `opnca()` call carries `group_by` and ends with
+`summary(fit)`, and the exports keep the grouping columns after `profile_id`.
+
+Without grouping columns, the selector offers dose when the dataset has more
+than one dose level: the parameter table gains a Dose column, the summary gets
+one row per parameter and dose (with its own n), and the plots split by dose in
+the same way.
 
 ![The Summary tab grouped by dose: one row per parameter and dose. The top dose has n = 2 for the half-life-based parameters because two of its subjects were not sampled long enough for a terminal phase.](img/results-grouped-summary.png)
 
@@ -233,13 +251,15 @@ The **Export** view provides a finished run as files:
 
 * Tables: the parameter table wide (one row per subject, units in the
   headings) or long (one row per subject and parameter, with unit and status),
-  and the summary statistics, as CSV. Missing values are left blank, and text
-  that a spreadsheet would read as a formula is neutralised.
+  and the summary statistics, as CSV. With grouping columns, both parameter
+  tables carry them after `profile_id`, and the summary is the grouped summary
+  for every estimand with its profile and status counts. Missing values are left
+  blank, and text that a spreadsheet would read as a formula is neutralised.
 * Figure: the concentration-time profiles (linear or log) or a boxplot of
   one parameter, redrawn at a fixed size as PNG or SVG. Excluded observations
   are left out, and files are always dark-on-white whatever theme the app is in.
-* Analysis record: a JSON file describing the run, including the column mapping,
-  engine and BLQ method, the parameters, the terminal-phase rules (or null when
+* Analysis record: a JSON file describing the run, including the column mapping
+  (with the grouping columns and the number of groups), engine and BLQ method, the parameters, the terminal-phase rules (or null when
   they were not used), every exclusion with its source, the opnca version and
   an MD5 fingerprint of the data. Alongside it comes an R script that loads the
   user's copy of the data, recreates the exclusions, repeats the `opnca()` call

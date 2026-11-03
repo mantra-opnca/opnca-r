@@ -35,7 +35,7 @@
       title: "Reading results",
       steps: [
         "Every parameter for every profile is in the table; dashes explain themselves (for example no terminal phase).",
-        "Group by a column such as dose to split the table, the summary statistics and the plots.",
+        "Choose grouping columns (cohort, arm, dose, ...) on the Data view to split the table, the summary statistics, the plots and the exports by their full combination; without them, dose groups are offered when doses differ.",
         "Plots show the profiles and the distribution of any parameter you pick."
       ],
       tips: ["Change the rules and re-run if a terminal fit looks wrong; you cannot pick terminal points by hand."]

@@ -59,7 +59,9 @@
       engine: formData.get("engine"),
       blq_method: formData.get("blq_method"),
       metrics: selectedMetrics(formData),
-      terminal: terminalOptions(formData)
+      terminal: terminalOptions(formData),
+      // Grouping columns are chosen on the Data view (shared mapping).
+      group_by: (window.opncaMapping ? window.opncaMapping().group_by : null) || []
     };
   }
 
@@ -70,8 +72,15 @@
   var lastCall = "";
   var codeReady = Promise.resolve();
 
+  var groupNote = document.getElementById("an-group-by");
+
   function render() {
     var config = buildConfig();
+    if (groupNote) {
+      groupNote.textContent = config.group_by.length
+        ? "Grouping: " + config.group_by.join(" × ") + " (chosen on the Data view)"
+        : "Grouping: none (choose grouping columns on the Data view)";
+    }
     var R = window.opncaRCode;
     // Built as a function of the exclusion setup because the app's own
     // OPNCA_EXCLUDED column does not exist in the reader's copy of the data:
@@ -95,6 +104,9 @@
       if (config.tau !== "" && isFinite(Number(config.tau)) && Number(config.tau) > 0) argLines.push("tau = " + Number(config.tau));
       if (config.metrics.length > 0) {
         argLines.push("metrics = " + rVector(config.metrics));
+      }
+      if (config.group_by.length > 0) {
+        argLines.push("group_by = " + rVector(config.group_by));
       }
       if (config.engine && config.engine !== "tensor") argLines.push('engine = "' + config.engine + '"');
       if (config.blq_method && config.blq_method !== "conventional") {
@@ -123,7 +135,10 @@
       lastCall = "fit <- opnca(\n" + argLines.map(function (line) { return "  " + line; }).join(",\n") + "\n)";
       var head = R.loadLines();
       if (exclusionCode) { head.push("", exclusionCode); }
-      return head.join("\n") + "\n\n" + lastCall;
+      var tail = config.group_by.length
+        ? "\n\n# Statistics by " + config.group_by.join(" x ") + ", per parameter and estimand\nsummary(fit)"
+        : "";
+      return head.join("\n") + "\n\n" + lastCall + tail;
     });
   }
 
@@ -180,6 +195,7 @@
   document.addEventListener("opnca:intent", applyIntent);
 
   form.addEventListener("input", render);
+  document.addEventListener("opnca:mapping", render);
   // A newly loaded dataset starts from its own interval: a steady-state demo
   // carries one, anything else clears the last dataset's.
   var tauLoadId = null;
@@ -209,7 +225,11 @@
       var config = buildConfig();
       await codeReady;
       var data = await window.opncaApi.postJson("/api/v1/analysis/calculate", config);
-      window.opncaResults = { rows: data.results || [], config: config, code: output.textContent, call: lastCall, ranAt: new Date(), dataVersion: window.opncaDataVersion, dataset: window.opncaDataset };
+      window.opncaResults = {
+        rows: data.results || [], summary: data.summary || [], groupBy: [].concat(data.group_by || []),
+        config: config, code: output.textContent, call: lastCall, ranAt: new Date(),
+        dataVersion: window.opncaDataVersion, dataset: window.opncaDataset
+      };
       document.dispatchEvent(new CustomEvent("opnca:results", { detail: window.opncaResults }));
       window.opncaSetStatus("Analysis complete.");
       window.opncaShowView("results");

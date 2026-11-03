@@ -76,7 +76,44 @@
         out[role] = guessed;
       }
     });
+    // Grouping columns are never guessed: only a remembered choice that still
+    // names columns of this dataset.
+    out.group_by = [].concat(Array.isArray(saved.group_by) ? saved.group_by : []).filter(function (c) {
+      return columns.indexOf(c) !== -1;
+    });
     return out;
+  }
+
+  // The identity, time and concentration columns cannot be grouping columns.
+  function groupCandidates(schema) {
+    return schema.columns.filter(function (c) {
+      return c !== mapping.id && c !== mapping.time && c !== mapping.concentration;
+    });
+  }
+
+  function renderGroupBy(schema) {
+    var box = document.getElementById("group-by-options");
+    var order = document.getElementById("group-by-order");
+    var candidates = groupCandidates(schema);
+    mapping.group_by = (mapping.group_by || []).filter(function (c) { return candidates.indexOf(c) !== -1; });
+    box.innerHTML = "";
+    candidates.forEach(function (col) {
+      var chip = document.createElement("label");
+      chip.className = "chip-toggle";
+      var input = document.createElement("input");
+      input.type = "checkbox";
+      input.value = col;
+      input.checked = mapping.group_by.indexOf(col) !== -1;
+      input.setAttribute("data-group-col", col);
+      var text = document.createElement("span");
+      text.textContent = col;
+      chip.appendChild(input);
+      chip.appendChild(text);
+      box.appendChild(chip);
+    });
+    order.textContent = mapping.group_by.length
+      ? "Grouped by " + mapping.group_by.join(" × ") + "."
+      : "No grouping: results are summarised over all profiles.";
   }
 
   function fillSelect(select, schema, value) {
@@ -109,7 +146,27 @@
       fillSelect(select, schema, mapping[role]);
       select.classList.toggle("needs-attention", REQUIRED.indexOf(role) !== -1 && !mapping[role]);
     });
+    renderGroupBy(schema);
   }
+
+  // Grouping columns, in the order they were ticked.
+  document.getElementById("group-by-options").addEventListener("change", function (event) {
+    var col = event.target.getAttribute("data-group-col");
+    if (!col || !currentSchema) {
+      return;
+    }
+    var picked = (mapping.group_by || []).filter(function (c) { return c !== col; });
+    if (event.target.checked) {
+      picked.push(col);
+    }
+    mapping.group_by = picked;
+    window.opncaStorage.set("opnca.mapping", JSON.stringify(mapping));
+    lastQc = null;
+    renderGroupBy(currentSchema);
+    propagate(currentSchema);
+    refreshQc();
+    document.dispatchEvent(new CustomEvent("opnca:mapping", { detail: mapping }));
+  });
 
   els.mappingForm.addEventListener("change", function (event) {
     var select = event.target;
@@ -118,6 +175,7 @@
       return;
     }
     mapping[role] = select.value;
+    renderGroupBy(currentSchema);
     window.opncaStorage.set("opnca.mapping", JSON.stringify(mapping));
     lastQc = null;
     renderStats();
@@ -127,7 +185,9 @@
   });
 
   window.opncaMapping = function () {
-    return Object.assign({}, mapping);
+    var copy = Object.assign({}, mapping);
+    copy.group_by = (mapping.group_by || []).slice();
+    return copy;
   };
 
   function el(tag, className, text) {
@@ -301,6 +361,9 @@
         params.set(role, mapping[role]);
       }
     });
+    if (mapping.group_by && mapping.group_by.length) {
+      params.set("group_by", mapping.group_by.join(","));
+    }
     try {
       var qc = await api.getJson("/api/v1/dataset/qc?" + params.toString());
       if (seq !== qcSeq) {

@@ -56,6 +56,18 @@ pub struct SimpleMetrics {
     pub auc_last_linear: Option<f64>,
 }
 
+/// Terminal candidates of one profile with their evaluations
+/// ([`ReferenceEngine::terminal_candidate_evaluations`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProfileTerminalCandidates {
+    /// Eligible points (time order); candidate `start` indexes into this list.
+    pub points: Vec<terminal::EligiblePoint>,
+    /// Every candidate with its rejection reasons; empty when there is no AUC basis.
+    pub evaluations: Vec<terminal::CandidateEvaluation>,
+    /// Time-origin anchor of the candidates' intercepts (last eligible time).
+    pub anchor_time: Option<f64>,
+}
+
 /// A selected terminal slope, plus half-life/AUC∞/AUMC∞/extrapolation diagnostics
 /// (spec §6.3, §7.4), for one profile — or `None` if no candidate met policy.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -263,6 +275,59 @@ impl ReferenceEngine {
             results.push(selected);
         }
         results
+    }
+
+    /// Every terminal candidate of the requested profiles with the selection rules it
+    /// failed (spec §13.7 "terminal candidate tables and rejection reasons"), using the
+    /// same eligible points, AUC basis and [`terminal::evaluate_terminal_candidates`]
+    /// rules as [`Self::compute_terminal`], so the selected entry is exactly what
+    /// `compute_terminal` returns. Profile-wise by design (this is the reference
+    /// engine); used for secondary, labelled diagnostics.
+    pub fn terminal_candidate_evaluations(
+        &self,
+        batch: &BatchInput,
+        integration: &IntegrationPolicy,
+        policy: &TerminalSelectionPolicy,
+        profiles: &[usize],
+    ) -> Vec<ProfileTerminalCandidates> {
+        let exposure = self.compute_exposure_metrics_with_policy(batch, integration);
+        profiles
+            .iter()
+            .map(|&i| {
+                let cmax_index = if policy.exclude_tmax {
+                    self.simple_metrics_cmax_index(batch, i)
+                } else {
+                    None
+                };
+                let points = self.eligible_points(batch, i, cmax_index);
+                let candidates = self.candidates(&points);
+                let e = &exposure[i];
+                let evaluations = match (
+                    e.auc_last_for(integration.method),
+                    e.aumc_last_for(integration.method),
+                    e.clast,
+                    e.tlast,
+                ) {
+                    (Some(auc_last), Some(aumc_last), Some(clast), Some(tlast)) => {
+                        terminal::evaluate_terminal_candidates(
+                            &candidates,
+                            &points,
+                            auc_last,
+                            aumc_last,
+                            clast,
+                            tlast,
+                            policy,
+                        )
+                    }
+                    _ => Vec::new(),
+                };
+                ProfileTerminalCandidates {
+                    anchor_time: points.last().map(|p| p.time),
+                    points,
+                    evaluations,
+                }
+            })
+            .collect()
     }
 
     fn simple_metrics_cmax_index(&self, batch: &BatchInput, profile: usize) -> Option<usize> {

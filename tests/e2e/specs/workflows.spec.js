@@ -1256,3 +1256,80 @@ test("help: the drawer explains the current view, follows navigation, and stays 
   await expect(dialog).toBeHidden();
   await healthy(page, monitor, "help closed");
 });
+
+// ---- Grouping columns (opnca-r#21) -------------------------------------------
+
+const GROUPED_CSV = require("fs").readFileSync(require("path").join(__dirname, "..", "..", "..", "inst", "extdata", "grouped_sample.csv"), "utf8");
+
+async function tickGroup(page, col) {
+  await page.locator('#group-by-options input[data-group-col="' + col + '"]').check();
+  await settle(page);
+}
+
+test("grouping columns: several columns flow through checks, table, summary, plots, code and exports", async ({ page }) => {
+  const monitor = await open(page);
+  await nav(page, "data");
+  await upload(page, "grouped.csv", GROUPED_CSV);
+  await expect(page.locator("#dataset-label")).toContainText("108 rows");
+  await settle(page);
+  // Identity, time and concentration are not offered; ticking order is the grouping order.
+  await expect(page.locator('#group-by-options input[data-group-col="USUBJID"]')).toHaveCount(0);
+  await tickGroup(page, "COHORT");
+  await tickGroup(page, "ARM");
+  await tickGroup(page, "DOSE");
+  await expect(page.locator("#group-by-order")).toContainText("COHORT × ARM × DOSE");
+  await healthy(page, monitor, "grouping chosen");
+
+  // The generated call carries group_by and ends with summary(fit).
+  await nav(page, "codegen");
+  await expect(page.locator("#an-group-by")).toContainText("COHORT × ARM × DOSE");
+  await expect(page.locator("#codegen-output")).toContainText('group_by = c("COHORT", "ARM", "DOSE")');
+  await expect(page.locator("#codegen-output")).toContainText("summary(fit)");
+  await runStandard(page, "results");
+
+  // Parameter table: one column per grouping column; the full tuple is preselected.
+  await expect(page.locator("#rs-group")).toHaveValue("tuple");
+  for (const col of ["COHORT", "ARM", "DOSE"]) {
+    await expect(page.locator("#rs-params th", { hasText: new RegExp("^" + col + "$") })).toHaveCount(1);
+  }
+  const s07 = page.locator("#rs-params tbody tr", { hasText: "S07" });
+  expect((await s07.locator("td").allTextContents()).slice(1, 4)).toEqual(["2", "A", "20"]);
+  await healthy(page, monitor, "grouped parameter table");
+
+  // Summary: the package's grouped summary, six groups with profile counts 3,3,2,1,2,1.
+  await page.locator("#rs-tab-summary").click();
+  const cmax = page.locator("#rs-summary tbody tr", { hasText: "Cmax" });
+  await expect(cmax).toHaveCount(6);
+  expect(await cmax.locator("td:nth-child(5)").allTextContents()).toEqual(["3", "3", "2", "1", "2", "1"]);
+  await healthy(page, monitor, "grouped summary");
+
+  // Plots: one legend entry per group.
+  await page.locator("#rs-tab-profiles").click();
+  await page.locator('[data-plot="mean"]').click();
+  await expect(page.locator("#rs-profile-chart .legend .traces")).toHaveCount(6);
+  await healthy(page, monitor, "grouped mean plot");
+  await expect(page.locator("#rs-code")).toContainText("summary(fit)");
+
+  // Exports keep the grouping columns, and the record lists them.
+  await nav(page, "export");
+  const long = await download(page, () => page.locator("#ex-long").click());
+  expect(long.text.split(/\r?\n/)[0]).toBe("profile_id,COHORT,ARM,DOSE,metric,value,unit,status");
+  const summary = await download(page, () => page.locator("#ex-summary").click());
+  expect(summary.text.split(/\r?\n/)[0]).toMatch(/^COHORT,ARM,DOSE,metric,estimand,/);
+  await expect(page.locator("#ex-facts")).toContainText("COHORT × ARM × DOSE (6 groups)");
+  await healthy(page, monitor, "grouped exports");
+});
+
+test("grouping columns: a value that changes within a profile blocks the analysis", async ({ page }) => {
+  const monitor = await open(page);
+  await nav(page, "data");
+  const lines = GROUPED_CSV.split("\n");
+  lines[2] = lines[2].replace(/,A$/, ",B"); // S01's second row
+  await upload(page, "grouped-bad.csv", lines.join("\n"));
+  await settle(page);
+  await tickGroup(page, "ARM");
+  await expect(page.locator("#qc-list")).toContainText("Grouping column 'ARM' changes within 1 profile(s): S01");
+  await nav(page, "codegen");
+  await expect(page.locator("#codegen-preview")).toBeDisabled();
+  await healthy(page, monitor, "inconsistent grouping blocked");
+});
