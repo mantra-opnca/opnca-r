@@ -94,4 +94,20 @@ rust_fim <- function(ids, actual_time, concentration, dose, route, infusion_dura
 #' @noRd
 rust_sampling_design <- function(dose, clearance, volume, ka, bioavailability, n_samples, min_time, max_time, min_spacing, weight_auc, weight_cmax, weight_terminal, max_iterations, learning_rate) .Call(wrap__rust_sampling_design, dose, clearance, volume, ka, bioavailability, n_samples, min_time, max_time, min_spacing, weight_auc, weight_cmax, weight_terminal, max_iterations, learning_rate)
 
+#' Composite profile keys for a multi-column `id`: each row's values joined with `|`,
+#' with `\` and `|` escaped (the MCP prepared datasets' `PROFILE_KEY` rule).
+#' @noRd
+rust_composite_key <- function(parts) .Call(wrap__rust_composite_key, parts)
+
+#' Per-profile grouping values from row-level data, validated constant within each
+#' profile. Returns `profile_id`, one normalised character vector per column (`NA` when
+#' missing) under `values`, and the `notes` about missing values.
+#' @noRd
+rust_profile_groups <- function(ids, columns, values) .Call(wrap__rust_profile_groups, ids, columns, values)
+
+#' Grouped descriptive summary of `opnca()` result columns by the declared grouping
+#' columns (`group_values`, aligned with `group_profiles`), or by the `by` subset.
+#' @noRd
+rust_group_summary <- function(profile_id, metric, estimand, unit, status, value, flags, sensitivity_index, sensitivity_shift_log, group_profiles, group_columns, group_values, by) .Call(wrap__rust_group_summary, profile_id, metric, estimand, unit, status, value, flags, sensitivity_index, sensitivity_shift_log, group_profiles, group_columns, group_values, by)
+
 # nolint end

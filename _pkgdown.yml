@@ -55,6 +55,8 @@ reference:
       - as.data.frame.opnca_fit
       - diagnostics.opnca_fit
       - terminal_candidates.opnca_fit
+      - summary.opnca_fit
+      - print.opnca_group_summary
 
   - title: "Bioequivalence & outlier screening"
     desc: "Built-in/custom-design BE analysis and point/trajectory outlier diagnostics."

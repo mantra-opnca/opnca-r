@@ -6,6 +6,7 @@ pub mod bundle;
 pub mod design;
 pub mod error;
 pub mod gather;
+pub mod grouping;
 pub mod input;
 pub mod metric_id;
 pub mod outliers;

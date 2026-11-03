@@ -250,7 +250,11 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
   if (!(route %in% names(data))) {
     stop("route column '", route, "' not found in data. ", .opnca_route_hint(), call. = FALSE)
   }
-  ids <- if (!is.null(id) && id %in% names(data)) data[[id]] else seq_len(nrow(data))
+  ids <- if (!is.null(id) && length(id) >= 1L && all(id %in% names(data))) {
+    .opnca_profile_ids(data, id)
+  } else {
+    seq_len(nrow(data))
+  }
   times <- if (!is.null(time) && time %in% names(data)) data[[time]] else seq_len(nrow(data))
   .opnca_check_route_values(data[[route]], ids, times, paste0("route column '", route, "'"))
 }
@@ -261,7 +265,12 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #' (spec section 11.8, section 13.6) and never an R-side `lapply()` over subjects.
 #'
 #' @param data A data frame with one row per observation.
-#' @param id,time,nominal_time,concentration,dose Column names in `data`
+#' @param id Name(s) of the column(s) in `data` that identify a profile. With several
+#'   columns (for example `c("SIM_ID", "USUBJID")`), `profile_id` is the composite key
+#'   built exactly as the MCP server's `PROFILE_KEY` (the values joined with `|`, a
+#'   literal `|` or backslash escaped with a backslash), and the identity columns are
+#'   returned after `profile_id`.
+#' @param time,nominal_time,concentration,dose Column names in `data`
 #'   (strings). `nominal_time` is optional and is retained only for scheduled-occasion
 #'   sparse analyses; ordinary NCA continues to use actual `time`.
 #' @param route Required. Name of the column in `data` that holds the
@@ -329,6 +338,28 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #' @param max_memory_mb Target maximum working memory in MB (default 512). Set to
 #'   `Inf`, `NULL`, or `<= 0` for unlimited memory (single monolithic batch).
 #' @param chunk_size Optional explicit profile chunk size override (default `NULL`).
+#' @param group_by Optional character vector naming any number of grouping columns
+#'   (for example `c("COHORT", "ARM", "DOSE")`): profile metadata that labels each
+#'   profile but is not part of its identity. The values are returned after
+#'   `profile_id`, as text, and [summary.opnca_fit()] summarises the results by their
+#'   full combination. Names relabel a column (`c(COHORT = "GROUP:COHORT")`). See the
+#'   "Grouping" section.
+#' @section Grouping:
+#' A grouping value must be constant within a profile; a value that changes within a
+#' profile stops the call, since it usually means `id` does not separate the profiles
+#' (for example, `ARM` varies within `USUBJID` because `SIM_ID` is not part of `id`).
+#' A blank or `NA` value is reported as `NA` and forms its own group in
+#' [summary.opnca_fit()], with a message counting the profiles concerned. Numbers are
+#' written in their shortest exact form, so `10` and `10.0` are one group, which matches
+#' the labels of `opnca calculate --group-col` and of the MCP server on the same data.
+#' A grouping column may also be a role column such as `dose`. The grouping values never
+#' reach the engine, so every estimate, `plan_hash` and `input_hash` is the same with
+#' and without `group_by`; observed-only, model-assisted and multiple-imputation rows
+#' keep their `estimand` and are never pooled.
+#'
+#' Covariates that are not used for grouping (for example `AGE` or a true simulation
+#' parameter) can still be joined to `as.data.frame(fit)` on `profile_id`.
+#'
 #' @section Route:
 #' Every profile needs an administration route, because it decides which
 #' parameters can be estimated: after an extravascular dose clearance and volume
@@ -382,20 +413,22 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #' `opnca()` ingests whole batches of concentration-time profiles and executes all
 #' NCA operators simultaneously in compiled Rust tensors with zero per-profile R looping.
 #'
-#' Clinical trial simulations and metadata retention:
-#' When analyzing large-scale simulation panels with multi-column design keys
-#' (e.g. `SIM_ID`, `ARM`, `USUBJID`):
-#' 1. Create a composite unique profile ID: `sim_data$profile_id <- paste(sim_data$SIM_ID, sim_data$USUBJID, sep = "_")`.
-#' 2. Extract profile-level metadata: `meta <- distinct(sim_data, profile_id, SIM_ID, USUBJID, ARM, AGE, WEIGHT, DOSE)`.
-#' 3. Execute `fit <- opnca(sim_data, id = "profile_id", ...)`.
-#' 4. Pivot wide: `nca_wide <- as.data.frame(fit) |> dplyr::select(profile_id, metric, value) |> tidyr::pivot_wider(names_from = metric, values_from = value)`.
-#' 5. Join back: `dplyr::left_join(meta, nca_wide, by = "profile_id")`.
-#' @return An `opnca_fit` object. Use `as.data.frame()`, [diagnostics()],
-#'   or [terminal_candidates()] to inspect it.
+#' A simulation panel keyed by several design columns needs no hand-built key or
+#' join: `opnca(sim_data, id = c("SIM_ID", "USUBJID"), group_by = c("ARM", "DOSE"))`
+#' returns `SIM_ID`, `USUBJID`, `ARM` and `DOSE` beside every result, and
+#' `summary(fit)` gives the statistics by `ARM x DOSE`.
+#' @return An `opnca_fit` object. Use `as.data.frame()`, [summary.opnca_fit()],
+#'   [diagnostics()], or [terminal_candidates()] to inspect it.
 #' @examples
 #' theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
 #' fit <- opnca(theoph, metrics = c("cmax", "tmax", "auclast", "lambda_z", "half_life"))
 #' as.data.frame(fit)
+#'
+#' # Grouping columns and a grouped summary:
+#' d <- read.csv(system.file("extdata", "ascending_dose_sample.csv", package = "opnca"))
+#' fit <- opnca(d, group_by = c("COHORT", "DOSE"), metrics = c("cmax", "auclast"))
+#' head(as.data.frame(fit)[, c("profile_id", "COHORT", "DOSE", "metric", "value")])
+#' summary(fit)
 #' @export
 opnca <- function(data,
                    id = "USUBJID",
@@ -426,7 +459,8 @@ opnca <- function(data,
                    terminal = terminal_rules(),
                    route_require_identifiable_systemic_volume = TRUE,
                    max_memory_mb = 512,
-                   chunk_size = NULL) {
+                   chunk_size = NULL,
+                   group_by = NULL) {
   engine <- match.arg(engine)
   reference_terminal <- match.arg(reference_terminal)
   exposure_engine <- match.arg(exposure_engine)
@@ -448,7 +482,9 @@ opnca <- function(data,
     )
   }
 
+  ids <- .opnca_profile_ids(data, id)
   .opnca_check_route(data, route, id, time)
+  groups <- .opnca_profile_groups(data, ids, group_by)
   optional <- .opnca_optional_columns(
     data, lloq, nominal_time, infusion_duration, blq, missing, excluded
   )
@@ -463,7 +499,7 @@ opnca <- function(data,
   chunk_size_val <- if (is.null(chunk_size) || chunk_size <= 0) NULL else as.integer(chunk_size)
 
   results <- rust_calculate(
-    ids = as.character(data[[id]]),
+    ids = ids,
     actual_time = as.double(data[[time]]),
     concentration = as.double(data[[concentration]]),
     dose = as.double(data[[dose]]),
@@ -514,10 +550,12 @@ opnca <- function(data,
   )
 
   .opnca_warn_leading_area(results)
+  results <- .opnca_attach_profile_columns(results, data, ids, id, groups)
 
   structure(
     list(
       results = results,
+      groups = groups,
       call_args = list(
         data = data, id = id, time = time, nominal_time = nominal_time,
         concentration = concentration, dose = dose, route = route,
@@ -534,7 +572,8 @@ opnca <- function(data,
         route_require_identifiable_systemic_volume =
           route_require_identifiable_systemic_volume,
         max_memory_mb = max_memory_mb,
-        chunk_size = chunk_size
+        chunk_size = chunk_size,
+        group_by = group_by
       )
     ),
     class = "opnca_fit"
@@ -625,7 +664,7 @@ terminal_candidates.opnca_fit <- function(x) {
   a <- x$call_args
   lloq_vec <- if (is.null(a$lloq)) NULL else as.double(a$data[[a$lloq]])
   as.data.frame(rust_terminal_candidates(
-    ids = as.character(a$data[[a$id]]),
+    ids = .opnca_profile_ids(a$data, a$id),
     actual_time = as.double(a$data[[a$time]]),
     concentration = as.double(a$data[[a$concentration]]),
     dose = as.double(a$data[[a$dose]]),

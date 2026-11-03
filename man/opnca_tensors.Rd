@@ -35,7 +35,9 @@ opnca_tensors(
 \arguments{
 \item{data}{A data frame with one row per observation.}
 
-\item{id, time, nominal_time, concentration, dose}{Column names in \code{data}
+\item{id}{Name of the column in \code{data} that identifies a profile.}
+
+\item{time, nominal_time, concentration, dose}{Column names in \code{data}
 (strings). \code{nominal_time} is optional and is retained only for scheduled-occasion
 sparse analyses; ordinary NCA continues to use actual \code{time}.}
 

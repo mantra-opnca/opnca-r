@@ -51,6 +51,8 @@ pub enum IoError {
     Empty,
     #[error("unrecognized output format {0:?} (expected \"csv\" or \"json\")")]
     UnknownFormat(String),
+    #[error("{0}")]
+    Grouping(#[from] crate::grouping::GroupingError),
 }
 
 #[derive(Debug, Error)]

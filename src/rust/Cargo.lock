@@ -306,7 +306,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "opnca"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "extendr-api",
  "ndarray 0.15.6",
@@ -323,14 +323,14 @@ dependencies = [
 
 [[package]]
 name = "opnca-backend-api"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "opnca-policy",
 ]
 
 [[package]]
 name = "opnca-backend-ndarray"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "ndarray 0.17.2",
  "opnca-backend-api",
@@ -340,7 +340,7 @@ dependencies = [
 
 [[package]]
 name = "opnca-io"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "csv",
  "ndarray 0.17.2",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "opnca-likelihood"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "ndarray 0.17.2",
  "opnca-types",
@@ -376,7 +376,7 @@ dependencies = [
 
 [[package]]
 name = "opnca-metric-graph"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "ndarray 0.17.2",
  "opnca-backend-api",
@@ -393,7 +393,7 @@ dependencies = [
 
 [[package]]
 name = "opnca-ml"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "csv",
  "ndarray 0.17.2",
@@ -415,7 +415,7 @@ dependencies = [
 
 [[package]]
 name = "opnca-policy"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "opnca-types",
  "serde",
@@ -424,7 +424,7 @@ dependencies = [
 
 [[package]]
 name = "opnca-reference-engine"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "ndarray 0.17.2",
  "opnca-likelihood",
@@ -435,7 +435,7 @@ dependencies = [
 
 [[package]]
 name = "opnca-tensor-engine"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "ndarray 0.17.2",
  "opnca-backend-api",
@@ -448,7 +448,7 @@ dependencies = [
 
 [[package]]
 name = "opnca-types"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "ndarray 0.17.2",
  "serde",
@@ -457,7 +457,7 @@ dependencies = [
 
 [[package]]
 name = "opnca-validation"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "ndarray 0.17.2",
  "opnca-backend-api",

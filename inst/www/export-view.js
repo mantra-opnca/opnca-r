@@ -74,6 +74,13 @@
     var profiles = [];
     var seen = [];
     var units = {};
+    var groupCols = [].concat(results.groupBy || []);
+    var groupOf = {};
+    (results.rows || []).forEach(function (r) {
+      if (!groupOf[r.profile_id]) {
+        groupOf[r.profile_id] = groupCols.map(function (c) { return r[c] === undefined || r[c] === "" ? null : r[c]; });
+      }
+    });
     observed.forEach(function (r) {
       if (seen.indexOf(r.metric) === -1) { seen.push(r.metric); }
       if (!wide[r.profile_id]) { wide[r.profile_id] = {}; profiles.push(r.profile_id); }
@@ -82,27 +89,46 @@
     });
     var metrics = requested.filter(function (m) { return seen.indexOf(m) !== -1; });
     seen.forEach(function (m) { if (metrics.indexOf(m) === -1) { metrics.push(m); } });
-    state = { results: results, observed: observed, wide: wide, metrics: metrics, units: units, profiles: profiles };
+    state = { results: results, observed: observed, wide: wide, metrics: metrics, units: units, profiles: profiles, groupCols: groupCols, groupOf: groupOf };
   }
 
+  // Grouping columns sit after profile_id in every table (empty when missing).
   function wideCsv() {
-    var header = ["profile_id"].concat(state.metrics.map(function (m) {
+    var header = ["profile_id"].concat(state.groupCols).concat(state.metrics.map(function (m) {
       return state.units[m] ? m + " (" + state.units[m] + ")" : m;
     }));
     var rows = state.profiles.map(function (id) {
-      return [id].concat(state.metrics.map(function (m) { return state.wide[id][m]; }));
+      return [id].concat(state.groupOf[id] || []).concat(state.metrics.map(function (m) { return state.wide[id][m]; }));
     });
     return toCsv(header, rows);
   }
 
   function longCsv() {
     var rows = state.observed.map(function (r) {
-      return [r.profile_id, r.metric, isNum(r.value) ? r.value : null, r.unit || "", r.status || ""];
+      return [r.profile_id].concat(state.groupOf[r.profile_id] || [])
+        .concat([r.metric, isNum(r.value) ? r.value : null, r.unit || "", r.status || ""]);
     });
-    return toCsv(["profile_id", "metric", "value", "unit", "status"], rows);
+    return toCsv(["profile_id"].concat(state.groupCols).concat(["metric", "value", "unit", "status"]), rows);
+  }
+
+  // With grouping columns, the grouped summary opnca computed (summary(fit)),
+  // every estimand, with the profile and status counts beside the statistics.
+  var GROUP_SUMMARY_COLUMNS = ["metric", "estimand", "sensitivity_index", "sensitivity_shift_log", "unit",
+    "n_profiles", "n_contributing", "n_not_identifiable", "n_insufficient_data", "n_failed", "n_flagged",
+    "n_positive", "mean", "sd", "cv_pct", "geomean", "geocv_pct", "median", "min", "max"];
+
+  function groupSummaryCsv() {
+    var header = state.groupCols.concat(GROUP_SUMMARY_COLUMNS);
+    var rows = [].concat(state.results.summary || []).map(function (r) {
+      return header.map(function (k) { return r[k] === undefined ? null : r[k]; });
+    });
+    return toCsv(header, rows);
   }
 
   function summaryCsv() {
+    if (state.groupCols.length) {
+      return groupSummaryCsv();
+    }
     var rows = state.metrics.map(function (m) {
       var s = stats.summarize(state.profiles.map(function (id) { return state.wide[id][m]; }));
       return [m, state.units[m] || "", s.n, s.mean, s.sd, s.cv, s.median, s.min, s.max, s.geoMean, s.geoCv];
@@ -219,14 +245,24 @@
       lines.push("", exclusionCode);
     }
     lines.push("", results.call || results.code || "# (no analysis call recorded)", "", "# Long-format results, the parameter table and a CSV copy");
+    var cols = rec.mapping.group_by || [];
+    var keys = ["profile_id"].concat(cols).map(function (c) { return '"' + c + '"'; });
     lines.push(
       "res <- as.data.frame(fit)",
       "res <- res[res$estimand == \"observed_only\", ]",
-      "wide <- reshape(res[, c(\"profile_id\", \"metric\", \"value\")],",
-      "                idvar = \"profile_id\", timevar = \"metric\", direction = \"wide\")",
+      "wide <- reshape(res[, c(" + keys.join(", ") + ", \"metric\", \"value\")],",
+      "                idvar = " + (cols.length ? "c(" + keys.join(", ") + ")" : '"profile_id"') + ", timevar = \"metric\", direction = \"wide\")",
       "names(wide) <- sub(\"^value\\\\.\", \"\", names(wide))",
       "write.csv(wide, \"opnca-parameters.csv\", row.names = FALSE)"
     );
+    if (cols.length) {
+      lines.push(
+        "",
+        "# Summary statistics by " + cols.join(" x ") + ", every estimand",
+        "groups <- as.data.frame(summary(fit))",
+        "write.csv(groups, \"opnca-summary.csv\", row.names = FALSE, na = \"\")"
+      );
+    }
     return lines.join("\n") + "\n";
   }
 
@@ -261,7 +297,8 @@
       },
       mapping: {
         id: config.id || null, time: config.time || null, concentration: config.concentration || null,
-        dose: config.dose || null, route: config.route || null, excluded: config.excluded || null
+        dose: config.dose || null, route: config.route || null, excluded: config.excluded || null,
+        group_by: [].concat(results.groupBy || [])
       },
       settings: { engine: config.engine || null, blq_method: config.blq_method || null, metrics: config.metrics || [] },
       terminal_rules: terminalRules(config),
@@ -272,12 +309,20 @@
           return { id: r.id, time: r.time, concentration: r.concentration, source: r.source };
         })
       },
-      results: { n_profiles: state.profiles.length, n_metrics: state.metrics.length }
+      results: { n_profiles: state.profiles.length, n_metrics: state.metrics.length, n_groups: countGroups() }
     };
     var code = window.opncaExclusionCode && exclusions.rows && exclusions.rows.length
       ? window.opncaExclusionCode(mapping, exclusions) : "";
     rec.script = buildScript(rec, code);
     return rec;
+  }
+
+  // Distinct tuples of grouping values (a missing value is a group of its own).
+  function countGroups() {
+    if (!state.groupCols.length) { return null; }
+    var seen = {};
+    state.profiles.forEach(function (id) { seen[JSON.stringify(state.groupOf[id] || [])] = true; });
+    return Object.keys(seen).length;
   }
 
   function fact(term, value) {
@@ -302,6 +347,9 @@
     fact("Dataset", (record.data.label || "unnamed") + (record.data.n_rows !== null ? " — " + record.data.n_rows + " rows" : ""));
     fact("Data fingerprint", record.data.md5 || "unavailable");
     fact("Profiles", record.results.n_profiles + " profiles, " + record.results.n_metrics + " parameters");
+    if (record.mapping.group_by.length) {
+      fact("Grouping", record.mapping.group_by.join(" × ") + " (" + record.results.n_groups + " groups)");
+    }
     fact("Engine / BLQ", (record.settings.engine || "?") + " / " + (record.settings.blq_method || "?"));
     fact("Terminal rules", describeRules(record.terminal_rules));
     var by = Object.keys(record.exclusions.by_source).map(function (k) { return record.exclusions.by_source[k] + " " + k; });
@@ -370,7 +418,8 @@
       prepare(results);
       els.wideInfo.textContent = state.profiles.length + " profiles × " + state.metrics.length + " parameters";
       els.longInfo.textContent = state.observed.length + " rows";
-      els.summaryInfo.textContent = state.metrics.length + " parameters";
+      els.summaryInfo.textContent = state.metrics.length + " parameters" +
+        (state.groupCols.length ? " by " + state.groupCols.join(" × ") + ", every estimand" : "");
       els.figMetric.innerHTML = "";
       state.metrics.forEach(function (m) {
         var option = document.createElement("option");

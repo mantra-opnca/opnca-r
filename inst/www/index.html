@@ -111,6 +111,12 @@
               <label title="Administration route of each profile. Accepted values (case-insensitive): iv-bolus, iv, bolus; iv-infusion, infusion; extravascular, ev, po, oral.">Route (required) <select data-mapping-role="route"><option value="">(choose the route column)</option></select></label>
               <label>Excluded flag <select data-mapping-role="excluded"><option value="">(none)</option></select></label>
             </form>
+            <fieldset id="group-by" class="group-by">
+              <legend>Grouping columns <span class="muted small">(optional, any number)</span></legend>
+              <p class="muted small">Profile metadata such as cohort, arm or dose. Each value must be constant within a profile, and a blank or NA value is shown as its own (missing) group. Results, summaries, plots and exports are grouped by the full combination, in the order chosen; grouping never changes a parameter.</p>
+              <div id="group-by-options" class="chip-row" role="group" aria-label="Grouping columns"></div>
+              <p class="muted small" id="group-by-order"></p>
+            </fieldset>
             <p class="muted small" id="route-help">Route is required: every profile needs an administration route, because it decides which parameters can be estimated (for example CL/F rather than CL after an oral dose). Use a column holding <code>iv-bolus</code> (or <code>iv</code>, <code>bolus</code>), <code>iv-infusion</code> (or <code>infusion</code>) or <code>extravascular</code> (or <code>ev</code>, <code>po</code>, <code>oral</code>); case and <code>-</code>/<code>_</code> do not matter. Anything else, such as <code>intravascular</code>, is rejected.</p>
           </div>
 
@@ -223,6 +229,7 @@
           <label>Dose <select name="dose" data-role="dose"><option value="">(none)</option></select></label>
           <label title="Administration route of each profile. Accepted values (case-insensitive): iv-bolus, iv, bolus; iv-infusion, infusion; extravascular, ev, po, oral.">Route (required) <select name="route" data-role="route"><option value="">(choose the route column)</option></select></label>
           <label>Excluded (optional) <select name="excluded" data-role="excluded"><option value="">(none)</option></select></label>
+          <p class="muted small" id="an-group-by">Grouping: none (choose grouping columns on the Data view)</p>
         </fieldset>
         </details>
         <fieldset>

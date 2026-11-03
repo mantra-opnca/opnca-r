@@ -36,7 +36,8 @@ opnca(
   terminal = terminal_rules(),
   route_require_identifiable_systemic_volume = TRUE,
   max_memory_mb = 512,
-  chunk_size = NULL
+  chunk_size = NULL,
+  group_by = NULL
 )
 
 \method{as.data.frame}{opnca_fit}(x, ...)
@@ -46,7 +47,13 @@ opnca(
 \arguments{
 \item{data}{A data frame with one row per observation.}
 
-\item{id, time, nominal_time, concentration, dose}{Column names in \code{data}
+\item{id}{Name(s) of the column(s) in \code{data} that identify a profile. With several
+columns (for example \code{c("SIM_ID", "USUBJID")}), \code{profile_id} is the composite key
+built exactly as the MCP server's \code{PROFILE_KEY} (the values joined with \code{|}, a
+literal \code{|} or backslash escaped with a backslash), and the identity columns are
+returned after \code{profile_id}.}
+
+\item{time, nominal_time, concentration, dose}{Column names in \code{data}
 (strings). \code{nominal_time} is optional and is retained only for scheduled-occasion
 sparse analyses; ordinary NCA continues to use actual \code{time}.}
 
@@ -135,13 +142,20 @@ was silently omitted.}
 
 \item{chunk_size}{Optional explicit profile chunk size override (default \code{NULL}).}
 
+\item{group_by}{Optional character vector naming any number of grouping columns
+(for example \code{c("COHORT", "ARM", "DOSE")}): profile metadata that labels each
+profile but is not part of its identity. The values are returned after
+\code{profile_id}, as text, and \code{\link[=summary.opnca_fit]{summary.opnca_fit()}} summarises the results by their
+full combination. Names relabel a column (\code{c(COHORT = "GROUP:COHORT")}). See the
+"Grouping" section.}
+
 \item{x}{An \code{opnca_fit} object.}
 
 \item{...}{Passed to \code{print()}/\code{as.data.frame()} methods; currently unused.}
 }
 \value{
-An \code{opnca_fit} object. Use \code{as.data.frame()}, \code{\link[=diagnostics]{diagnostics()}},
-or \code{\link[=terminal_candidates]{terminal_candidates()}} to inspect it.
+An \code{opnca_fit} object. Use \code{as.data.frame()}, \code{\link[=summary.opnca_fit]{summary.opnca_fit()}},
+\code{\link[=diagnostics]{diagnostics()}}, or \code{\link[=terminal_candidates]{terminal_candidates()}} to inspect it.
 }
 \description{
 The exported R function makes one batch-level Rust call for the whole dataset
@@ -151,17 +165,29 @@ The exported R function makes one batch-level Rust call for the whole dataset
 \code{opnca()} ingests whole batches of concentration-time profiles and executes all
 NCA operators simultaneously in compiled Rust tensors with zero per-profile R looping.
 
-Clinical trial simulations and metadata retention:
-When analyzing large-scale simulation panels with multi-column design keys
-(e.g. \code{SIM_ID}, \code{ARM}, \code{USUBJID}):
-\enumerate{
-\item Create a composite unique profile ID: \code{sim_data$profile_id <- paste(sim_data$SIM_ID, sim_data$USUBJID, sep = "_")}.
-\item Extract profile-level metadata: \code{meta <- distinct(sim_data, profile_id, SIM_ID, USUBJID, ARM, AGE, WEIGHT, DOSE)}.
-\item Execute \code{fit <- opnca(sim_data, id = "profile_id", ...)}.
-\item Pivot wide: \code{nca_wide <- as.data.frame(fit) |> dplyr::select(profile_id, metric, value) |> tidyr::pivot_wider(names_from = metric, values_from = value)}.
-\item Join back: \code{dplyr::left_join(meta, nca_wide, by = "profile_id")}.
+A simulation panel keyed by several design columns needs no hand-built key or
+join: \code{opnca(sim_data, id = c("SIM_ID", "USUBJID"), group_by = c("ARM", "DOSE"))}
+returns \code{SIM_ID}, \code{USUBJID}, \code{ARM} and \code{DOSE} beside every result, and
+\code{summary(fit)} gives the statistics by \verb{ARM x DOSE}.
 }
+\section{Grouping}{
+
+A grouping value must be constant within a profile; a value that changes within a
+profile stops the call, since it usually means \code{id} does not separate the profiles
+(for example, \code{ARM} varies within \code{USUBJID} because \code{SIM_ID} is not part of \code{id}).
+A blank or \code{NA} value is reported as \code{NA} and forms its own group in
+\code{\link[=summary.opnca_fit]{summary.opnca_fit()}}, with a message counting the profiles concerned. Numbers are
+written in their shortest exact form, so \code{10} and \code{10.0} are one group, which matches
+the labels of \verb{opnca calculate --group-col} and of the MCP server on the same data.
+A grouping column may also be a role column such as \code{dose}. The grouping values never
+reach the engine, so every estimate, \code{plan_hash} and \code{input_hash} is the same with
+and without \code{group_by}; observed-only, model-assisted and multiple-imputation rows
+keep their \code{estimand} and are never pooled.
+
+Covariates that are not used for grouping (for example \code{AGE} or a true simulation
+parameter) can still be joined to \code{as.data.frame(fit)} on \code{profile_id}.
 }
+
 \section{Route}{
 
 Every profile needs an administration route, because it decides which
@@ -220,4 +246,10 @@ This applies to every function in the package.
 theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
 fit <- opnca(theoph, metrics = c("cmax", "tmax", "auclast", "lambda_z", "half_life"))
 as.data.frame(fit)
+
+# Grouping columns and a grouped summary:
+d <- read.csv(system.file("extdata", "ascending_dose_sample.csv", package = "opnca"))
+fit <- opnca(d, group_by = c("COHORT", "DOSE"), metrics = c("cmax", "auclast"))
+head(as.data.frame(fit)[, c("profile_id", "COHORT", "DOSE", "metric", "value")])
+summary(fit)
 }

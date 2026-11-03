@@ -46,6 +46,7 @@
 #' export is one batch; it does not use `opnca()`'s profile chunking.
 #'
 #' @inheritParams opnca
+#' @param id Name of the column in `data` that identifies a profile.
 #' @param stage `"both"` (default), `"input"` or `"prepared"`; see the Stages section.
 #' @param fields Optional character vector of field names to return (for example
 #'   `c("concentration", "usable")`). `NULL` (default) returns every field available at

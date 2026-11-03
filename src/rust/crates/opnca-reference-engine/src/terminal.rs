@@ -42,7 +42,7 @@ pub struct TerminalCandidate {
 
 /// One eligible terminal-phase point: actual time and log-concentration, plus which
 /// raw time-axis position it came from (for diagnostics).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EligiblePoint {
     pub raw_index: usize,
     pub time: f64,
@@ -281,14 +281,201 @@ pub fn terminal_diagnostics(
     }
 }
 
-/// Select one terminal candidate from a set already restricted to `n >=
-/// policy.min_points` and (when set) `policy.min_adjusted_r2`,
-/// `policy.min_half_life_span`, and `policy.max_auc_extrapolated_pct` (spec §7.4's
-/// "typical additional rules" — a previously-documented gap in this crate, closed
-/// this phase now that half-life/AUC∞ context exists via [`terminal_diagnostics`]),
-/// using the lexicographic rule of spec §7.4: maximize point count, then adjusted R^2,
-/// then prefer the earliest start as a final deterministic tie-break (spec §14.3's
-/// "deterministic tie-breaking under candidate score ties").
+/// Why a terminal candidate was not selected (spec §7.4 rules, in the order applied).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CandidateRejection {
+    /// Fewer points than `min_points`.
+    TooFewPoints { n: usize, min: usize },
+    /// Adjusted R^2 below `min_adjusted_r2` (or not finite).
+    AdjustedR2BelowMinimum { adjusted_r2: f64, min: f64 },
+    /// Suffix spans fewer half-lives than `min_half_life_span` (or not finite).
+    HalfLifeSpanTooShort { n_half_lives: f64, min: f64 },
+    /// Extrapolated AUC percentage above `max_auc_extrapolated_pct` (or not finite).
+    ExtrapolationTooHigh { pct: f64, max: f64 },
+    /// Slope is not negative while a positive elimination rate is required.
+    NonDecayingSlope,
+    /// Adjusted R^2 more than `adjusted_r2_tolerance` below the best eligible candidate.
+    OutsideAdjustedR2Tolerance {
+        adjusted_r2: f64,
+        best: f64,
+        tolerance: f64,
+    },
+    /// Within tolerance, but another candidate won the tie-break (more points, then
+    /// higher adjusted R^2, then earlier start).
+    NotSelectedByTieBreak,
+}
+
+/// One candidate with the rules it failed; `selected` marks the chosen one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CandidateEvaluation {
+    pub candidate: TerminalCandidate,
+    pub rejections: Vec<CandidateRejection>,
+    pub selected: bool,
+}
+
+/// Evaluate every terminal candidate against the selection policy, recording each
+/// candidate's rejection reasons, and mark the selected one. [`select_terminal`] is
+/// this function's selected candidate, so the two cannot disagree.
+///
+/// Rules (spec §7.4): candidates must have `n >= policy.min_points` and, when set,
+/// `policy.min_adjusted_r2`, `policy.min_half_life_span` and
+/// `policy.max_auc_extrapolated_pct`; then the compatibility mode applies the sign rule
+/// and the adjusted-R^2 tolerance; the winner maximizes point count, then adjusted
+/// R^2, then prefers the earliest start (spec §14.3's deterministic tie-break).
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_terminal_candidates(
+    candidates: &[TerminalCandidate],
+    points: &[EligiblePoint],
+    auc_last: f64,
+    aumc_last: f64,
+    clast: f64,
+    tlast: f64,
+    policy: &TerminalSelectionPolicy,
+) -> Vec<CandidateEvaluation> {
+    let mut evals: Vec<CandidateEvaluation> = candidates
+        .iter()
+        .map(|c| {
+            let mut rejections = Vec::new();
+            if c.n < policy.min_points {
+                rejections.push(CandidateRejection::TooFewPoints {
+                    n: c.n,
+                    min: policy.min_points,
+                });
+            }
+            if let Some(min_r2) = policy.min_adjusted_r2 {
+                // Explicit NaN check alongside `<`, matching `ols_from_sufficient_stats`.
+                if c.adjusted_r2.is_nan() || c.adjusted_r2 < min_r2 {
+                    rejections.push(CandidateRejection::AdjustedR2BelowMinimum {
+                        adjusted_r2: c.adjusted_r2,
+                        min: min_r2,
+                    });
+                }
+            }
+            if policy.min_half_life_span.is_some() || policy.max_auc_extrapolated_pct.is_some() {
+                let diag = terminal_diagnostics(c, points, auc_last, aumc_last, clast, tlast);
+                if let Some(min_span) = policy.min_half_life_span {
+                    if !(diag.n_half_lives.is_finite() && diag.n_half_lives >= min_span) {
+                        rejections.push(CandidateRejection::HalfLifeSpanTooShort {
+                            n_half_lives: diag.n_half_lives,
+                            min: min_span,
+                        });
+                    }
+                }
+                if let Some(max_pct) = policy.max_auc_extrapolated_pct {
+                    if !(diag.pct_auc_extrapolated_obs.is_finite()
+                        && diag.pct_auc_extrapolated_obs <= max_pct)
+                    {
+                        rejections.push(CandidateRejection::ExtrapolationTooHigh {
+                            pct: diag.pct_auc_extrapolated_obs,
+                            max: max_pct,
+                        });
+                    }
+                }
+            }
+            CandidateEvaluation {
+                candidate: *c,
+                rejections,
+                selected: false,
+            }
+        })
+        .collect();
+
+    let eligible: Vec<usize> = (0..evals.len())
+        .filter(|&i| evals[i].rejections.is_empty())
+        .collect();
+    if eligible.is_empty() {
+        return evals;
+    }
+    let sign_ok = |c: &TerminalCandidate| !policy.require_positive_lambda || c.slope < 0.0;
+    let harmonized: Vec<usize> = match policy.compatibility {
+        CompatibilityMode::Pknca => {
+            // Best adjusted R^2 first, computed *before* the decaying-slope filter
+            // (spec §7.4).
+            let r_star = eligible
+                .iter()
+                .map(|&i| evals[i].candidate.adjusted_r2)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let mut kept = Vec::new();
+            for &i in &eligible {
+                let c = evals[i].candidate;
+                let signed = sign_ok(&c);
+                let within = c.adjusted_r2 >= r_star - policy.adjusted_r2_tolerance;
+                if !signed {
+                    evals[i]
+                        .rejections
+                        .push(CandidateRejection::NonDecayingSlope);
+                }
+                if !within {
+                    evals[i]
+                        .rejections
+                        .push(CandidateRejection::OutsideAdjustedR2Tolerance {
+                            adjusted_r2: c.adjusted_r2,
+                            best: r_star,
+                            tolerance: policy.adjusted_r2_tolerance,
+                        });
+                }
+                if signed && within {
+                    kept.push(i);
+                }
+            }
+            kept
+        }
+        CompatibilityMode::SignFirst => {
+            // Require a decaying slope first, then compare adjusted R^2 only among
+            // those — a distinct, explicitly separate selection policy (spec §7.4).
+            let mut signed = Vec::new();
+            for &i in &eligible {
+                if sign_ok(&evals[i].candidate) {
+                    signed.push(i);
+                } else {
+                    evals[i]
+                        .rejections
+                        .push(CandidateRejection::NonDecayingSlope);
+                }
+            }
+            let r_star = signed
+                .iter()
+                .map(|&i| evals[i].candidate.adjusted_r2)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let mut kept = Vec::new();
+            for &i in &signed {
+                let c = evals[i].candidate;
+                if c.adjusted_r2 >= r_star - policy.adjusted_r2_tolerance {
+                    kept.push(i);
+                } else {
+                    evals[i]
+                        .rejections
+                        .push(CandidateRejection::OutsideAdjustedR2Tolerance {
+                            adjusted_r2: c.adjusted_r2,
+                            best: r_star,
+                            tolerance: policy.adjusted_r2_tolerance,
+                        });
+                }
+            }
+            kept
+        }
+    };
+
+    let winner = harmonized.iter().copied().max_by(|&a, &b| {
+        let (a, b) = (&evals[a].candidate, &evals[b].candidate);
+        a.n.cmp(&b.n)
+            .then_with(|| a.adjusted_r2.partial_cmp(&b.adjusted_r2).unwrap())
+            .then_with(|| b.start.cmp(&a.start))
+    });
+    for i in harmonized {
+        if Some(i) == winner {
+            evals[i].selected = true;
+        } else {
+            evals[i]
+                .rejections
+                .push(CandidateRejection::NotSelectedByTieBreak);
+        }
+    }
+    evals
+}
+
+/// Select one terminal candidate (spec §7.4): the selected entry of
+/// [`evaluate_terminal_candidates`].
 #[allow(clippy::too_many_arguments)]
 pub fn select_terminal(
     candidates: &[TerminalCandidate],
@@ -299,82 +486,10 @@ pub fn select_terminal(
     tlast: f64,
     policy: &TerminalSelectionPolicy,
 ) -> Option<TerminalCandidate> {
-    let eligible: Vec<&TerminalCandidate> = candidates
-        .iter()
-        .filter(|c| {
-            if c.n < policy.min_points {
-                return false;
-            }
-            if let Some(min_r2) = policy.min_adjusted_r2 {
-                // Explicit NaN check alongside `<`, matching `ols_from_sufficient_stats`
-                // above: a bare `!(x >= min_r2)` also rejects NaN but reads as a double
-                // negative to clippy's `neg_cmp_op_on_partial_ord` lint.
-                if c.adjusted_r2.is_nan() || c.adjusted_r2 < min_r2 {
-                    return false;
-                }
-            }
-            if policy.min_half_life_span.is_some() || policy.max_auc_extrapolated_pct.is_some() {
-                let diag = terminal_diagnostics(c, points, auc_last, aumc_last, clast, tlast);
-                if let Some(min_span) = policy.min_half_life_span {
-                    if !(diag.n_half_lives.is_finite() && diag.n_half_lives >= min_span) {
-                        return false;
-                    }
-                }
-                if let Some(max_pct) = policy.max_auc_extrapolated_pct {
-                    if !(diag.pct_auc_extrapolated_obs.is_finite()
-                        && diag.pct_auc_extrapolated_obs <= max_pct)
-                    {
-                        return false;
-                    }
-                }
-            }
-            true
-        })
-        .collect();
-    if eligible.is_empty() {
-        return None;
-    }
-
-    let harmonized = match policy.compatibility {
-        CompatibilityMode::Pknca => {
-            // Best adjusted R^2 first, computed *before* the decaying-slope filter
-            // (spec §7.4).
-            let r_star = eligible
-                .iter()
-                .map(|c| c.adjusted_r2)
-                .fold(f64::NEG_INFINITY, f64::max);
-            eligible
-                .into_iter()
-                .filter(|c| {
-                    (!policy.require_positive_lambda || c.slope < 0.0)
-                        && c.adjusted_r2 >= r_star - policy.adjusted_r2_tolerance
-                })
-                .collect::<Vec<_>>()
-        }
-        CompatibilityMode::SignFirst => {
-            // Require a decaying slope first, then compare adjusted R^2 only among
-            // those — a distinct, explicitly separate selection policy (spec §7.4).
-            let signed: Vec<&TerminalCandidate> = eligible
-                .into_iter()
-                .filter(|c| !policy.require_positive_lambda || c.slope < 0.0)
-                .collect();
-            let r_star = signed
-                .iter()
-                .map(|c| c.adjusted_r2)
-                .fold(f64::NEG_INFINITY, f64::max);
-            signed
-                .into_iter()
-                .filter(|c| c.adjusted_r2 >= r_star - policy.adjusted_r2_tolerance)
-                .collect()
-        }
-    };
-
-    harmonized
-        .into_iter()
-        .max_by(|a, b| {
-            a.n.cmp(&b.n)
-                .then_with(|| a.adjusted_r2.partial_cmp(&b.adjusted_r2).unwrap())
-                .then_with(|| b.start.cmp(&a.start))
-        })
-        .copied()
+    evaluate_terminal_candidates(
+        candidates, points, auc_last, aumc_last, clast, tlast, policy,
+    )
+    .into_iter()
+    .find(|e| e.selected)
+    .map(|e| e.candidate)
 }

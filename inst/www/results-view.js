@@ -47,6 +47,9 @@
   var state = {
     results: null, metrics: [], profiles: [], wide: {}, units: {}, raw: null,
     groupOf: {}, groups: [], groupBy: "",
+    // Grouping columns of the analysis (opnca(group_by = )), their values per
+    // profile, and the label of each profile's full tuple of values.
+    groupCols: [], groupVals: {}, tupleOf: {},
     pane: "params", plot: "overlay", log: false, boxLog: false, gridPage: 0,
     boxSel: null, sortCol: null, asc: true, filter: ""
   };
@@ -100,8 +103,23 @@
     return n;
   }
 
+  var MISSING = "(missing)";
+
+  function groupText(v) {
+    return v === null || v === undefined || v === "" ? MISSING : String(v);
+  }
+
   function groupOfProfile(id) {
+    if (state.groupBy === "tuple") {
+      return state.tupleOf[id] || MISSING;
+    }
     return state.groupBy ? state.groupOf[id] || "(unknown)" : "All";
+  }
+
+  // Legend and trace names: "Dose 10" for the dose grouping, the tuple label
+  // ("1 · A · 10") for the analysis's grouping columns.
+  function groupName(g) {
+    return state.groupBy === "dose" ? "Dose " + g : g;
   }
 
   function groupColor(group) {
@@ -140,6 +158,19 @@
     state.wide = wide;
     state.units = units;
     state.hiddenEstimands = rows.length - observed.length;
+    // Grouping columns come with every result row; a missing value is its own
+    // group, shown as "(missing)".
+    state.groupCols = [].concat(results.groupBy || []);
+    state.groupPicked = false;
+    state.groupVals = {};
+    state.tupleOf = {};
+    if (state.groupCols.length) {
+      rows.forEach(function (r) {
+        if (state.groupVals[r.profile_id]) { return; }
+        state.groupVals[r.profile_id] = state.groupCols.map(function (c) { return groupText(r[c]); });
+        state.tupleOf[r.profile_id] = state.groupVals[r.profile_id].join(" · ");
+      });
+    }
     state.boxSel = null;
     state.gridPage = 0;
   }
@@ -179,17 +210,41 @@
     });
     state.raw = raw;
     state.groupOf = groupOf;
-    // Dose groups: only offered when the profiles actually differ.
-    var offered = m.dose && new Set(Object.keys(groupOf).map(function (k) { return groupOf[k]; })).size > 1;
-    els.group.innerHTML = '<option value="">(none)</option>' + (offered ? '<option value="dose">Dose</option>' : "");
-    els.group.value = offered && state.groupBy === "dose" ? "dose" : "";
-    state.groupBy = els.group.value;
+    renderGroupPicker(m);
     updateGroups();
+  }
+
+  // The analysis's grouping columns are offered (and chosen) first; without
+  // them, dose groups are offered when the profiles actually differ.
+  function renderGroupPicker(m) {
+    var options = '<option value="">(none)</option>';
+    if (state.groupCols.length) {
+      var opt = document.createElement("option");
+      opt.value = "tuple";
+      opt.textContent = state.groupCols.join(" × ");
+      els.group.innerHTML = options + opt.outerHTML;
+      els.group.value = state.groupBy === "" && state.groupPicked ? "" : "tuple";
+    } else {
+      var offered = m && m.dose && new Set(Object.keys(state.groupOf).map(function (k) { return state.groupOf[k]; })).size > 1;
+      els.group.innerHTML = options + (offered ? '<option value="dose">Dose</option>' : "");
+      els.group.value = offered && state.groupBy === "dose" ? "dose" : "";
+    }
+    state.groupBy = els.group.value;
   }
 
   function updateGroups() {
     var set = {};
     state.profiles.forEach(function (id) { set[groupOfProfile(id)] = true; });
+    if (state.groupBy === "tuple") {
+      // The order of the grouped summary: first appearance in profile order.
+      var seen = [];
+      state.profiles.forEach(function (id) {
+        var g = groupOfProfile(id);
+        if (seen.indexOf(g) === -1) { seen.push(g); }
+      });
+      state.groups = seen;
+      return;
+    }
     state.groups = Object.keys(set).sort(function (a, b) {
       var na = Number(a);
       var nb = Number(b);
@@ -231,9 +286,8 @@
       tr.appendChild(cell);
     }
     th("Profile", "__id", false);
-    if (grouped) {
-      tr.appendChild(el("th", null, "Dose"));
-    }
+    var groupHeads = state.groupBy === "tuple" ? state.groupCols : grouped ? ["Dose"] : [];
+    groupHeads.forEach(function (h) { tr.appendChild(el("th", null, h)); });
     state.metrics.forEach(function (m) { th(heading(m), m, true); });
     thead.appendChild(tr);
     table.appendChild(thead);
@@ -242,7 +296,11 @@
     ids.forEach(function (id) {
       var row = el("tr");
       row.appendChild(el("td", null, id));
-      if (grouped) {
+      if (state.groupBy === "tuple") {
+        (state.groupVals[id] || []).forEach(function (v) {
+          row.appendChild(el("td", v === MISSING ? "cell-na" : null, v));
+        });
+      } else if (grouped) {
         row.appendChild(el("td", null, groupOfProfile(id)));
       }
       state.metrics.forEach(function (m) {
@@ -278,7 +336,50 @@
 
   // ---- summary table ----------------------------------------------------
 
+  // The grouped summary opnca computed (summary(fit), the same statistics as
+  // the CLI and the MCP server), observed-only estimand as on the rest of this
+  // page: one row per parameter and full tuple of grouping values.
+  function renderServerSummary() {
+    var cols = state.groupCols;
+    var rows = [].concat(state.results.summary || []).filter(function (r) { return !r.estimand || r.estimand === "observed_only"; });
+    var table = el("table");
+    var head = ["Parameter"].concat(cols).concat(["Profiles", "n", "Not available", "Mean", "SD", "CV %", "Median", "Min", "Max", "Geo. mean", "Geo. CV %"]);
+    var tr = el("tr");
+    head.forEach(function (h, i) { tr.appendChild(el("th", i <= cols.length ? null : "cell-numeric", h)); });
+    var thead = el("thead");
+    thead.appendChild(tr);
+    table.appendChild(thead);
+    var tbody = el("tbody");
+    state.metrics.forEach(function (m) {
+      rows.filter(function (r) { return r.metric === m; }).forEach(function (r) {
+        var row = el("tr");
+        row.appendChild(el("td", null, heading(m)));
+        cols.forEach(function (c) {
+          var v = groupText(r[c]);
+          row.appendChild(el("td", v === MISSING ? "cell-na" : null, v));
+        });
+        var unavailable = (r.n_profiles || 0) - (r.n_contributing || 0);
+        [r.n_profiles, r.n_contributing, unavailable].forEach(function (v) {
+          row.appendChild(el("td", "cell-numeric", String(v === undefined || v === null ? 0 : v)));
+        });
+        [r.mean, r.sd, r.cv_pct, r.median, r.min, r.max, r.geomean, r.geocv_pct].forEach(function (v) {
+          var td = el("td", "cell-numeric", fmt(v));
+          if (!isNum(v)) { td.className += " cell-na"; }
+          row.appendChild(td);
+        });
+        tbody.appendChild(row);
+      });
+    });
+    table.appendChild(tbody);
+    els.summary.innerHTML = "";
+    els.summary.appendChild(table);
+  }
+
   function renderSummary() {
+    if (state.groupBy === "tuple") {
+      renderServerSummary();
+      return;
+    }
     var grouped = !!state.groupBy;
     var table = el("table");
     var head = ["Parameter"].concat(grouped ? ["Dose"] : []).concat(["n", "Mean", "SD", "CV %", "Median", "Min", "Max", "Geo. mean", "Geo. CV %"]);
@@ -323,7 +424,7 @@
       seen[g] = true;
       var s = included(state.raw[id]);
       return {
-        x: s.t, y: s.c, mode: "lines+markers", type: "scatter", name: state.groupBy ? "Dose " + g : id,
+        x: s.t, y: s.c, mode: "lines+markers", type: "scatter", name: state.groupBy ? groupName(g) : id,
         legendgroup: g, showlegend: state.groupBy ? first : state.profiles.length <= 12,
         line: { color: groupColor(g), width: 1.3 }, marker: { size: 5 },
         hovertemplate: id + "<br>t=%{x}, C=%{y}<extra></extra>"
@@ -360,7 +461,7 @@
         x: pts.map(function (p) { return p.t; }), y: pts.map(function (p) { return p.mean; }),
         error_y: { type: "data", array: pts.map(function (p) { return p.sd === null ? 0 : p.sd; }), visible: true, color: groupColor(g), thickness: 1.2 },
         customdata: pts.map(function (p) { return p.n; }),
-        mode: "lines+markers", type: "scatter", name: state.groupBy ? "Dose " + g : "Mean ± SD",
+        mode: "lines+markers", type: "scatter", name: state.groupBy ? groupName(g) : "Mean ± SD",
         line: { color: groupColor(g), width: 2 }, marker: { size: 7 },
         hovertemplate: "t=%{x}<br>mean=%{y}<br>n=%{customdata}<extra></extra>"
       };
@@ -517,7 +618,7 @@
         anyValues = true;
         traces.push({
           type: "box", y: ids.map(function (id) { return state.wide[id][m].value; }), text: ids,
-          name: state.groupBy ? "Dose " + g : "All", xaxis: "x" + n, yaxis: "y" + n,
+          name: state.groupBy ? groupName(g) : "All", xaxis: "x" + n, yaxis: "y" + n,
           marker: { color: groupColor(g), size: 5 }, line: { color: groupColor(g) },
           boxpoints: "all", jitter: 0.4, pointpos: 0, boxmean: false,
           showlegend: i === 0 && !!state.groupBy, legendgroup: g,
@@ -559,7 +660,10 @@
   // The analysis call exactly as it ran, then the tables on screen in base R.
   function renderCode() {
     var base = (state.results && state.results.code) || "# run the analysis to generate code";
-    var text = base + [
+    var cols = state.groupCols;
+    var keys = ["profile_id"].concat(cols).map(function (c) { return '"' + c + '"'; });
+    var idvar = cols.length ? "c(" + keys.join(", ") + ")" : '"profile_id"';
+    var lines = [
       "",
       "",
       "# One row per profile and parameter (long format), observed-only estimand",
@@ -567,20 +671,30 @@
       "res <- res[res$estimand == \"observed_only\", ]",
       "",
       "# Wide table: one row per profile, one column per parameter",
-      "wide <- reshape(res[, c(\"profile_id\", \"metric\", \"value\")],",
-      "                idvar = \"profile_id\", timevar = \"metric\", direction = \"wide\")",
+      "wide <- reshape(res[, c(" + keys.join(", ") + ", \"metric\", \"value\")],",
+      "                idvar = " + idvar + ", timevar = \"metric\", direction = \"wide\")",
       "names(wide) <- sub(\"^value\\\\.\", \"\", names(wide))",
-      "",
-      "# Summary statistics per parameter",
-      "summary_stats <- t(sapply(wide[-1], function(x) {",
-      "  x <- x[is.finite(x)]",
-      "  c(n = length(x), mean = mean(x), sd = sd(x), cv_pct = 100 * sd(x) / mean(x),",
-      "    median = median(x), min = min(x), max = max(x),",
-      "    geo_mean = exp(mean(log(x[x > 0]))))",
-      "}))",
-      "summary_stats"
-    ].join("\n");
-    codeBlock.set(text);
+      ""
+    ];
+    if (cols.length) {
+      lines = lines.concat([
+        "# Summary statistics by " + cols.join(" x ") + " (the Summary tab): one row per",
+        "# group, parameter and estimand, from the same code as the CLI and MCP server",
+        "summary(fit)"
+      ]);
+    } else {
+      lines = lines.concat([
+        "# Summary statistics per parameter",
+        "summary_stats <- t(sapply(wide[-1], function(x) {",
+        "  x <- x[is.finite(x)]",
+        "  c(n = length(x), mean = mean(x), sd = sd(x), cv_pct = 100 * sd(x) / mean(x),",
+        "    median = median(x), min = min(x), max = max(x),",
+        "    geo_mean = exp(mean(log(x[x > 0]))))",
+        "}))",
+        "summary_stats"
+      ]);
+    }
+    codeBlock.set(base + lines.join("\n"));
   }
 
   function renderNotes() {
@@ -658,6 +772,9 @@
     state.groupOf = {};
     state.groups = [];
     state.groupBy = "";
+    state.groupCols = [];
+    state.groupVals = {};
+    state.tupleOf = {};
     render();
   }
 
@@ -671,6 +788,7 @@
       await fetchRaw();
     } catch (err) {
       state.raw = null;
+      renderGroupPicker(window.opncaMapping ? window.opncaMapping() : {});
       window.opncaSetStatus("Could not load profiles for the plots: " + err.message, true);
     }
     updateGroups();
@@ -692,6 +810,7 @@
   });
   els.group.addEventListener("change", function () {
     state.groupBy = els.group.value;
+    state.groupPicked = true;
     updateGroups();
     renderPane();
   });

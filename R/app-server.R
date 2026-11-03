@@ -245,11 +245,28 @@
 # options the generated code would use, not just the code text. Still
 # exactly one call into opnca(), matching this package's own discipline.
 .opnca_app_run_calculate <- function(data, body) {
+  .opnca_app_run_calculate_full(data, body)$results
+}
+
+# Grouping columns from a request body: any number of dataset columns (a JSON
+# array, or one string), in summary order; empty means none.
+.opnca_app_group_by <- function(x) {
+  x <- as.character(unlist(x %||% character(0), use.names = FALSE))
+  x[!is.na(x) & nzchar(x)]
+}
+
+# The calculate action behind the Analyze view: the per-profile results (core
+# columns, with the selected grouping columns after profile_id), the grouped
+# summary from summary.opnca_fit() (the same shared implementation as the CLI
+# and the MCP server, so the app's statistics are the package's), and the
+# grouping columns used.
+.opnca_app_run_calculate_full <- function(data, body) {
   body <- body %||% list()
 
   col_args <- .opnca_app_merge_args(.opnca_app_calculate_column_defaults(), body)
   excluded_col <- body$excluded
-  missing_cols <- .opnca_app_missing_columns(data, c(unlist(col_args, use.names = FALSE), excluded_col))
+  group_by <- .opnca_app_group_by(body$group_by)
+  missing_cols <- .opnca_app_missing_columns(data, c(unlist(col_args, use.names = FALSE), excluded_col, group_by))
   if (length(missing_cols) > 0) {
     stop(paste0("Column(s) not found in the loaded dataset: ", paste(missing_cols, collapse = ", ")), call. = FALSE)
   }
@@ -280,13 +297,19 @@
     excluded = if (is.null(excluded_col) || !nzchar(excluded_col)) NULL else excluded_col,
     tau = tau,
     metrics = metrics, engine = engine, model = blq_model(blq_method),
-    terminal = .opnca_app_build_terminal_rules(body$terminal)
+    terminal = .opnca_app_build_terminal_rules(body$terminal),
+    group_by = if (length(group_by)) group_by else NULL
   )
   # `as.data.frame(fit)` carries ~40 provenance columns, most blank for an
   # ordinary observed-only result - the app's preview table shows just the
   # core columns, matching the CLI's own established display convention for
   # a quick-look table (docs/guide/01_getting_started.md).
-  as.data.frame(fit)[, c("profile_id", "metric", "estimand", "value", "unit", "status")]
+  results <- as.data.frame(fit)[, c("profile_id", group_by, "metric", "estimand", "value", "unit", "status")]
+  list(
+    results = results,
+    summary = as.data.frame(structure(summary(fit), class = "data.frame")),
+    group_by = group_by
+  )
 }
 
 # Builds an opnca_terminal_rules object from the (possibly partial) JSON
@@ -513,7 +536,7 @@
 # carry a severity: "error" means opnca() cannot give a meaningful answer for
 # the data as mapped (the UI blocks running the analysis), "warning" means it
 # will run but a result may be missing or suspect, "info" is context.
-.opnca_app_qc <- function(data, id, time, concentration, dose = NULL, route = NULL, excluded = NULL) {
+.opnca_app_qc <- function(data, id, time, concentration, dose = NULL, route = NULL, excluded = NULL, group_by = NULL) {
   findings <- list()
   add <- function(severity, code, message, profiles = NULL) {
     findings[[length(findings) + 1L]] <<- list(
@@ -631,6 +654,34 @@
         if (length(unique(r[unknown])) > 5L) ", ..." else "",
         ". Recode to one of: ", accepted, "."
       ), ids[unknown])
+    }
+  }
+  # Grouping columns: the core decides (the same rule opnca(group_by = ) applies);
+  # the listed profiles compare the values as numbers where they are numbers.
+  for (g in group_by) {
+    text <- .opnca_group_text(data[[g]])
+    check <- tryCatch(rust_profile_groups(ids, g, list(text)), error = function(e) e)
+    v <- trimws(text)
+    v[v %in% c("", "NA")] <- NA
+    num <- suppressWarnings(as.numeric(v))
+    key <- ifelse(is.na(v), "<missing>", ifelse(is.finite(num), paste0("n:", sprintf("%.15g", num)), paste0("s:", v)))
+    if (inherits(check, "error") && !grepl("not constant within profile", conditionMessage(check), fixed = TRUE)) {
+      add("error", "group_invalid", paste0("Grouping column '", g, "' cannot be used: ", conditionMessage(check)))
+    } else if (inherits(check, "error")) {
+      varying <- names(by_id)[vapply(by_id, function(i) length(unique(key[i])) > 1L, logical(1))]
+      add("error", "group_inconsistent", paste0(
+        "Grouping column '", g, "' changes within ", max(length(varying), 1L), " profile(s)",
+        if (length(varying)) paste0(": ", .opnca_app_qc_ids(varying)) else "",
+        ". A grouping value must be constant within a profile; map a subject ID that separates the profiles or correct the data."
+      ), varying)
+    } else {
+      absent <- names(by_id)[vapply(by_id, function(i) all(is.na(v[i])), logical(1))]
+      if (length(absent) > 0L) {
+        add("warning", "group_missing", paste0(
+          length(absent), " profile(s) have no '", g, "' value; they are shown as their own (missing) group: ",
+          .opnca_app_qc_ids(absent), "."
+        ), absent)
+      }
     }
   }
   if (!is.null(excluded)) {
@@ -869,8 +920,10 @@
   dose_col <- optional("dose")
   route_col <- optional("route")
   excluded_col <- optional("excluded")
+  # Grouping columns arrive comma-separated (?group_by=COHORT,ARM).
+  group_cols <- if (is.null(q$group_by) || !nzchar(q$group_by)) NULL else strsplit(q$group_by, ",", fixed = TRUE)[[1L]]
 
-  missing_cols <- .opnca_app_missing_columns(data, c(id_col, time_col, conc_col, dose_col, route_col, excluded_col))
+  missing_cols <- .opnca_app_missing_columns(data, c(id_col, time_col, conc_col, dose_col, route_col, excluded_col, group_cols))
   if (length(missing_cols) > 0) {
     response$status <- 400L
     return(.opnca_error_envelope(
@@ -878,7 +931,7 @@
       paste0("Column(s) not found in the loaded dataset: ", paste(missing_cols, collapse = ", "))
     ))
   }
-  .opnca_ok_envelope(.opnca_app_qc(data, id_col, time_col, conc_col, dose_col, route_col, excluded_col))
+  .opnca_ok_envelope(.opnca_app_qc(data, id_col, time_col, conc_col, dose_col, route_col, excluded_col, group_cols))
 }
 
 .opnca_route_dataset_profiles <- function(request, response, port, dataset_env) {
@@ -1089,13 +1142,17 @@
     return(missing_dataset)
   }
 
-  result <- tryCatch(.opnca_app_run_calculate(dataset_env$data, body), error = function(e) e)
+  result <- tryCatch(.opnca_app_run_calculate_full(dataset_env$data, body), error = function(e) e)
   if (inherits(result, "error")) {
     response$status <- if (grepl("^Column\\(s\\) not found", conditionMessage(result))) 400L else 422L
     return(.opnca_error_envelope("CALCULATION_FAILED", conditionMessage(result)))
   }
 
-  .opnca_ok_envelope(list(results = result))
+  .opnca_ok_envelope(list(
+    results = result$results,
+    summary = result$summary,
+    group_by = I(result$group_by)
+  ))
 }
 
 .opnca_route_analysis_terminal <- function(request, response, body, port, dataset_env) {
