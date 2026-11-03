@@ -1,0 +1,4 @@
+{
+ "shows": "Concentration (ng/mL) against actual time since dose (h), one panel per profile (the first 24 profiles in data.csv order), on a log10 concentration axis. Observed samples are joined by a grey line; BLQ samples (drawn at the LLOQ when it is known), missing and excluded samples are marked by shape and colour.",
+ "does_not_show": "It does not show the BLQ substitution, missing-sample bridging or integration rule the analysis used, nominal times, or any fitted model; the line between samples is not the AUC integration path. Samples without a concentration (or non-positive on a log axis) are not drawn. An unusual-looking point is not evidence of a data error."
+}

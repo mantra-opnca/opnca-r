@@ -1,0 +1,194 @@
+---
+title: "Using opnca from an AI agent (MCP server)"
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 8, fig.height = 5)
+example <- function(...) file.path("mcp-example", ...)
+run_in <- function(dir, file) {
+  old <- setwd(dir)
+  on.exit(setwd(old))
+  env <- new.env()
+  sys.source(file, envir = env)
+  invisible(NULL)
+}
+```
+
+The opnca command-line tool includes a [Model Context
+Protocol](https://modelcontextprotocol.io) (MCP) server, `opnca mcp`, through which an AI
+agent such as Claude Code can run the whole noncompartmental analysis workflow: importing
+and preparing data with recorded lineage, freezing an analysis plan, running it,
+reviewing diagnostics, comparing sensitivity branches and verifying a reproducibility
+bundle. The server contains no language model and uses the same Rust engines as this
+package, so a run made through the server can be reproduced exactly in R. This article
+describes what the server provides for R users: a script that reruns any run with this
+package and checks that the results match, and ggplot2 recipes over a run's outputs. The
+server itself, its tools and its safety model are described in the [user
+guide](https://mantra-opnca.github.io/opnca/guide/19_mcp_server.html).
+
+## Setting up a client
+
+The server is part of the opnca release binaries. An MCP client starts it as a separate
+process for one approved workspace directory; for Claude Code, a `.mcp.json` file in the
+project is enough:
+
+```json
+{
+  "mcpServers": {
+    "opnca": {
+      "command": "opnca",
+      "args": ["mcp", "--workspace", "/path/to/study"]
+    }
+  }
+}
+```
+
+After a run completes, the agent can request R code with the `r_code` tool: `kind =
+"script"` for the reproducing script, or `kind = "ggplot"` with a recipe name. The code is
+generated from fixed templates filled with the run's frozen settings, and every template
+is executed by opnca's test suite, so the agent does not write the analysis code itself.
+The `r_api` tool returns this package's function signatures, defaults and the mapping
+from the server's setting names to R arguments.
+
+The examples below use artifacts from real server runs on the sample data bundled with
+this package, stored with this article: a calculation on `cohort_sample.csv`, a 2x2
+bioequivalence analysis on `be_2x2_sample.csv`, and a sensitivity branch that recomputed
+the same metrics with the linear trapezoidal rule.
+
+## Reproducing a run in R
+
+The script reads the run's prepared dataset (`data.csv`, in canonical units of ng/mL, h
+and mg), calls `opnca()` with every setting of the frozen plan written out, and compares
+the result with the run's `results.csv`: the plan and input hashes, the values (relative
+tolerance 1e-9), the statuses, estimands and quality flags. Its header records the plan,
+dataset, source file and build it came from:
+
+```{r, echo = FALSE, comment = ""}
+cat(head(readLines(example("calculate", "analysis.R")), 15), sep = "\n")
+```
+
+The call itself sets every argument explicitly, with a comment naming the plan setting
+and its origin:
+
+```{r, echo = FALSE, comment = ""}
+script <- readLines(example("calculate", "analysis.R"))
+start <- grep("^fit <- opnca::opnca\\(", script)
+end <- start + grep("^\\)", script[start:length(script)])[1] - 1
+cat(script[start:end], sep = "\n")
+```
+
+Running it in the artifacts directory prints one line per check:
+
+```{r, eval = FALSE}
+setwd("path/to/run/artifacts")
+system2("Rscript", "analysis.R")
+```
+
+```{r, include = FALSE}
+old <- setwd(example("calculate"))
+out <- suppressWarnings(system2(file.path(R.home("bin"), "Rscript"), "analysis.R", stdout = TRUE, stderr = TRUE))
+setwd(old)
+```
+
+```{r, echo = FALSE, comment = ""}
+cat(out[grepl("PASS|FAIL|NOTE", out)], sep = "\n")
+```
+
+A plan that this package cannot express exactly, for example one that uses the `apso`
+exposure engine of the command-line tool, receives no script; the server returns the
+reason instead. Bioequivalence and outlier-screening runs get the corresponding calls to
+`opnca_bioequivalence()` and `screen_outliers()`, with the same analysis population as the
+run (fully excluded profiles, and in 2x2 or Williams designs any subject left incomplete
+by exclusions, are removed before the call).
+
+## ggplot2 recipes
+
+Each recipe reads a run's artifacts by file name from its working directory, uses only
+ggplot2 (and jsonlite for JSON inputs), and comes with a statement of what it shows and
+what it does not show. The code below is printed exactly as the server returned it.
+
+### Concentration-time profiles
+
+```{r, echo = FALSE, results = "asis"}
+info <- jsonlite::fromJSON(example("calculate", "plot_conc_time.json"))
+cat(info$shows, "\n\n", info$does_not_show, "\n")
+```
+
+```{r, eval = FALSE, code = readLines(example("calculate", "plot_conc_time.R"))}
+```
+
+```{r, echo = FALSE, fig.height = 6}
+run_in(example("calculate"), "plot_conc_time.R")
+```
+
+### Terminal-phase fits
+
+The fitted line is drawn from the values the run exported (the intercept, its anchor time
+and λz), so nothing is refitted in R:
+
+```{r, echo = FALSE, results = "asis"}
+info <- jsonlite::fromJSON(example("calculate", "plot_terminal_fit.json"))
+cat(info$shows, "\n\n", info$does_not_show, "\n")
+```
+
+```{r, eval = FALSE, code = readLines(example("calculate", "plot_terminal_fit.R"))}
+```
+
+```{r, echo = FALSE, fig.height = 6}
+run_in(example("calculate"), "plot_terminal_fit.R")
+```
+
+### Distribution of a metric
+
+Estimands are never pooled: observed-only, censored-likelihood and multiple-imputation
+estimates appear in separate panels.
+
+```{r, eval = FALSE, code = readLines(example("calculate", "plot_metric_distribution.R"))}
+```
+
+```{r, echo = FALSE}
+run_in(example("calculate"), "plot_metric_distribution.R")
+```
+
+### Bioequivalence forest plot
+
+```{r, echo = FALSE, results = "asis"}
+info <- jsonlite::fromJSON(example("bioequivalence", "plot_be_forest.json"))
+cat(info$shows, "\n\n", info$does_not_show, "\n")
+```
+
+```{r, eval = FALSE, code = readLines(example("bioequivalence", "plot_be_forest.R"))}
+```
+
+```{r, echo = FALSE, fig.height = 3}
+run_in(example("bioequivalence"), "plot_be_forest.R")
+```
+
+### Sensitivity comparison
+
+`compare_scenarios` pairs the results of a primary run and a labelled sensitivity branch
+on profile, metric and estimand. Here the branch changed only the integration rule:
+
+```{r, echo = FALSE, comment = ""}
+cat(jsonlite::fromJSON(example("scenario", "plot_scenario_deltas.json"))$setting_changes, sep = "\n")
+```
+
+```{r, eval = FALSE, code = readLines(example("scenario", "plot_scenario_deltas.R"))}
+```
+
+```{r, echo = FALSE}
+run_in(example("scenario"), "plot_scenario_deltas.R")
+```
+
+`Cmax` does not depend on the integration rule, which the plot shows as zero differences;
+the AUC differences are the size of the effect of the rule on these profiles. A
+sensitivity branch is always reported beside, never instead of, the primary result.
+
+## Limits
+
+The scripts check that this package reproduces a run; they do not judge whether the
+plan's settings were appropriate for a study. The recipes display exported results and do
+not test assumptions (a well-fitting terminal line does not establish a log-linear
+terminal phase, and an outlier flag is not evidence of a data error). The server's
+evidence corpus, review records and bundle verification are described in the [user
+guide](https://mantra-opnca.github.io/opnca/guide/19_mcp_server.html).

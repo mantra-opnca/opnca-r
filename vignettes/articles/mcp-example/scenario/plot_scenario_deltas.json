@@ -1,0 +1,7 @@
+{
+ "shows": "For each profile, the branch value against the primary value of every metric (comparison.csv from compare_scenarios), one panel per metric and estimand, with the line of identity; rows whose status differs between primary and branch (status flips) are marked.",
+ "does_not_show": "It does not show why a value changed or whether a change matters; a sensitivity branch is a different analysis, not a correction of the primary. Pairs with a value missing on either side cannot be drawn and are counted in the caption.",
+ "setting_changes": [
+  "integration.method: linear-up-log-down -> linear"
+ ]
+}

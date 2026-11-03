@@ -32,6 +32,11 @@ articles:
       - articles/fim-compartmental-analysis
       - articles/regulatory-research-modules
       - articles/analysis-tensors
+  - title: "AI agents (MCP)"
+    navbar: "AI agents (MCP)"
+    desc: "Reproducing runs of the opnca MCP server in R, and the ggplot2 recipes it generates."
+    contents:
+      - articles/mcp-server
   - title: "Reference material"
     navbar: "Reference material"
     contents:

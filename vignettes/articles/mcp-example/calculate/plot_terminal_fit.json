@@ -1,0 +1,4 @@
+{
+ "shows": "For each profile (the first 24): the concentrations the analysis used (CONC_PREPARED from observations.csv) on a log10 axis, the selected terminal suffix highlighted, and the fitted terminal line exp(INTERCEPT - LAMBDA_Z * (t - ANCHOR_TIME)) drawn over the selected suffix from the values the run's engine exported in terminal.csv (nothing is refitted). Panel titles give lambda_z, half-life and adjusted R^2.",
+ "does_not_show": "A line that looks good does not validate the terminal phase: it shows only the suffix the plan's selection rule chose, not the rejected candidates or whether the phase is truly log-linear. It does not show uncertainty, and it does not show model-assisted (censored-likelihood or multiple-imputation) terminal estimates, which are separate estimands in results.csv."
+}

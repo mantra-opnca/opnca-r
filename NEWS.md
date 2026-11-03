@@ -1,5 +1,7 @@
 # opnca
 
+* New article, "Using opnca from an AI agent (MCP server)": how runs made through the opnca command-line tool's Model Context Protocol server are reproduced with this package (the generated script checks `plan_hash`, `input_hash` and every value against the run) and the ggplot2 recipes the server generates, rendered on the bundled sample data (opnca#66). ggplot2 is added to Suggests for the article only.
+
 # opnca 0.2.4
 
 * `as.data.frame()` of an `opnca()` result gains the trailing columns `plan_hash` and `input_hash`. The first is the SHA-256 of the calculation specification (metrics and policies; the same for both engines) and the second that of the input batch before any policy is applied, so a result can be tied to the data and the settings that produced it. Neither covers the software version or toolchain. The crates are re-synced to the core with this change (opnca `f4d3cfc`).
