@@ -1,0 +1,4 @@
+{
+ "shows": "The geometric mean ratio (test/reference) and its 90% confidence interval for each metric and test treatment from be_summary.csv, against the plan's limits 0.8 and 1.25 (dashed) and 1 (grey), on a log axis.",
+ "does_not_show": "It does not by itself establish bioequivalence: it does not show the analysis population (fully excluded profiles and non-evaluable subjects, see be.json), model assumptions, reference-scaled or other regional criteria, or power."
+}

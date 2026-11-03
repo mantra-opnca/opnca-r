@@ -1,0 +1,4 @@
+{
+ "shows": "Per-profile values of aucinf_obs with status ok from results.csv: a box with jittered points, one panel per estimand (and per sensitivity shift for multiple imputation), on a log10 axis.",
+ "does_not_show": "Estimands are never pooled: observed-only, model-assisted and multiple-imputation values are different estimands and appear in separate panels. Rows whose status is not ok are omitted (counted in the caption). It does not show the uncertainty of individual estimates, and the box is a description, not a test."
+}

@@ -19,6 +19,7 @@ Depends:
 Imports:
     R6
 Suggests:
+    ggplot2,
     httpuv,
     httr2,
     jsonlite,
