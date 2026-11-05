@@ -2,6 +2,10 @@
 
 # opnca (development version)
 
+## Documentation (#16)
+
+* The function reference no longer cites section numbers of the development specification. `terminal_rules()`, `opnca()`, `diagnostics()`, `terminal_candidates()`, `validate_engines()` and `benchmark_opnca()` now state the behavior directly. The wording of two arguments is also corrected: `route_require_identifiable_systemic_volume` only controls whether `vss` is reported (never for extravascular doses, whatever its value), and `engines` of `validate_engines()` and `threads` of `benchmark_opnca()` are accepted but not used. No behavior changed.
+
 ## Release packaging (#23, #28)
 
 * Each release now carries a second source package, `opnca_<version>-vendored.tar.gz`, that contains the exact Rust crate sources it needs (`src/rust/vendor.tar.xz`) and installs without network access. When the archive is present, `tools/config.R` builds with `cargo build --locked --offline` and `cargo run --locked --offline` whatever `NOT_CRAN` or `DEBUG` is set to, and stops with a clear message if the archive cannot be read. A missing vendored crate fails the install; it never falls back to crates.io. Without the archive (a development or GitHub install) nothing changes. The package name and version inside both source packages are the same (#23).

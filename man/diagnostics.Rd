@@ -3,7 +3,7 @@
 \name{diagnostics}
 \alias{diagnostics}
 \alias{diagnostics.opnca_fit}
-\title{Diagnostics for an \code{opnca_fit} (spec section 13.7)}
+\title{Diagnostics for an \code{opnca_fit}}
 \usage{
 diagnostics(x)
 

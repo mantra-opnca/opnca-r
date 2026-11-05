@@ -96,7 +96,7 @@ explicitly labeled model-assisted terminal estimates and optimizer diagnostics.}
 requires \code{missingness = "multiple-imputation"} and a common \code{nominal_time} column.}
 
 \item{engine}{\code{"tensor"} (default, production path) or \code{"reference"} (the
-independently implemented comparison engine, spec section 13.1).}
+independently implemented comparison engine).}
 
 \item{reference_terminal}{\code{"rolling"} (default) or \code{"refit"} - only used when
 \code{engine = "reference"}.}
@@ -134,8 +134,12 @@ was silently omitted.}
 
 \item{terminal}{A \code{\link[=terminal_rules]{terminal_rules()}} object.}
 
-\item{route_require_identifiable_systemic_volume}{Route identifiability switch
-(spec section 6.4); default \code{TRUE}.}
+\item{route_require_identifiable_systemic_volume}{Whether the steady-state volume
+of distribution (\code{vss}) is reported at all; default \code{TRUE}. It is then returned
+only for IV bolus profiles and for IV infusion profiles with a known duration.
+\code{FALSE} suppresses \code{vss} for every profile. Extravascular doses never yield \code{vss},
+whatever this is set to, because only \code{Vz/F} is identifiable after an
+extravascular dose (see the "Route" section).}
 
 \item{max_memory_mb}{Target maximum working memory in MB (default 512). Set to
 \code{Inf}, \code{NULL}, or \verb{<= 0} for unlimited memory (single monolithic batch).}
@@ -159,7 +163,7 @@ An \code{opnca_fit} object. Use \code{as.data.frame()}, \code{\link[=summary.opn
 }
 \description{
 The exported R function makes one batch-level Rust call for the whole dataset
-(spec section 11.8, section 13.6) and never an R-side \code{lapply()} over subjects.
+and never an R-side \code{lapply()} over subjects.
 }
 \details{
 \code{opnca()} ingests whole batches of concentration-time profiles and executes all
@@ -229,7 +233,7 @@ fit never use the extrapolated \code{C0}. When the area cannot be added (\code{i
 declining and positive) the values are still returned with \code{status = "ok"} but are
 flagged \code{leading_area_missing}, and \code{opnca()} emits a warning naming the affected
 profiles. A \code{0} row in the data avoids the extrapolation. \code{AUCtau}-family
-steady-state metrics are not extended. See spec section 5.8 of the opnca core.
+steady-state metrics are not extended.
 }
 
 \section{Intended use}{

@@ -36,7 +36,7 @@ candidates (default 1e-4).}
 \description{
 A small constructor matching the vocabulary already established by \code{opnca-cli}'s
 \verb{--terminal-*} flags (\code{crates/opnca-cli/src/cli.rs}), so the R and CLI interfaces
-read as the same product (spec section 13.1).
+read as the same product.
 }
 \examples{
 terminal_rules()
