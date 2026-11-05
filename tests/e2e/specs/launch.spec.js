@@ -10,6 +10,8 @@ test.describe.configure({ mode: "serial" });
 const PRELUDE = [
   'd <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))',
   "d$ALT_TIME <- d$ACTUAL_TIME * 2",
+  "d$LLOQ <- 3",
+  "d$QFLAG <- d$CONC < 3",
   'dir.create(file.path(tempdir(), "run", "input"), recursive = TRUE)',
   'path <- file.path(tempdir(), "run", "input", "analysis.csv")',
   "write.csv(d, path, row.names = FALSE)"
@@ -25,7 +27,7 @@ test.beforeAll(async () => {
       'output_dir = file.path(tempdir(), "run")',
       'label = "Cohort run"',
       'context = list(analyte = "parent", run_id = "r-0042")',
-      'mapping = list(id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "DOSE", route = "ROUTE", group_by = "DOSE")',
+      'mapping = list(id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "DOSE", route = "ROUTE", group_by = "DOSE", lloq = "LLOQ", blq = "QFLAG", blq_postdose = "zero")',
       "lock_dataset = TRUE"
     ].join(", ")
   });
@@ -49,6 +51,13 @@ test("the preset mapping wins over a mapping remembered in the browser", async (
   await expect(page.locator('[data-mapping-role="time"]')).toHaveValue("ACTUAL_TIME");
   await expect(page.locator('[data-mapping-role="dose"]')).toHaveValue("DOSE");
   await expect(page.locator('[data-group-col="DOSE"]')).toBeChecked();
+  // The observation roles and BLQ rules of the preset arrive too (opnca-r#29).
+  await expect(page.locator('[data-mapping-role="lloq"]')).toHaveValue("LLOQ");
+  await expect(page.locator('[data-mapping-role="blq"]')).toHaveValue("QFLAG");
+  await page.locator('.tab-button[data-tab="codegen"]').click();
+  await expect(page.locator('select[name="blq_postdose"]')).toHaveValue("zero");
+  await expect(page.locator("#codegen-output")).toContainText('blq = "QFLAG"');
+  await page.locator('.tab-button[data-tab="data"]').click();
 
   // A choice made in the session sticks, even across an exclusion edit.
   await page.locator('[data-mapping-role="time"]').selectOption("ALT_TIME");

@@ -110,6 +110,18 @@
               <label>Dose <select data-mapping-role="dose"><option value="">(none)</option></select></label>
               <label title="Administration route of each profile. Accepted values (case-insensitive): iv-bolus, iv, bolus; iv-infusion, infusion; extravascular, ev, po, oral.">Route (required) <select data-mapping-role="route"><option value="">(choose the route column)</option></select></label>
               <label>Excluded flag <select data-mapping-role="excluded"><option value="">(none)</option></select></label>
+              <details class="mapping-more" id="mapping-more">
+                <summary>More columns <span class="muted small">(optional: nominal time, LLOQ, BLQ, missing, infusion duration, dosing interval)</span></summary>
+                <div class="mapping-grid">
+                  <label>Nominal time <select data-mapping-role="nominal_time"><option value="">(none)</option></select></label>
+                  <label title="Lower limit of quantification of each observation, in the concentration unit.">LLOQ <select data-mapping-role="lloq"><option value="">(none)</option></select></label>
+                  <label title="TRUE (or 1) where the observation is below the limit of quantification.">BLQ flag <select data-mapping-role="blq"><option value="">(none)</option></select></label>
+                  <label title="TRUE (or 1) where the observation is missing.">Missing flag <select data-mapping-role="missing"><option value="">(none)</option></select></label>
+                  <label title="Duration of an IV infusion, in the time unit.">Infusion duration <select data-mapping-role="infusion_duration"><option value="">(none)</option></select></label>
+                  <label title="The dosing interval of each profile, for the steady-state parameters. A single value can be entered on the Analyze view instead.">Dosing interval &tau; column <select data-mapping-role="tau"><option value="">(none)</option></select></label>
+                </div>
+                <p class="muted small">A BLQ flag or LLOQ column changes how observations below the limit are handled: the rules are set on the Analyze view. Columns are adopted automatically only when one conventional name (for example <code>LLOQ</code>, <code>BLQ</code>, <code>NOMINAL_TIME</code>) matches.</p>
+              </details>
             </form>
             <fieldset id="group-by" class="group-by">
               <legend>Grouping columns <span class="muted small">(optional, any number)</span></legend>
@@ -243,6 +255,7 @@
           </div>
           <div class="an-tau">
             <label>Dosing interval &tau; (optional) <input type="number" step="any" min="0" name="tau" id="an-tau" placeholder="e.g. 12" aria-describedby="an-tau-help" /></label>
+            <p id="an-tau-column" class="muted small" hidden></p>
             <p id="an-tau-help" class="muted small">Needed for the steady-state parameters (AUCtau, Cavg,ss, fluctuation, swing, peak/trough). In the time unit of your data; each profile is taken to be one dosing interval at steady state, timed from its dose. Without it those parameters are not identifiable.</p>
           </div>
           <div class="param-groups">
@@ -317,6 +330,13 @@
               <option value="censored_lognormal">censored_lognormal</option>
             </select>
           </label>
+          <fieldset class="an-blq-rules" id="an-blq-rules" hidden>
+            <legend>BLQ rules <span class="muted small">(a BLQ flag or LLOQ column is mapped)</span></legend>
+            <label title="BLQ observations before the first quantifiable one.">Before the first quantifiable <select name="blq_predose"><option value="exclude">exclude</option><option value="zero" selected>zero</option><option value="half-lloq">half-lloq</option><option value="lloq-over-sqrt2">lloq-over-sqrt2</option></select></label>
+            <label title="BLQ observations between quantifiable ones.">Between quantifiable <select name="blq_postdose"><option value="exclude" selected>exclude</option><option value="zero">zero</option><option value="half-lloq">half-lloq</option><option value="lloq-over-sqrt2">lloq-over-sqrt2</option></select></label>
+            <label title="BLQ observations after the last quantifiable one.">After the last quantifiable <select name="blq_terminal"><option value="exclude" selected>exclude</option><option value="zero">zero</option><option value="half-lloq">half-lloq</option><option value="lloq-over-sqrt2">lloq-over-sqrt2</option></select></label>
+            <p class="muted small">The defaults are those of <code>opnca()</code>. The generated call states all three, so the rules used are visible in the code and the record.</p>
+          </fieldset>
         </fieldset>
         <details id="an-terminal" class="an-terminal" open>
           <summary>Terminal-phase selection <span id="an-terminal-status" class="badge" hidden></span></summary>

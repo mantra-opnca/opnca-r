@@ -34,8 +34,22 @@
     // OPNCA_EXCLUDED is the synthetic column the Outliers view's "apply
     // exclusions" writes (see outliers.js) - guessing it means every view's
     // own Excluded picker adopts it after the next schema refresh.
-    excluded: ["OPNCA_EXCLUDED", "EXCLUDED"]
+    excluded: ["OPNCA_EXCLUDED", "EXCLUDED"],
+    // Optional observation roles opnca() accepts (opnca-r#29). Names follow
+    // R/data_conventions.R (opnca-native, ADaM, NONMEM). These are adopted only
+    // when exactly one listed name is present and it is not already used by
+    // another role: a BLQ or LLOQ column changes the results, so an ambiguous
+    // match is left for the user to choose.
+    nominal_time: ["NOMINAL_TIME", "NTIM", "NOMTIME", "PCTPTNUM", "NFRLT"],
+    infusion_duration: ["INF_DUR", "DUR"],
+    lloq: ["LLOQ", "PCLLOQ"],
+    blq: ["BLQ", "BLQFL"],
+    missing: ["MISSING"],
+    // The dosing interval as a column (a constant is entered on Analyze); never guessed.
+    tau: []
   };
+  var STRICT = ["nominal_time", "infusion_duration", "lloq", "blq", "missing"];
+  var OBSERVATION_ROLES = ["nominal_time", "infusion_duration", "lloq", "blq", "missing"];
   var REQUIRED = ["id", "time", "concentration", "route"];
   var currentSchema = null;
   var mapping = {};
@@ -47,9 +61,14 @@
   // remembered mapping never undoes them.
   var sessionChoice = { loadId: null, mapping: null };
 
-  function guess(role, columns) {
+  function guess(role, columns, taken) {
     var upper = columns.map(function (c) { return c.toUpperCase(); });
     var wanted = GUESSES[role] || [];
+    if (STRICT.indexOf(role) !== -1) {
+      var found = wanted.map(function (w) { return upper.indexOf(w); })
+        .filter(function (at) { return at !== -1 && (taken || []).indexOf(columns[at]) === -1; });
+      return found.length === 1 ? columns[found[0]] : "";
+    }
     for (var i = 0; i < wanted.length; i++) {
       var at = upper.indexOf(wanted[i]);
       if (at !== -1) {
@@ -88,7 +107,8 @@
     }
     var out = {};
     Object.keys(GUESSES).forEach(function (role) {
-      var guessed = guess(role, columns);
+      var taken = ["id", "time", "concentration", "dose", "route", "excluded"].map(function (r) { return out[r]; });
+      var guessed = guess(role, columns, taken);
       if (role === "excluded" && columns.indexOf("OPNCA_EXCLUDED") !== -1) {
         out[role] = "OPNCA_EXCLUDED";
       } else if (own && usable(role, own[role])) {
@@ -216,6 +236,18 @@
     refreshQc();
     document.dispatchEvent(new CustomEvent("opnca:mapping", { detail: mapping }));
   });
+
+  // The optional observation roles as opnca() arguments ({lloq: "LLOQ", ...}),
+  // only those that are mapped.
+  window.opncaObservationRoles = function () {
+    var out = {};
+    OBSERVATION_ROLES.forEach(function (role) {
+      if (mapping[role]) {
+        out[role] = mapping[role];
+      }
+    });
+    return out;
+  };
 
   window.opncaMapping = function () {
     var copy = Object.assign({}, mapping);
@@ -399,7 +431,7 @@
     }
     var seq = ++qcSeq;
     var params = new URLSearchParams({ id: mapping.id, time: mapping.time, concentration: mapping.concentration });
-    ["dose", "route", "excluded"].forEach(function (role) {
+    ["dose", "route", "excluded"].concat(OBSERVATION_ROLES).forEach(function (role) {
       if (mapping[role]) {
         params.set(role, mapping[role]);
       }

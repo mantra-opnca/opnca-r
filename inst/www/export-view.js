@@ -316,9 +316,16 @@
       mapping: {
         id: config.id || null, time: config.time || null, concentration: config.concentration || null,
         dose: config.dose || null, route: config.route || null, excluded: config.excluded || null,
+        nominal_time: config.nominal_time || null, infusion_duration: config.infusion_duration || null,
+        lloq: config.lloq || null, blq: config.blq || null, missing: config.missing || null,
+        tau: config.tau_column || null,
         group_by: [].concat(results.groupBy || [])
       },
-      settings: { engine: config.engine || null, blq_method: config.blq_method || null, metrics: config.metrics || [] },
+      settings: {
+        engine: config.engine || null, blq_method: config.blq_method || null, metrics: config.metrics || [],
+        tau: config.tau_column ? null : (config.tau !== "" && isFinite(Number(config.tau)) ? Number(config.tau) : null),
+        blq_rules: { blq_predose: config.blq_predose || null, blq_postdose: config.blq_postdose || null, blq_terminal: config.blq_terminal || null }
+      },
       terminal_rules: terminalRules(config),
       exclusions: {
         count: exclusions.excluded_count || 0,

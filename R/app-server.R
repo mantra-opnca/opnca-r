@@ -276,6 +276,54 @@
 # summary from summary.opnca_fit() (the same shared implementation as the CLI
 # and the MCP server, so the app's statistics are the package's), and the
 # grouping columns used.
+# The optional observation roles and BLQ rules an analysis request may carry
+# (opnca-r#29), as opnca() arguments. A role that is absent or "" is left out;
+# the BLQ rules default to opnca()'s own defaults.
+.opnca_app_observation_args <- function(data, body) {
+  roles <- c("nominal_time", "infusion_duration", "lloq", "blq", "missing")
+  cols <- list()
+  for (role in roles) {
+    value <- body[[role]]
+    if (!is.null(value) && is.character(value) && length(value) == 1L && nzchar(value)) {
+      cols[[role]] <- value
+    }
+  }
+  missing_cols <- .opnca_app_missing_columns(data, unlist(cols, use.names = FALSE))
+  if (length(missing_cols) > 0) {
+    stop(paste0("Column(s) not found in the loaded dataset: ", paste(missing_cols, collapse = ", ")), call. = FALSE)
+  }
+  defaults <- formals(opnca)[c("blq_predose", "blq_postdose", "blq_terminal")]
+  rules <- lapply(names(defaults), function(rule) {
+    value <- body[[rule]] %||% defaults[[rule]]
+    if (!is.character(value) || length(value) != 1L || !(value %in% .opnca_app_blq_rules())) {
+      stop(paste0("`", rule, "` must be one of ", paste(.opnca_app_blq_rules(), collapse = ", "), "."), call. = FALSE)
+    }
+    value
+  })
+  names(rules) <- names(defaults)
+  c(cols, rules)
+}
+
+# Dosing interval: `tau_column` names a column; otherwise `tau` is blank (none),
+# a number, or text naming a column (kept for older clients).
+.opnca_app_tau_arg <- function(data, body) {
+  tau_column <- body$tau_column
+  if (is.character(tau_column) && length(tau_column) == 1L && nzchar(tau_column)) {
+    if (!(tau_column %in% names(data))) {
+      stop(paste0("Column(s) not found in the loaded dataset: ", tau_column), call. = FALSE)
+    }
+    return(tau_column)
+  }
+  tau <- body$tau
+  if (is.character(tau)) {
+    tau <- if (!nzchar(trimws(tau))) NULL else if (tau %in% names(data)) tau else suppressWarnings(as.numeric(tau))
+  }
+  if (length(tau) == 1L && is.numeric(tau) && is.na(tau)) {
+    stop("The dosing interval (tau) must be a positive number or a column name.", call. = FALSE)
+  }
+  tau
+}
+
 .opnca_app_run_calculate_full <- function(data, body) {
   body <- body %||% list()
 
@@ -295,27 +343,22 @@
 
   engine <- body$engine %||% "tensor"
   blq_method <- body$blq_method %||% "conventional"
+  tau <- .opnca_app_tau_arg(data, body)
+  observation <- .opnca_app_observation_args(data, body)
 
-  # Dosing interval: blank means none; a number is used as is, and text that
-  # names a column of the data selects that column.
-  tau <- body$tau
-  if (is.character(tau)) {
-    tau <- if (!nzchar(trimws(tau))) NULL else if (tau %in% names(data)) tau else suppressWarnings(as.numeric(tau))
-  }
-  if (length(tau) == 1L && is.numeric(tau) && is.na(tau)) {
-    stop("The dosing interval (tau) must be a positive number or a column name.", call. = FALSE)
-  }
-
-  fit <- opnca(
-    data,
-    id = col_args$id, time = col_args$time, concentration = col_args$concentration,
-    dose = col_args$dose, route = col_args$route,
-    excluded = if (is.null(excluded_col) || !nzchar(excluded_col)) NULL else excluded_col,
-    tau = tau,
-    metrics = metrics, engine = engine, model = blq_model(blq_method),
-    terminal = .opnca_app_build_terminal_rules(body$terminal),
-    group_by = if (length(group_by)) group_by else NULL
-  )
+  fit <- do.call(opnca, c(
+    list(
+      data,
+      id = col_args$id, time = col_args$time, concentration = col_args$concentration,
+      dose = col_args$dose, route = col_args$route,
+      excluded = if (is.null(excluded_col) || !nzchar(excluded_col)) NULL else excluded_col,
+      tau = tau,
+      metrics = metrics, engine = engine, model = blq_model(blq_method),
+      terminal = .opnca_app_build_terminal_rules(body$terminal),
+      group_by = if (length(group_by)) group_by else NULL
+    ),
+    observation
+  ))
   # `as.data.frame(fit)` carries ~40 provenance columns, most blank for an
   # ordinary observed-only result - the app's preview table shows just the
   # core columns, matching the CLI's own established display convention for
@@ -515,15 +558,21 @@
   }
 
   terminal <- .opnca_app_build_terminal_rules(body$terminal)
-  fit <- opnca(
-    data,
-    id = col_args$id, time = col_args$time, concentration = col_args$concentration,
-    dose = col_args$dose, route = col_args$route,
-    metrics = c("lambda_z", "half_life", "terminal_span", "pct_auc_extrapolated"),
-    engine = body$engine %||% "tensor",
-    model = blq_model(body$blq_method %||% "conventional"),
-    terminal = terminal
-  )
+  # The same observation roles and BLQ rules as the analysis, so the profile
+  # viewer's terminal fit agrees with the Results.
+  observation <- .opnca_app_observation_args(data, body)
+  fit <- do.call(opnca, c(
+    list(
+      data,
+      id = col_args$id, time = col_args$time, concentration = col_args$concentration,
+      dose = col_args$dose, route = col_args$route,
+      metrics = c("lambda_z", "half_life", "terminal_span", "pct_auc_extrapolated"),
+      engine = body$engine %||% "tensor",
+      model = blq_model(body$blq_method %||% "conventional"),
+      terminal = terminal
+    ),
+    observation
+  ))
   results <- as.data.frame(fit)
   cand <- terminal_candidates(fit)
 
@@ -552,7 +601,8 @@
 # carry a severity: "error" means opnca() cannot give a meaningful answer for
 # the data as mapped (the UI blocks running the analysis), "warning" means it
 # will run but a result may be missing or suspect, "info" is context.
-.opnca_app_qc <- function(data, id, time, concentration, dose = NULL, route = NULL, excluded = NULL, group_by = NULL) {
+.opnca_app_qc <- function(data, id, time, concentration, dose = NULL, route = NULL, excluded = NULL, group_by = NULL,
+                          nominal_time = NULL, infusion_duration = NULL, lloq = NULL, blq = NULL, missing = NULL) {
   findings <- list()
   add <- function(severity, code, message, profiles = NULL) {
     findings[[length(findings) + 1L]] <<- list(
@@ -704,6 +754,53 @@
     n_excl <- sum(as.logical(data[[excluded]]) %in% TRUE)
     if (n_excl > 0L) {
       add("info", "rows_excluded", paste0(n_excl, " row(s) are flagged as excluded and are left out of the analysis."))
+    }
+  }
+  # Optional observation roles (opnca-r#29), checked the way opnca() reads
+  # them: numbers through as.double(), state flags through as.logical().
+  for (role in c("nominal_time", "infusion_duration", "lloq")) {
+    col <- get(role)
+    if (is.null(col)) next
+    raw <- data[[col]]
+    num <- suppressWarnings(as.double(raw))
+    bad <- not_number(raw, num)
+    if (any(bad)) {
+      add("error", paste0(role, "_not_numeric"), paste0(
+        "The ", gsub("_", " ", role), " column '", col, "' has ", sum(bad), " value(s) that are not numbers (e.g. '",
+        as.character(raw[which(bad)[1]]), "')."
+      ), ids[bad])
+    }
+  }
+  for (role in c("blq", "missing")) {
+    col <- get(role)
+    if (is.null(col)) next
+    raw <- data[[col]]
+    flag <- if (is.character(raw) || is.factor(raw)) as.logical(as.character(raw)) else as.logical(raw)
+    bad <- is.na(flag) & !is.na(raw) & nzchar(trimws(as.character(raw)))
+    if (any(bad)) {
+      add("error", paste0(role, "_not_logical"), paste0(
+        "The ", toupper(role), " column '", col, "' must hold TRUE/FALSE (or 1/0); ", sum(bad),
+        " value(s) are neither (e.g. '", as.character(raw[which(bad)[1]]), "')."
+      ), ids[bad])
+    }
+  }
+  if (!is.null(lloq)) {
+    lloq_num <- suppressWarnings(as.double(data[[lloq]]))
+    varying <- names(by_id)[vapply(by_id, function(i) length(unique(lloq_num[i][!is.na(lloq_num[i])])) > 1L, logical(1))]
+    if (length(varying) > 0L) {
+      add("warning", "lloq_varies", paste0(
+        "The LLOQ changes within ", length(varying), " profile(s): ", .opnca_app_qc_ids(varying),
+        ". Each observation is compared with its own LLOQ; check that this is intended."
+      ), varying)
+    }
+    if (!is.null(blq)) {
+      flag <- as.logical(if (is.character(data[[blq]])) as.character(data[[blq]]) else data[[blq]])
+      above <- flag %in% TRUE & is.finite(c_num) & is.finite(lloq_num) & c_num > lloq_num
+      if (any(above)) {
+        add("warning", "blq_above_lloq", paste0(
+          sum(above), " row(s) are flagged BLQ but their concentration is above the LLOQ."
+        ), ids[above])
+      }
     }
   }
   if (length(by_id) == 1L) {
@@ -951,8 +1048,13 @@
   excluded_col <- optional("excluded")
   # Grouping columns arrive comma-separated (?group_by=COHORT,ARM).
   group_cols <- if (is.null(q$group_by) || !nzchar(q$group_by)) NULL else strsplit(q$group_by, ",", fixed = TRUE)[[1L]]
+  observation_roles <- c("nominal_time", "infusion_duration", "lloq", "blq", "missing")
+  observation <- lapply(observation_roles, optional)
+  names(observation) <- observation_roles
 
-  missing_cols <- .opnca_app_missing_columns(data, c(id_col, time_col, conc_col, dose_col, route_col, excluded_col, group_cols))
+  missing_cols <- .opnca_app_missing_columns(
+    data, c(id_col, time_col, conc_col, dose_col, route_col, excluded_col, group_cols, unlist(observation, use.names = FALSE))
+  )
   if (length(missing_cols) > 0) {
     response$status <- 400L
     return(.opnca_error_envelope(
@@ -960,7 +1062,10 @@
       paste0("Column(s) not found in the loaded dataset: ", paste(missing_cols, collapse = ", "))
     ))
   }
-  .opnca_ok_envelope(.opnca_app_qc(data, id_col, time_col, conc_col, dose_col, route_col, excluded_col, group_cols))
+  .opnca_ok_envelope(do.call(.opnca_app_qc, c(
+    list(data, id_col, time_col, conc_col, dose_col, route_col, excluded_col, group_cols),
+    observation
+  )))
 }
 
 .opnca_route_dataset_profiles <- function(request, response, port, dataset_env) {
