@@ -16,7 +16,9 @@ opnca_serve(
   output_dir = NULL,
   lock_dataset = FALSE,
   max_upload_bytes = 5 * 1024^2,
-  shutdown_token = NULL
+  shutdown_token = NULL,
+  persist_mapping = TRUE,
+  storage_namespace = NULL
 )
 }
 \arguments{
@@ -62,6 +64,16 @@ uploadable CSV, in bytes. Default 5 MiB.}
 
 \item{shutdown_token}{Optional secret that enables \verb{POST api/v1/shutdown}
 (see above). \code{NULL} (default) leaves that route out.}
+
+\item{persist_mapping}{If \code{FALSE}, the browser neither remembers the column
+mapping nor applies a remembered one; the preset \code{mapping} (or the app's
+guesses) is the only source. Default \code{TRUE}.}
+
+\item{storage_namespace}{Optional name (letters, digits, \code{.}, \verb{_}, \code{-})
+that keeps this session's remembered mapping apart from other sessions
+served from the same browser origin, such as a run id. A remembered
+mapping is always specific to the dataset's columns and label; the
+namespace separates it further.}
 }
 \value{
 Invisibly \code{0L}, once the server has stopped.

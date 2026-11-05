@@ -157,6 +157,18 @@ The options do the following:
 - `max_upload_bytes` sets the largest request body, 5 MiB by default.
 - `base_path` and `allowed_hosts` work as they do for `opnca_app()`.
 - `output_dir` names the directory that generated code is relative to.
+- `persist_mapping = FALSE` stops the browser from remembering the column
+  mapping or applying a remembered one, so the preset (or the guesses) is the
+  only source. `storage_namespace` (for example a run id) instead keeps this
+  session's remembered mapping apart from other sessions.
+
+A browser keeps one `localStorage` per origin, and every session behind one
+proxy origin shares it. A remembered mapping is therefore stored per dataset,
+under a key made from the dataset's column names and label (and the namespace,
+when one is given), so a mapping confirmed for one dataset is never applied to
+another. The Data view says when a remembered mapping, or the launcher's
+preset, filled a role, and **Forget it** removes the remembered one. The light
+or dark theme is shared by every session on the origin, which is harmless.
 
 The input is recorded as a `file` source: the app knows the file's base name,
 its path relative to `output_dir` (or only its base name when it is outside

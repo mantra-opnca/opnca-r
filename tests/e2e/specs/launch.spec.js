@@ -44,8 +44,9 @@ test("the header names the dataset and its launch context", async ({ page }) => 
 
 test("the preset mapping wins over a mapping remembered in the browser", async ({ page }) => {
   await page.goto(server.url);
+  await expect(page.locator("#dataset-label")).toHaveText(/Cohort run/);
   await page.evaluate(() => {
-    window.localStorage.setItem("opnca.mapping", JSON.stringify({ id: "USUBJID", time: "ALT_TIME", concentration: "CONC", dose: "", group_by: [] }));
+    window.localStorage.setItem(window.opncaMappingStorageKey(), JSON.stringify({ id: "USUBJID", time: "ALT_TIME", concentration: "CONC", dose: "", group_by: [] }));
   });
   await page.reload();
   await expect(page.locator('[data-mapping-role="time"]')).toHaveValue("ACTUAL_TIME");

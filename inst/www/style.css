@@ -2153,3 +2153,18 @@ pre.code {
 .an-blq-rules[hidden] {
   display: none;
 }
+
+/* The Data view's "Forget it" for a remembered mapping (opnca-r#30). */
+.link-button {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent, inherit);
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}
+
+.mapping-from {
+  display: inline;
+}

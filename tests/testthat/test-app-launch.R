@@ -118,6 +118,23 @@ test_that(".opnca_serve_prepare and opnca_serve() reject bad arguments", {
   expect_error(.opnca_serve_prepare(tempfile(fileext = ".csv")), "not found")
 })
 
+test_that("persist_mapping and storage_namespace reach the browser config (#30)", {
+  csv <- cohort_csv()
+  meta <- function(...) {
+    s <- .opnca_serve_prepare(csv, port = 4242L, ...)
+    .opnca_route_meta(fake_request(), s$port, s$dataset_env)$data$config
+  }
+  default <- meta()
+  expect_true(default$persist_mapping)
+  expect_null(default$storage_namespace)
+  off <- meta(persist_mapping = FALSE, storage_namespace = "run-7")
+  expect_false(off$persist_mapping)
+  expect_identical(off$storage_namespace, "run-7")
+  expect_error(.opnca_serve_prepare(csv, persist_mapping = "no"), "TRUE or FALSE")
+  expect_error(.opnca_serve_prepare(csv, storage_namespace = "a b"), "storage_namespace")
+  expect_error(.opnca_serve_prepare(csv, storage_namespace = strrep("a", 65)), "storage_namespace")
+})
+
 test_that("a locked dataset refuses uploads and demo loads with 403", {
   csv <- cohort_csv()
   env <- .opnca_serve_prepare(csv, port = 4242L, lock_dataset = TRUE)$dataset_env

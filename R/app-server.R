@@ -1489,7 +1489,9 @@
     base_path = config$base_path %||% "/",
     lock_dataset = isTRUE(config$lock_dataset),
     max_upload_bytes = .opnca_app_max_upload_bytes(config),
-    preset_mapping = config$preset_mapping
+    preset_mapping = config$preset_mapping,
+    persist_mapping = !identical(config$persist_mapping, FALSE),
+    storage_namespace = config$storage_namespace
   )
 }
 

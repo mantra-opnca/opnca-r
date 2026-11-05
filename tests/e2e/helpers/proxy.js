@@ -5,24 +5,22 @@
 // without its trailing slash is forwarded as "/", like those platforms do.
 const http = require("http");
 
-function startProxy({ upstream, prefix = "/some/prefix/", host = "proxy.example" }) {
-  const target = new URL(upstream);
-  const bare = prefix.replace(/\/$/, "");
+// `routes` maps several prefixes to their own upstreams on one origin (as a
+// launcher serving many sessions does); otherwise `upstream` and `prefix`.
+function startProxy({ upstream, prefix = "/some/prefix/", host = "proxy.example", routes }) {
+  const table = Object.entries(routes || { [prefix]: upstream }).map(([p, u]) => ({ prefix: p, bare: p.replace(/\/$/, ""), target: new URL(u) }));
   const server = http.createServer((req, res) => {
     const incoming = new URL(req.url, "http://placeholder");
-    let rest;
-    if (incoming.pathname === bare) {
-      rest = "/";
-    } else if (incoming.pathname.startsWith(prefix)) {
-      rest = incoming.pathname.slice(prefix.length - 1);
-    } else {
+    const route = table.find((r) => incoming.pathname === r.bare || incoming.pathname.startsWith(r.prefix));
+    if (!route) {
       res.writeHead(404, { "Content-Type": "text/plain" });
-      res.end("not under the prefix");
+      res.end("not under a prefix");
       return;
     }
+    const rest = incoming.pathname === route.bare ? "/" : incoming.pathname.slice(route.prefix.length - 1);
     const headers = Object.assign({}, req.headers, { host: host });
     const upstreamReq = http.request(
-      { hostname: target.hostname, port: target.port, method: req.method, path: rest + incoming.search, headers: headers },
+      { hostname: route.target.hostname, port: route.target.port, method: req.method, path: rest + incoming.search, headers: headers },
       (upstreamRes) => {
         res.writeHead(upstreamRes.statusCode, upstreamRes.headers);
         upstreamRes.pipe(res);
@@ -36,9 +34,10 @@ function startProxy({ upstream, prefix = "/some/prefix/", host = "proxy.example"
   });
   return new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => {
-      const port = server.address().port;
+      const origin = "http://127.0.0.1:" + server.address().port;
       resolve({
-        url: "http://127.0.0.1:" + port + prefix,
+        origin: origin,
+        url: origin + table[0].prefix,
         close: () => new Promise((done) => server.close(done))
       });
     });

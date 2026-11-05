@@ -238,6 +238,14 @@
 #'   uploadable CSV, in bytes. Default 5 MiB.
 #' @param shutdown_token Optional secret that enables `POST api/v1/shutdown`
 #'   (see above). `NULL` (default) leaves that route out.
+#' @param persist_mapping If `FALSE`, the browser neither remembers the column
+#'   mapping nor applies a remembered one; the preset `mapping` (or the app's
+#'   guesses) is the only source. Default `TRUE`.
+#' @param storage_namespace Optional name (letters, digits, `.`, `_`, `-`)
+#'   that keeps this session's remembered mapping apart from other sessions
+#'   served from the same browser origin, such as a run id. A remembered
+#'   mapping is always specific to the dataset's columns and label; the
+#'   namespace separates it further.
 #' @return Invisibly `0L`, once the server has stopped.
 #' @seealso [opnca_app()] for interactive use; `vignette("a09-interactive-app")`.
 #' @examples
@@ -263,14 +271,17 @@ opnca_serve <- function(data_path,
                         output_dir = NULL,
                         lock_dataset = FALSE,
                         max_upload_bytes = 5 * 1024^2,
-                        shutdown_token = NULL) {
+                        shutdown_token = NULL,
+                        persist_mapping = TRUE,
+                        storage_namespace = NULL) {
   .opnca_app_check_packages_installed(c("plumber2", "httpuv", "jsonlite", "reqres"))
   .opnca_assert_loopback_host(host)
   session <- .opnca_serve_prepare(
     data_path = data_path, label = label, context = context, mapping = mapping, port = port,
     base_path = base_path, allowed_hosts = allowed_hosts, output_dir = output_dir,
     lock_dataset = lock_dataset, max_upload_bytes = max_upload_bytes,
-    shutdown_token = shutdown_token
+    shutdown_token = shutdown_token, persist_mapping = persist_mapping,
+    storage_namespace = storage_namespace
   )
   if (.opnca_app_port_is_open(host, session$port)) {
     stop("opnca_serve: port ", session$port, " on ", host, " is already in use.", call. = FALSE)
@@ -284,8 +295,15 @@ opnca_serve <- function(data_path,
 .opnca_serve_prepare <- function(data_path, label = NULL, context = NULL, mapping = NULL, port = 0L,
                                  base_path = NULL, allowed_hosts = NULL, output_dir = NULL,
                                  lock_dataset = FALSE, max_upload_bytes = 5 * 1024^2,
-                                 shutdown_token = NULL) {
+                                 shutdown_token = NULL, persist_mapping = TRUE,
+                                 storage_namespace = NULL) {
   lock_dataset <- .opnca_app_check_flag(lock_dataset, "lock_dataset")
+  persist_mapping <- .opnca_app_check_flag(persist_mapping, "persist_mapping")
+  if (!is.null(storage_namespace) &&
+      (!is.character(storage_namespace) || length(storage_namespace) != 1L ||
+         !grepl("^[A-Za-z0-9._-]{1,64}$", storage_namespace))) {
+    stop("`storage_namespace` must be 1-64 letters, digits, '.', '_' or '-'.", call. = FALSE)
+  }
   if (!is.numeric(max_upload_bytes) || length(max_upload_bytes) != 1L || !is.finite(max_upload_bytes) ||
       max_upload_bytes < 1) {
     stop("`max_upload_bytes` must be a positive number of bytes.", call. = FALSE)
@@ -323,7 +341,9 @@ opnca_serve <- function(data_path,
     preset_mapping = preset,
     output_dir = output_dir,
     data_path = normalizePath(data_path, winslash = "/", mustWork = TRUE),
-    shutdown_token = shutdown_token
+    shutdown_token = shutdown_token,
+    persist_mapping = persist_mapping,
+    storage_namespace = storage_namespace
   )
   file <- basename(data_path)
   source <- .opnca_app_source_info(

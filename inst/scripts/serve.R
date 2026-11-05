@@ -21,6 +21,8 @@ usage <- function() {
     "  --allowed-host HOST     extra Host header value to accept (repeatable)\n",
     "  --output-dir DIR        directory a finished run may be saved into\n",
     "  --lock-dataset          refuse uploads and demo datasets\n",
+    "  --no-persist-mapping    do not remember the column mapping in the browser\n",
+    "  --storage-namespace NS  keep the remembered mapping apart (e.g. a run id)\n",
     "  --max-upload-bytes N    largest accepted request body (default 5 MiB)\n",
     "  --shutdown-token-env V  name of an environment variable holding the\n",
     "                          token for POST api/v1/shutdown\n",
@@ -35,11 +37,11 @@ fail <- function(...) {
   quit(status = 2L, save = "no")
 }
 
-flags <- c("lock-dataset", "help")
+flags <- c("lock-dataset", "no-persist-mapping", "help")
 repeatable <- c("context", "allowed-host")
 known <- c(
   "data-path", "label", "context", "mapping", "host", "port", "base-path", "allowed-host",
-  "output-dir", "max-upload-bytes", "shutdown-token-env", flags
+  "output-dir", "max-upload-bytes", "shutdown-token-env", "storage-namespace", flags
 )
 
 parse_args <- function(argv) {
@@ -109,7 +111,9 @@ serve_args <- list(
   allowed_hosts = args[["allowed-host"]],
   output_dir = args[["output-dir"]],
   lock_dataset = isTRUE(args[["lock-dataset"]]),
-  shutdown_token = token
+  shutdown_token = token,
+  persist_mapping = !isTRUE(args[["no-persist-mapping"]]),
+  storage_namespace = args[["storage-namespace"]]
 )
 max_bytes <- as_number(args[["max-upload-bytes"]], "max-upload-bytes")
 if (!is.null(max_bytes)) serve_args$max_upload_bytes <- max_bytes

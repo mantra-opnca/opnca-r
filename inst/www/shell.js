@@ -24,7 +24,17 @@
       // Private windows / blocked storage: the app just doesn't remember.
     }
   }
-  window.opncaStorage = { get: storageGet, set: storageSet };
+  function storageRemove(key) {
+    try {
+      window.localStorage.removeItem(key);
+    } catch (e) {
+      // As above.
+    }
+  }
+  // The theme ("opnca.theme") is shared by every session served from one
+  // origin, which is harmless; the column mapping is scoped per dataset (see
+  // data-view.js).
+  window.opncaStorage = { get: storageGet, set: storageSet, remove: storageRemove };
 
   function toast(message, kind) {
     if (!toastHost) {
