@@ -63,6 +63,10 @@ async function enabledVisible(loc) { return (await loc.count()) > 0 && (await lo
 // as a person would wait for the spinner to stop.
 const navTo = async (page, view) => {
   await page.locator('.tab-button[data-tab="' + view + '"]').click();
+  // The view's own reload starts a moment after the click; poll for "idle"
+  // only once it has had the chance to begin, or a count taken straight away
+  // (thumbs, table rows) can describe the previous dataset.
+  await page.waitForTimeout(250);
   await page.waitForFunction(
     () => !document.querySelector("button.busy") && !document.querySelector(".pv-loading"),
     null,
