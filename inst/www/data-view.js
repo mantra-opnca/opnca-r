@@ -34,15 +34,43 @@
     // OPNCA_EXCLUDED is the synthetic column the Outliers view's "apply
     // exclusions" writes (see outliers.js) - guessing it means every view's
     // own Excluded picker adopts it after the next schema refresh.
-    excluded: ["OPNCA_EXCLUDED", "EXCLUDED"]
+    excluded: ["OPNCA_EXCLUDED", "EXCLUDED"],
+    // Optional observation roles opnca() accepts (opnca-r#29). Names follow
+    // R/data_conventions.R (opnca-native, ADaM, NONMEM). These are adopted only
+    // when exactly one listed name is present and it is not already used by
+    // another role: a BLQ or LLOQ column changes the results, so an ambiguous
+    // match is left for the user to choose.
+    nominal_time: ["NOMINAL_TIME", "NTIM", "NOMTIME", "PCTPTNUM", "NFRLT"],
+    infusion_duration: ["INF_DUR", "DUR"],
+    lloq: ["LLOQ", "PCLLOQ"],
+    blq: ["BLQ", "BLQFL"],
+    missing: ["MISSING"],
+    // The dosing interval as a column (a constant is entered on Analyze); never guessed.
+    tau: []
   };
+  var STRICT = ["nominal_time", "infusion_duration", "lloq", "blq", "missing"];
+  var OBSERVATION_ROLES = ["nominal_time", "infusion_duration", "lloq", "blq", "missing"];
   var REQUIRED = ["id", "time", "concentration", "route"];
   var currentSchema = null;
   var mapping = {};
+  // The session's launch settings from /api/v1/meta (opnca_serve(): preset
+  // mapping, locked dataset, upload limit).
+  var config = {};
+  // Choices made on the Data view for the dataset now loaded. They outlive a
+  // schema refresh (an exclusion edit keeps the load id), so a preset or a
+  // remembered mapping never undoes them.
+  var sessionChoice = { loadId: null, mapping: null };
+  // Where each role's column came from in the last resolveMapping().
+  var mappingFrom = {};
 
-  function guess(role, columns) {
+  function guess(role, columns, taken) {
     var upper = columns.map(function (c) { return c.toUpperCase(); });
     var wanted = GUESSES[role] || [];
+    if (STRICT.indexOf(role) !== -1) {
+      var found = wanted.map(function (w) { return upper.indexOf(w); })
+        .filter(function (at) { return at !== -1 && (taken || []).indexOf(columns[at]) === -1; });
+      return found.length === 1 ? columns[found[0]] : "";
+    }
     for (var i = 0; i < wanted.length; i++) {
       var at = upper.indexOf(wanted[i]);
       if (at !== -1) {
@@ -52,36 +80,111 @@
     return "";
   }
 
-  function loadSavedMapping() {
+  // A remembered mapping is stored per dataset (opnca-r#30): several sessions
+  // served from one origin (behind Workbench, code-server or a launcher) share
+  // localStorage, and a mapping confirmed for one dataset must not be applied
+  // to another. The key hashes the dataset's column names (without the app's
+  // own OPNCA_* columns, so exclusions do not change it) and its label, under
+  // an optional namespace given at launch. With persist_mapping = FALSE
+  // nothing is read or written.
+  function fnv1a(text) {
+    var hash = 0x811c9dc5;
+    for (var i = 0; i < text.length; i++) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return ("0000000" + hash.toString(16)).slice(-8);
+  }
+
+  function persistMapping() {
+    return config.persist_mapping !== false;
+  }
+
+  function mappingKey(schema) {
+    var columns = (schema.columns || []).filter(function (c) { return !/^OPNCA_/.test(c); }).slice().sort();
+    var ns = config.storage_namespace ? config.storage_namespace + "." : "";
+    return "opnca." + ns + "mapping." + fnv1a(columns.join("\u0001") + "\u0002" + (schema.source_label || ""));
+  }
+
+  function loadSavedMapping(schema) {
+    if (!persistMapping()) {
+      return {};
+    }
     try {
-      return JSON.parse(window.opncaStorage.get("opnca.mapping") || "{}") || {};
+      return JSON.parse(window.opncaStorage.get(mappingKey(schema)) || "{}") || {};
     } catch (e) {
       return {};
     }
   }
 
-  function resolveMapping(columns) {
-    var saved = loadSavedMapping();
+  function saveMapping() {
+    if (persistMapping() && currentSchema) {
+      window.opncaStorage.set(mappingKey(currentSchema), JSON.stringify(mapping));
+    }
+  }
+
+  // The storage key for the dataset now loaded (null before one is).
+  window.opncaMappingStorageKey = function () {
+    return currentSchema ? mappingKey(currentSchema) : null;
+  };
+
+  // The unscoped key of earlier versions leaked between datasets: drop it.
+  window.opncaStorage.remove("opnca.mapping");
+
+  // The launcher's preset mapping applies to the file it launched with, not
+  // to a dataset uploaded later in the same session.
+  function presetFor(schema) {
+    var preset = config.preset_mapping;
+    return preset && schema.source && schema.source.kind === "file" ? preset : null;
+  }
+
+  // Each role comes from, in order: the synthetic OPNCA_EXCLUDED column (the
+  // app's own exclusions, always adopted), a choice made in this session, the
+  // launcher's preset, a mapping remembered in this browser, and a guess from
+  // the column names. A preset replaces the remembered mapping entirely.
+  function resolveMapping(schema) {
+    var columns = schema.columns;
+    var own = sessionChoice.loadId === schema.load_id ? sessionChoice.mapping : null;
+    var preset = presetFor(schema);
+    var saved = preset ? {} : loadSavedMapping(schema);
+    function usable(role, pick) {
+      return typeof pick === "string" && (pick === "" ? REQUIRED.indexOf(role) === -1 : columns.indexOf(pick) !== -1);
+    }
     var out = {};
+    var from = {};
     Object.keys(GUESSES).forEach(function (role) {
-      var pick = saved[role];
-      var guessed = guess(role, columns);
-      if (role === "excluded" && guessed) {
-        // The synthetic OPNCA_EXCLUDED column (written by Outliers) is always adopted.
-        out[role] = guessed;
-      } else if (typeof pick === "string" && (pick === "" ? REQUIRED.indexOf(role) === -1 : columns.indexOf(pick) !== -1)) {
+      var taken = ["id", "time", "concentration", "dose", "route", "excluded"].map(function (r) { return out[r]; });
+      var guessed = guess(role, columns, taken);
+      if (role === "excluded" && columns.indexOf("OPNCA_EXCLUDED") !== -1) {
+        out[role] = "OPNCA_EXCLUDED";
+        from[role] = "app";
+      } else if (own && usable(role, own[role])) {
+        out[role] = own[role];
+        from[role] = "session";
+      } else if (preset && usable(role, preset[role])) {
+        out[role] = preset[role];
+        from[role] = "preset";
+      } else if (usable(role, saved[role])) {
         // A remembered choice, including an explicit "(none)" for optional roles.
-        out[role] = pick;
+        out[role] = saved[role];
+        from[role] = "saved";
       } else {
         out[role] = guessed;
+        from[role] = "guess";
       }
     });
-    // Grouping columns are never guessed: only a remembered choice that still
-    // names columns of this dataset.
-    out.group_by = [].concat(Array.isArray(saved.group_by) ? saved.group_by : []).filter(function (c) {
+    mappingFrom = from;
+    // Grouping columns are never guessed: only a choice that still names
+    // columns of this dataset.
+    var groups = own ? own.group_by : preset && preset.group_by !== undefined ? preset.group_by : saved.group_by;
+    out.group_by = asArray(groups).filter(function (c) {
       return columns.indexOf(c) !== -1;
     });
     return out;
+  }
+
+  function rememberChoice() {
+    sessionChoice = { loadId: currentSchema.load_id, mapping: window.opncaMapping() };
   }
 
   // The identity, time and concentration columns cannot be grouping columns.
@@ -140,6 +243,53 @@
     });
   }
 
+  var ROLE_LABELS = {
+    id: "subject ID", time: "time", concentration: "concentration", dose: "dose", route: "route",
+    excluded: "excluded flag", nominal_time: "nominal time", infusion_duration: "infusion duration",
+    lloq: "LLOQ", blq: "BLQ flag", missing: "missing flag", tau: "dosing interval"
+  };
+
+  // Say where the mapping came from: the launcher's preset, or a mapping
+  // remembered in this browser for this dataset (with a way to forget it).
+  function renderMappingNote() {
+    var note = document.getElementById("mapping-source-note");
+    if (!note) {
+      return;
+    }
+    note.innerHTML = "";
+    var persistText = persistMapping()
+      ? "Choices are remembered in this browser for this dataset and applied to every analysis screen."
+      : "Choices apply to every analysis screen for this session and are not remembered in the browser.";
+    note.appendChild(document.createTextNode(persistText));
+    ["preset", "saved"].forEach(function (kind) {
+      var roles = Object.keys(mappingFrom).filter(function (r) { return mappingFrom[r] === kind && mapping[r]; });
+      if (!roles.length) {
+        return;
+      }
+      var line = el("span", "mapping-from mapping-from-" + kind,
+        (kind === "preset" ? " Set by the launcher's mapping: " : " Filled from a mapping remembered in this browser: ") +
+        roles.map(function (r) { return ROLE_LABELS[r] || r; }).join(", ") + ".");
+      note.appendChild(line);
+      if (kind === "saved") {
+        var forget = el("button", "link-button", "Forget it");
+        forget.type = "button";
+        forget.id = "mapping-forget";
+        forget.addEventListener("click", function () {
+          window.opncaStorage.remove(mappingKey(currentSchema));
+          sessionChoice = { loadId: null, mapping: null };
+          mapping = resolveMapping(currentSchema);
+          renderMapping(currentSchema);
+          renderStats();
+          propagate(currentSchema);
+          refreshQc();
+          document.dispatchEvent(new CustomEvent("opnca:mapping", { detail: mapping }));
+        });
+        note.appendChild(document.createTextNode(" "));
+        note.appendChild(forget);
+      }
+    });
+  }
+
   function renderMapping(schema) {
     els.mappingForm.querySelectorAll("select[data-mapping-role]").forEach(function (select) {
       var role = select.getAttribute("data-mapping-role");
@@ -147,6 +297,7 @@
       select.classList.toggle("needs-attention", REQUIRED.indexOf(role) !== -1 && !mapping[role]);
     });
     renderGroupBy(schema);
+    renderMappingNote();
   }
 
   // Grouping columns, in the order they were ticked.
@@ -160,7 +311,8 @@
       picked.push(col);
     }
     mapping.group_by = picked;
-    window.opncaStorage.set("opnca.mapping", JSON.stringify(mapping));
+    rememberChoice();
+    saveMapping();
     lastQc = null;
     renderGroupBy(currentSchema);
     propagate(currentSchema);
@@ -175,14 +327,29 @@
       return;
     }
     mapping[role] = select.value;
+    mappingFrom[role] = "session";
     renderGroupBy(currentSchema);
-    window.opncaStorage.set("opnca.mapping", JSON.stringify(mapping));
+    rememberChoice();
+    saveMapping();
+    renderMappingNote();
     lastQc = null;
     renderStats();
     propagate(currentSchema);
     refreshQc();
     document.dispatchEvent(new CustomEvent("opnca:mapping", { detail: mapping }));
   });
+
+  // The optional observation roles as opnca() arguments ({lloq: "LLOQ", ...}),
+  // only those that are mapped.
+  window.opncaObservationRoles = function () {
+    var out = {};
+    OBSERVATION_ROLES.forEach(function (role) {
+      if (mapping[role]) {
+        out[role] = mapping[role];
+      }
+    });
+    return out;
+  };
 
   window.opncaMapping = function () {
     var copy = Object.assign({}, mapping);
@@ -203,6 +370,16 @@
 
   var lastPayload = null;
   var lastQc = null;
+
+  // The launch context of a file-backed session (analyte, run id, ...).
+  function contextText(source) {
+    var context = source && source.context;
+    if (!context || typeof context !== "object") {
+      return "";
+    }
+    return Object.keys(context).filter(function (k) { return context[k] !== null && context[k] !== ""; })
+      .map(function (k) { return " \u00b7 " + k + ": " + context[k]; }).join("");
+  }
 
   function renderStats() {
     if (!lastPayload) {
@@ -264,9 +441,9 @@
     currentSchema.source_label = payload.source_label;
     currentSchema.source = payload.source;
     currentSchema.load_id = payload.load_id;
-    mapping = resolveMapping(currentSchema.columns);
+    mapping = resolveMapping(currentSchema);
     var rows = payload.schema.n_rows;
-    els.label.textContent = payload.source_label + " (" + rows + " rows)";
+    els.label.textContent = payload.source_label + " (" + rows + " rows)" + contextText(payload.source);
     els.chip.classList.add("loaded");
 
     var standard = payload.report && payload.report.standard_detected;
@@ -356,7 +533,7 @@
     }
     var seq = ++qcSeq;
     var params = new URLSearchParams({ id: mapping.id, time: mapping.time, concentration: mapping.concentration });
-    ["dose", "route", "excluded"].forEach(function (role) {
+    ["dose", "route", "excluded"].concat(OBSERVATION_ROLES).forEach(function (role) {
       if (mapping[role]) {
         params.set(role, mapping[role]);
       }
@@ -398,6 +575,7 @@
       if (meta.package_version) {
         els.version.textContent = "v" + meta.package_version;
       }
+      applyConfig(meta.config || {});
       if (!meta.loaded) {
         els.label.textContent = "No dataset loaded.";
         return;
@@ -411,7 +589,21 @@
   }
   window.opncaRefreshSchema = refreshSchema;
 
-  async function loadDemo(name, button) {
+  function applyConfig(next) {
+    config = next;
+    window.opncaConfig = next;
+    var loadOptions = document.getElementById("load-options");
+    if (loadOptions) {
+      loadOptions.hidden = !!next.lock_dataset;
+    }
+    var limit = document.getElementById("upload-limit");
+    if (limit && next.max_upload_bytes) {
+      var mb = next.max_upload_bytes / (1024 * 1024);
+      limit.textContent = (mb >= 1 ? +mb.toFixed(1) + "\u00a0MB" : Math.round(next.max_upload_bytes / 1024) + "\u00a0KB");
+    }
+  }
+
+  async function loadDemo(name, button, view) {
     window.opncaSetStatus("Loading " + name + "...");
     window.opncaSetBusy(button, true);
     var ticket = ++loadSeq;
@@ -420,6 +612,8 @@
       if (ticket !== loadSeq) { return; }
       renderPayload(payload);
       window.opncaSetStatus("Loaded " + name + ".");
+      // A demo that is not a concentration-time dataset has its own view.
+      if (view) { window.opncaShowView(view); }
     } catch (err) {
       window.opncaSetStatus("Could not load demo dataset: " + err.message, true);
     } finally {
@@ -437,7 +631,7 @@
         button.setAttribute("data-demo", row.name);
         button.appendChild(el("span", "demo-title", row.label));
         button.appendChild(el("span", "muted small", row.name));
-        button.addEventListener("click", function () { loadDemo(row.name, button); });
+        button.addEventListener("click", function () { loadDemo(row.name, button, row.view); });
         els.demoCards.appendChild(button);
       });
     } catch (err) {
@@ -481,6 +675,11 @@
     uploadFile(event.dataTransfer.files[0]);
   });
 
-  loadDemoList();
-  refreshSchema();
+  // The launch settings decide whether demos are offered at all, so read them
+  // (through the first schema load) before listing them.
+  refreshSchema().then(function () {
+    if (!config.lock_dataset) {
+      loadDemoList();
+    }
+  });
 })();

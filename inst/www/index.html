@@ -23,10 +23,12 @@
         <button type="button" class="tab-button" data-tab="codegen" aria-selected="false"><span class="step" aria-hidden="true">3</span>Analyze</button>
         <button type="button" class="tab-button" data-tab="results" aria-selected="false"><span class="step" aria-hidden="true">4</span>Results</button>
         <button type="button" class="tab-button" data-tab="export" aria-selected="false"><span class="step" aria-hidden="true">5</span>Export</button>
-        <p class="rail-heading">Advanced</p>
+        <p class="rail-heading">Diagnostics</p>
+        <button type="button" class="tab-button" data-tab="outliers" aria-selected="false"><span class="step" aria-hidden="true">&middot;</span>Outliers</button>
         <button type="button" class="tab-button" data-tab="morphometry" aria-selected="false"><span class="step" aria-hidden="true">&middot;</span>Morphometry</button>
         <button type="button" class="tab-button" data-tab="fim" aria-selected="false"><span class="step" aria-hidden="true">&middot;</span>FIM</button>
-        <button type="button" class="tab-button" data-tab="outliers" aria-selected="false"><span class="step" aria-hidden="true">&middot;</span>Outliers</button>
+        <p class="rail-heading">Statistical analyses</p>
+        <button type="button" class="tab-button" data-tab="dose-proportionality" aria-selected="false"><span class="step" aria-hidden="true">&middot;</span>Dose proportionality</button>
       </nav>
       <div class="rail-foot">
         <button type="button" id="theme-toggle" class="ghost" aria-label="Switch color theme">Theme: auto</button>
@@ -75,7 +77,7 @@
               <h3>Upload a CSV</h3>
               <label class="dropzone" id="dropzone" for="upload-input">
                 <span class="dropzone-title">Drop a .csv file here</span>
-                <span class="muted small">or click to browse &middot; parsed in this R session, up to 5&nbsp;MB, never sent elsewhere</span>
+                <span class="muted small">or click to browse &middot; parsed in this R session, up to <span id="upload-limit">5&nbsp;MB</span>, never sent elsewhere</span>
                 <span class="dropzone-button" aria-hidden="true">Browse files</span>
                 <input id="upload-input" type="file" accept=".csv,text/csv" />
               </label>
@@ -102,7 +104,7 @@
 
           <div class="card" id="mapping-card" hidden>
             <h3>Column mapping</h3>
-            <p class="muted small">Choices are remembered in this browser and applied to every analysis screen.</p>
+            <p class="muted small" id="mapping-source-note" aria-live="polite">Choices are remembered in this browser for this dataset and applied to every analysis screen.</p>
             <form id="mapping-form" class="mapping-grid" onsubmit="return false">
               <label>Subject ID <select data-mapping-role="id"></select></label>
               <label>Time <select data-mapping-role="time"></select></label>
@@ -110,6 +112,18 @@
               <label>Dose <select data-mapping-role="dose"><option value="">(none)</option></select></label>
               <label title="Administration route of each profile. Accepted values (case-insensitive): iv-bolus, iv, bolus; iv-infusion, infusion; extravascular, ev, po, oral.">Route (required) <select data-mapping-role="route"><option value="">(choose the route column)</option></select></label>
               <label>Excluded flag <select data-mapping-role="excluded"><option value="">(none)</option></select></label>
+              <details class="mapping-more" id="mapping-more">
+                <summary>More columns <span class="muted small">(optional: nominal time, LLOQ, BLQ, missing, infusion duration, dosing interval)</span></summary>
+                <div class="mapping-grid">
+                  <label>Nominal time <select data-mapping-role="nominal_time"><option value="">(none)</option></select></label>
+                  <label title="Lower limit of quantification of each observation, in the concentration unit.">LLOQ <select data-mapping-role="lloq"><option value="">(none)</option></select></label>
+                  <label title="TRUE (or 1) where the observation is below the limit of quantification.">BLQ flag <select data-mapping-role="blq"><option value="">(none)</option></select></label>
+                  <label title="TRUE (or 1) where the observation is missing.">Missing flag <select data-mapping-role="missing"><option value="">(none)</option></select></label>
+                  <label title="Duration of an IV infusion, in the time unit.">Infusion duration <select data-mapping-role="infusion_duration"><option value="">(none)</option></select></label>
+                  <label title="The dosing interval of each profile, for the steady-state parameters. A single value can be entered on the Analyze view instead.">Dosing interval &tau; column <select data-mapping-role="tau"><option value="">(none)</option></select></label>
+                </div>
+                <p class="muted small">A BLQ flag or LLOQ column changes how observations below the limit are handled: the rules are set on the Analyze view. Columns are adopted automatically only when one conventional name (for example <code>LLOQ</code>, <code>BLQ</code>, <code>NOMINAL_TIME</code>) matches.</p>
+              </details>
             </form>
             <fieldset id="group-by" class="group-by">
               <legend>Grouping columns <span class="muted small">(optional, any number)</span></legend>
@@ -243,6 +257,7 @@
           </div>
           <div class="an-tau">
             <label>Dosing interval &tau; (optional) <input type="number" step="any" min="0" name="tau" id="an-tau" placeholder="e.g. 12" aria-describedby="an-tau-help" /></label>
+            <p id="an-tau-column" class="muted small" hidden></p>
             <p id="an-tau-help" class="muted small">Needed for the steady-state parameters (AUCtau, Cavg,ss, fluctuation, swing, peak/trough). In the time unit of your data; each profile is taken to be one dosing interval at steady state, timed from its dose. Without it those parameters are not identifiable.</p>
           </div>
           <div class="param-groups">
@@ -317,6 +332,13 @@
               <option value="censored_lognormal">censored_lognormal</option>
             </select>
           </label>
+          <fieldset class="an-blq-rules" id="an-blq-rules" hidden>
+            <legend>BLQ rules <span class="muted small">(a BLQ flag or LLOQ column is mapped)</span></legend>
+            <label title="BLQ observations before the first quantifiable one.">Before the first quantifiable <select name="blq_predose"><option value="exclude">exclude</option><option value="zero" selected>zero</option><option value="half-lloq">half-lloq</option><option value="lloq-over-sqrt2">lloq-over-sqrt2</option></select></label>
+            <label title="BLQ observations between quantifiable ones.">Between quantifiable <select name="blq_postdose"><option value="exclude" selected>exclude</option><option value="zero">zero</option><option value="half-lloq">half-lloq</option><option value="lloq-over-sqrt2">lloq-over-sqrt2</option></select></label>
+            <label title="BLQ observations after the last quantifiable one.">After the last quantifiable <select name="blq_terminal"><option value="exclude" selected>exclude</option><option value="zero">zero</option><option value="half-lloq">half-lloq</option><option value="lloq-over-sqrt2">lloq-over-sqrt2</option></select></label>
+            <p class="muted small">The defaults are those of <code>opnca()</code>. The generated call states all three, so the rules used are visible in the code and the record.</p>
+          </fieldset>
         </fieldset>
         <details id="an-terminal" class="an-terminal" open>
           <summary>Terminal-phase selection <span id="an-terminal-status" class="badge" hidden></span></summary>
@@ -486,6 +508,13 @@
         <div class="ex-actions">
           <button type="button" id="ex-record">Download record (JSON)</button>
           <button type="button" id="ex-script" class="ghost">Download script (.R)</button>
+        </div>
+        <div class="ex-save" id="ex-save-box" hidden>
+          <h4>Save to run folder</h4>
+          <p class="muted small">Writes this run to the folder the session was started with: <code>analysis.R</code>, <code>analysis-record.json</code>, the tables and figures under <code>results/</code>, and <code>artifacts.json</code> with each file's SHA-256. The files are written all at once or not at all, and a saved run is not replaced unless you ask.</p>
+          <label class="inline-check"><input type="checkbox" id="ex-save-overwrite" /> Replace a run already saved in this folder</label>
+          <button type="button" id="ex-save">Save to run folder</button>
+          <p class="muted small" id="ex-save-status" aria-live="polite"></p>
         </div>
         <div id="ex-code"></div>
       </div>
@@ -804,6 +833,81 @@
     </div>
   </section>
 
+  <section id="panel-dose-proportionality" class="tab-panel" hidden>
+    <h2 tabindex="-1">Dose proportionality</h2>
+    <p class="lede">Asks whether exposure rises in proportion to dose, by fitting a power model to a table with one exposure value per subject and dose. It does not establish why exposure departs from proportionality, and it is not an analysis of concentration-time profiles.</p>
+    <form id="dp-form" class="column-form tool-form">
+      <div class="card runbar">
+        <button type="submit" id="dp-run">Assess dose proportionality</button>
+        <p class="muted small">Calls <code>opnca_dose_proportionality()</code> once on the loaded table. Observations excluded elsewhere in the app are not applied to this table.</p>
+      </div>
+    <details class="tool-settings" open>
+      <summary>Columns <span class="muted small">- one row per subject and dose, with an exposure value</span></summary>
+      <fieldset>
+        <label>Subject <select name="subject"></select></label>
+        <label>Dose <select name="dose"></select></label>
+        <label title="Exposure metric of the row, such as AUC or Cmax, one value per subject and dose.">Exposure value <select name="exposure"></select></label>
+      </fieldset>
+    </details>
+    <details class="tool-settings">
+      <summary>Settings <span class="muted small">- the defaults are those of opnca_dose_proportionality()</span></summary>
+        <details class="an-group" open>
+          <summary>Strict criterion <span class="muted small">- the confidence interval must lie within these limits</span></summary>
+      <fieldset>
+        <label>Lower limit <input type="number" step="any" min="0" name="lower_limit" value="0.8" /></label>
+        <label>Upper limit <input type="number" step="any" min="0" name="upper_limit" value="1.25" /></label>
+        <label title="The interval is a (1 - 2 alpha) confidence interval, as in an equivalence test.">Alpha <input type="number" step="any" min="0" max="1" name="alpha" value="0.05" /></label>
+      </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>Liberal criterion <span class="muted small">- a wider tolerance, reported alongside the strict one</span></summary>
+      <fieldset>
+        <label>Liberal lower limit <input type="number" step="any" min="0" name="liberal_lower_limit" value="0.5" /></label>
+        <label>Liberal upper limit <input type="number" step="any" min="0" name="liberal_upper_limit" value="2" /></label>
+      </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>Dose range and diagnostics</summary>
+      <fieldset>
+        <label title="Blank means the lowest observed dose.">Decision minimum dose <input type="number" step="any" min="0" name="min_dose" placeholder="observed minimum" /></label>
+        <label title="Blank means the highest observed dose.">Decision maximum dose <input type="number" step="any" min="0" name="max_dose" placeholder="observed maximum" /></label>
+        <label title="How far a local slope may be from 1 and still count as proportional.">Curvature tolerance <input type="number" step="any" min="0" name="curvature_tolerance" value="0.08" /></label>
+        <label>Lack-of-fit alpha <input type="number" step="any" min="0" max="1" name="lack_of_fit_alpha" value="0.05" /></label>
+      </fieldset>
+        </details>
+    </details>
+    <details class="tool-settings tool-code">
+      <summary>R code <span class="muted small">- exactly what runs</span></summary>
+      <div class="card-head"><span class="muted small">Copy it into a script to repeat this run.</span>
+        <button type="button" id="dp-code-copy" class="ghost">Copy</button></div>
+      <pre id="dp-code-output" aria-live="polite"></pre>
+    </details>
+    </form>
+    <p id="dp-empty" class="muted empty-line">Load a table with a subject, a dose and an exposure value (the demo <code>dose_proportionality_sample.csv</code> is one), then assess it.</p>
+    <div id="dp-result" hidden>
+      <div id="dp-stale" class="banner banner-warn" hidden></div>
+      <div id="dp-decisions" class="grid two dp-decisions"></div>
+      <div id="dp-cards" class="grid two"></div>
+      <div class="card">
+        <h3>Power model</h3>
+        <p class="muted small">Observed exposure against dose on log axes, with the fitted line from the returned slope and intercept. The dashed line is the reference of exact proportionality (slope 1); it is a reference, not a fitted result.</p>
+        <div id="dp-chart-power" class="rs-chart"></div>
+      </div>
+      <div class="card">
+        <h3>Dose-normalised exposure</h3>
+        <p class="muted small">Mean of exposure divided by dose at each dose, with one standard deviation. A flat line means proportional.</p>
+        <div id="dp-chart-normalized" class="rs-chart"></div>
+      </div>
+      <div class="card">
+        <h3>Local slope by dose interval</h3>
+        <p class="muted small">The slope between neighbouring doses. The shaded band is 1 &plusmn; the curvature tolerance; bars inside it are locally proportional.</p>
+        <div id="dp-chart-elasticity" class="rs-chart"></div>
+      </div>
+      <div id="dp-tables" class="card"></div>
+    </div>
+  </section>
+
+
         <noscript>This app needs JavaScript enabled to run.</noscript>
       </main>
     </div>
@@ -830,6 +934,7 @@
   <script src="morphometry.js"></script>
   <script src="fim.js"></script>
   <script src="outliers.js"></script>
+  <script src="dose-proportionality.js"></script>
   <script src="help.js"></script>
 </body>
 </html>

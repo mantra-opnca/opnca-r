@@ -41,7 +41,7 @@ function makeRng(seed) {
   return rng;
 }
 
-const VIEWS = ["data", "profiles", "codegen", "results", "export", "morphometry", "fim", "outliers"];
+const VIEWS = ["data", "profiles", "codegen", "results", "export", "morphometry", "fim", "outliers", "dose-proportionality"];
 const VIEWPORTS = [[1280, 900], [1024, 768], [768, 1024], [390, 800]];
 const RULE_VALUES = {
   min_points: ["2", "3", "4", "5", "8", "20", "99", ""],
@@ -63,6 +63,10 @@ async function enabledVisible(loc) { return (await loc.count()) > 0 && (await lo
 // as a person would wait for the spinner to stop.
 const navTo = async (page, view) => {
   await page.locator('.tab-button[data-tab="' + view + '"]').click();
+  // The view's own reload starts a moment after the click; poll for "idle"
+  // only once it has had the chance to begin, or a count taken straight away
+  // (thumbs, table rows) can describe the previous dataset.
+  await page.waitForTimeout(250);
   await page.waitForFunction(
     () => !document.querySelector("button.busy") && !document.querySelector(".pv-loading"),
     null,

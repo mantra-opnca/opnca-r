@@ -22,19 +22,28 @@
   list(ok = FALSE, data = NULL, error = list(code = code, message = message))
 }
 
-# Demo datasets bundled for the app - only genuinely concentration-time
-# "profile" shaped CSVs from inst/extdata are offered here; the other
-# bundled fixtures (bioequivalence, C-QTc, dose-proportionality, metabolite,
-# sampling-design priors) are shaped for analyses this app's v1 doesn't
-# cover (see the vignette's "what's not here yet" section).
+# Demo datasets bundled for the app: the concentration-time "profile" CSVs
+# from inst/extdata, and the dose-proportionality metric table, which has its
+# own view (see .opnca_app_demo_view()). The other bundled fixtures
+# (bioequivalence, C-QTc, metabolite, sampling-design priors) are shaped for
+# analyses the app does not cover yet (the vignette's "Features not available
+# in the app" lists them).
 .opnca_app_demo_datasets <- function() {
   list(
     "theoph_sample.csv" = "Theophylline (oral, single dose)",
     "theoph_full.csv" = "Theophylline (oral, all subjects)",
     "cohort_sample.csv" = "Synthetic cohort (mixed profiles)",
     "ascending_dose_sample.csv" = "Synthetic ascending-dose study (10-200 mg, 5 cohorts)",
-    "multidose_sample.csv" = "Synthetic multiple-dose regimen (Day 1 and steady state, tau = 12 h)"
+    "multidose_sample.csv" = "Synthetic multiple-dose regimen (Day 1 and steady state, tau = 12 h)",
+    "dose_proportionality_sample.csv" = "Dose-proportionality table (exposure by dose, 5-100 mg)"
   )
+}
+
+# The view a demo is for, when it is not a concentration-time dataset: it is
+# opened after loading, because the Analyze and Profiles views do not apply to it.
+.opnca_app_demo_view <- function(file) {
+  views <- list("dose_proportionality_sample.csv" = "dose-proportionality")
+  views[[file]] %||% ""
 }
 
 # Dosing interval (same unit as the time column) that goes with a demo file, so
@@ -51,13 +60,20 @@
   make.names(tools::file_path_sans_ext(file))
 }
 
-.opnca_app_source_info <- function(kind, file = NULL) {
-  list(
-    kind = kind,
-    file = file,
-    r_name = if (is.null(file)) "df" else .opnca_app_demo_r_name(file),
-    package = "opnca",
-    tau = if (identical(kind, "demo")) .opnca_app_demo_tau(file) else NULL
+# `kind` is "demo", "upload", "provided" (a data frame given to opnca_app())
+# or "file" (opnca_serve()). A "file" source also carries `relpath` (where
+# generated code reads it, never absolute), `format` ("csv" or "rds"), the
+# file's `md5` and the launch `context`.
+.opnca_app_source_info <- function(kind, file = NULL, ...) {
+  c(
+    list(
+      kind = kind,
+      file = file,
+      r_name = if (identical(kind, "demo") && !is.null(file)) .opnca_app_demo_r_name(file) else "df",
+      package = "opnca",
+      tau = if (identical(kind, "demo")) .opnca_app_demo_tau(file) else NULL
+    ),
+    list(...)
   )
 }
 
@@ -84,10 +100,19 @@
   utils::read.csv(path, stringsAsFactors = FALSE)
 }
 
-.opnca_app_max_upload_bytes <- function() 5 * 1024 * 1024
+.opnca_app_max_upload_bytes <- function(config = list()) config$max_upload_bytes %||% (5 * 1024 * 1024)
 
 .opnca_app_read_uploaded_csv <- function(text) {
   utils::read.csv(text = text, stringsAsFactors = FALSE)
+}
+
+# A session started with lock_dataset = TRUE keeps its dataset (opnca-r#25).
+.opnca_app_dataset_locked <- function(dataset_env, response) {
+  if (!isTRUE(dataset_env$config$lock_dataset)) {
+    return(NULL)
+  }
+  response$status <- 403L
+  .opnca_error_envelope("DATASET_LOCKED", "This session's dataset is fixed; it cannot be replaced.")
 }
 
 .opnca_app_dataset_summary <- function(dataset_env) {
@@ -260,6 +285,54 @@
 # summary from summary.opnca_fit() (the same shared implementation as the CLI
 # and the MCP server, so the app's statistics are the package's), and the
 # grouping columns used.
+# The optional observation roles and BLQ rules an analysis request may carry
+# (opnca-r#29), as opnca() arguments. A role that is absent or "" is left out;
+# the BLQ rules default to opnca()'s own defaults.
+.opnca_app_observation_args <- function(data, body) {
+  roles <- c("nominal_time", "infusion_duration", "lloq", "blq", "missing")
+  cols <- list()
+  for (role in roles) {
+    value <- body[[role]]
+    if (!is.null(value) && is.character(value) && length(value) == 1L && nzchar(value)) {
+      cols[[role]] <- value
+    }
+  }
+  missing_cols <- .opnca_app_missing_columns(data, unlist(cols, use.names = FALSE))
+  if (length(missing_cols) > 0) {
+    stop(paste0("Column(s) not found in the loaded dataset: ", paste(missing_cols, collapse = ", ")), call. = FALSE)
+  }
+  defaults <- formals(opnca)[c("blq_predose", "blq_postdose", "blq_terminal")]
+  rules <- lapply(names(defaults), function(rule) {
+    value <- body[[rule]] %||% defaults[[rule]]
+    if (!is.character(value) || length(value) != 1L || !(value %in% .opnca_app_blq_rules())) {
+      stop(paste0("`", rule, "` must be one of ", paste(.opnca_app_blq_rules(), collapse = ", "), "."), call. = FALSE)
+    }
+    value
+  })
+  names(rules) <- names(defaults)
+  c(cols, rules)
+}
+
+# Dosing interval: `tau_column` names a column; otherwise `tau` is blank (none),
+# a number, or text naming a column (kept for older clients).
+.opnca_app_tau_arg <- function(data, body) {
+  tau_column <- body[["tau_column"]]
+  if (is.character(tau_column) && length(tau_column) == 1L && nzchar(tau_column)) {
+    if (!(tau_column %in% names(data))) {
+      stop(paste0("Column(s) not found in the loaded dataset: ", tau_column), call. = FALSE)
+    }
+    return(tau_column)
+  }
+  tau <- body[["tau"]]
+  if (is.character(tau)) {
+    tau <- if (!nzchar(trimws(tau))) NULL else if (tau %in% names(data)) tau else suppressWarnings(as.numeric(tau))
+  }
+  if (length(tau) == 1L && is.numeric(tau) && is.na(tau)) {
+    stop("The dosing interval (tau) must be a positive number or a column name.", call. = FALSE)
+  }
+  tau
+}
+
 .opnca_app_run_calculate_full <- function(data, body) {
   body <- body %||% list()
 
@@ -279,27 +352,22 @@
 
   engine <- body$engine %||% "tensor"
   blq_method <- body$blq_method %||% "conventional"
+  tau <- .opnca_app_tau_arg(data, body)
+  observation <- .opnca_app_observation_args(data, body)
 
-  # Dosing interval: blank means none; a number is used as is, and text that
-  # names a column of the data selects that column.
-  tau <- body$tau
-  if (is.character(tau)) {
-    tau <- if (!nzchar(trimws(tau))) NULL else if (tau %in% names(data)) tau else suppressWarnings(as.numeric(tau))
-  }
-  if (length(tau) == 1L && is.numeric(tau) && is.na(tau)) {
-    stop("The dosing interval (tau) must be a positive number or a column name.", call. = FALSE)
-  }
-
-  fit <- opnca(
-    data,
-    id = col_args$id, time = col_args$time, concentration = col_args$concentration,
-    dose = col_args$dose, route = col_args$route,
-    excluded = if (is.null(excluded_col) || !nzchar(excluded_col)) NULL else excluded_col,
-    tau = tau,
-    metrics = metrics, engine = engine, model = blq_model(blq_method),
-    terminal = .opnca_app_build_terminal_rules(body$terminal),
-    group_by = if (length(group_by)) group_by else NULL
-  )
+  fit <- do.call(opnca, c(
+    list(
+      data,
+      id = col_args$id, time = col_args$time, concentration = col_args$concentration,
+      dose = col_args$dose, route = col_args$route,
+      excluded = if (is.null(excluded_col) || !nzchar(excluded_col)) NULL else excluded_col,
+      tau = tau,
+      metrics = metrics, engine = engine, model = blq_model(blq_method),
+      terminal = .opnca_app_build_terminal_rules(body$terminal),
+      group_by = if (length(group_by)) group_by else NULL
+    ),
+    observation
+  ))
   # `as.data.frame(fit)` carries ~40 provenance columns, most blank for an
   # ordinary observed-only result - the app's preview table shows just the
   # core columns, matching the CLI's own established display convention for
@@ -308,7 +376,9 @@
   list(
     results = results,
     summary = as.data.frame(structure(summary(fit), class = "data.frame")),
-    group_by = group_by
+    group_by = group_by,
+    fit = fit,
+    metrics = metrics
   )
 }
 
@@ -499,15 +569,21 @@
   }
 
   terminal <- .opnca_app_build_terminal_rules(body$terminal)
-  fit <- opnca(
-    data,
-    id = col_args$id, time = col_args$time, concentration = col_args$concentration,
-    dose = col_args$dose, route = col_args$route,
-    metrics = c("lambda_z", "half_life", "terminal_span", "pct_auc_extrapolated"),
-    engine = body$engine %||% "tensor",
-    model = blq_model(body$blq_method %||% "conventional"),
-    terminal = terminal
-  )
+  # The same observation roles and BLQ rules as the analysis, so the profile
+  # viewer's terminal fit agrees with the Results.
+  observation <- .opnca_app_observation_args(data, body)
+  fit <- do.call(opnca, c(
+    list(
+      data,
+      id = col_args$id, time = col_args$time, concentration = col_args$concentration,
+      dose = col_args$dose, route = col_args$route,
+      metrics = c("lambda_z", "half_life", "terminal_span", "pct_auc_extrapolated"),
+      engine = body$engine %||% "tensor",
+      model = blq_model(body$blq_method %||% "conventional"),
+      terminal = terminal
+    ),
+    observation
+  ))
   results <- as.data.frame(fit)
   cand <- terminal_candidates(fit)
 
@@ -536,7 +612,8 @@
 # carry a severity: "error" means opnca() cannot give a meaningful answer for
 # the data as mapped (the UI blocks running the analysis), "warning" means it
 # will run but a result may be missing or suspect, "info" is context.
-.opnca_app_qc <- function(data, id, time, concentration, dose = NULL, route = NULL, excluded = NULL, group_by = NULL) {
+.opnca_app_qc <- function(data, id, time, concentration, dose = NULL, route = NULL, excluded = NULL, group_by = NULL,
+                          nominal_time = NULL, infusion_duration = NULL, lloq = NULL, blq = NULL, missing = NULL) {
   findings <- list()
   add <- function(severity, code, message, profiles = NULL) {
     findings[[length(findings) + 1L]] <<- list(
@@ -690,6 +767,53 @@
       add("info", "rows_excluded", paste0(n_excl, " row(s) are flagged as excluded and are left out of the analysis."))
     }
   }
+  # Optional observation roles (opnca-r#29), checked the way opnca() reads
+  # them: numbers through as.double(), state flags through as.logical().
+  for (role in c("nominal_time", "infusion_duration", "lloq")) {
+    col <- get(role)
+    if (is.null(col)) next
+    raw <- data[[col]]
+    num <- suppressWarnings(as.double(raw))
+    bad <- not_number(raw, num)
+    if (any(bad)) {
+      add("error", paste0(role, "_not_numeric"), paste0(
+        "The ", gsub("_", " ", role), " column '", col, "' has ", sum(bad), " value(s) that are not numbers (e.g. '",
+        as.character(raw[which(bad)[1]]), "')."
+      ), ids[bad])
+    }
+  }
+  for (role in c("blq", "missing")) {
+    col <- get(role)
+    if (is.null(col)) next
+    raw <- data[[col]]
+    flag <- if (is.character(raw) || is.factor(raw)) as.logical(as.character(raw)) else as.logical(raw)
+    bad <- is.na(flag) & !is.na(raw) & nzchar(trimws(as.character(raw)))
+    if (any(bad)) {
+      add("error", paste0(role, "_not_logical"), paste0(
+        "The ", toupper(role), " column '", col, "' must hold TRUE/FALSE (or 1/0); ", sum(bad),
+        " value(s) are neither (e.g. '", as.character(raw[which(bad)[1]]), "')."
+      ), ids[bad])
+    }
+  }
+  if (!is.null(lloq)) {
+    lloq_num <- suppressWarnings(as.double(data[[lloq]]))
+    varying <- names(by_id)[vapply(by_id, function(i) length(unique(lloq_num[i][!is.na(lloq_num[i])])) > 1L, logical(1))]
+    if (length(varying) > 0L) {
+      add("warning", "lloq_varies", paste0(
+        "The LLOQ changes within ", length(varying), " profile(s): ", .opnca_app_qc_ids(varying),
+        ". Each observation is compared with its own LLOQ; check that this is intended."
+      ), varying)
+    }
+    if (!is.null(blq)) {
+      flag <- as.logical(if (is.character(data[[blq]])) as.character(data[[blq]]) else data[[blq]])
+      above <- flag %in% TRUE & is.finite(c_num) & is.finite(lloq_num) & c_num > lloq_num
+      if (any(above)) {
+        add("warning", "blq_above_lloq", paste0(
+          sum(above), " row(s) are flagged BLQ but their concentration is above the LLOQ."
+        ), ids[above])
+      }
+    }
+  }
   if (length(by_id) == 1L) {
     add("info", "single_profile", "The dataset has a single profile; summary statistics need several.")
   }
@@ -823,7 +947,12 @@
 .opnca_route_meta <- function(request, port, dataset_env) {
   .opnca_route_validate_host(request, port)
   .opnca_ok_envelope(c(
-    list(package_version = as.character(utils::packageVersion("opnca"))),
+    list(
+      package_version = as.character(utils::packageVersion("opnca")),
+      config = .opnca_app_public_config(dataset_env$config %||% list()),
+      source = dataset_env$source,
+      context = dataset_env$source$context
+    ),
     .opnca_app_dataset_summary(dataset_env)
   ))
 }
@@ -833,12 +962,17 @@
   demos <- .opnca_app_demo_datasets()
   .opnca_ok_envelope(list(datasets = data.frame(
     name = names(demos), label = unlist(demos, use.names = FALSE),
+    view = vapply(names(demos), .opnca_app_demo_view, "", USE.NAMES = FALSE),
     stringsAsFactors = FALSE
   )))
 }
 
 .opnca_route_datasets_demo_load <- function(request, response, name, port, dataset_env) {
   .opnca_route_validate_host(request, port)
+  locked <- .opnca_app_dataset_locked(dataset_env, response)
+  if (!is.null(locked)) {
+    return(locked)
+  }
 
   data <- .opnca_app_load_demo_dataset(name)
   if (is.null(data)) {
@@ -853,6 +987,10 @@
 
 .opnca_route_datasets_upload <- function(request, response, body, port, dataset_env) {
   .opnca_route_validate_host(request, port)
+  locked <- .opnca_app_dataset_locked(dataset_env, response)
+  if (!is.null(locked)) {
+    return(locked)
+  }
 
   # A missing Content-Length header (get_header() returns NULL) makes
   # as.numeric() produce a zero-length vector, not NA - guard with
@@ -860,7 +998,7 @@
   # evaluating false. Best-effort: an unknown/unparseable length just
   # skips this check rather than blocking the upload.
   content_length <- suppressWarnings(as.numeric(request$get_header("Content-Length")))
-  if (length(content_length) == 1 && !is.na(content_length) && content_length > .opnca_app_max_upload_bytes()) {
+  if (length(content_length) == 1 && !is.na(content_length) && content_length > .opnca_app_max_upload_bytes(dataset_env$config)) {
     response$status <- 413L
     return(.opnca_error_envelope("UPLOAD_TOO_LARGE", "Uploaded file exceeds the size limit."))
   }
@@ -922,8 +1060,13 @@
   excluded_col <- optional("excluded")
   # Grouping columns arrive comma-separated (?group_by=COHORT,ARM).
   group_cols <- if (is.null(q$group_by) || !nzchar(q$group_by)) NULL else strsplit(q$group_by, ",", fixed = TRUE)[[1L]]
+  observation_roles <- c("nominal_time", "infusion_duration", "lloq", "blq", "missing")
+  observation <- lapply(observation_roles, optional)
+  names(observation) <- observation_roles
 
-  missing_cols <- .opnca_app_missing_columns(data, c(id_col, time_col, conc_col, dose_col, route_col, excluded_col, group_cols))
+  missing_cols <- .opnca_app_missing_columns(
+    data, c(id_col, time_col, conc_col, dose_col, route_col, excluded_col, group_cols, unlist(observation, use.names = FALSE))
+  )
   if (length(missing_cols) > 0) {
     response$status <- 400L
     return(.opnca_error_envelope(
@@ -931,7 +1074,10 @@
       paste0("Column(s) not found in the loaded dataset: ", paste(missing_cols, collapse = ", "))
     ))
   }
-  .opnca_ok_envelope(.opnca_app_qc(data, id_col, time_col, conc_col, dose_col, route_col, excluded_col, group_cols))
+  .opnca_ok_envelope(do.call(.opnca_app_qc, c(
+    list(data, id_col, time_col, conc_col, dose_col, route_col, excluded_col, group_cols),
+    observation
+  )))
 }
 
 .opnca_route_dataset_profiles <- function(request, response, port, dataset_env) {
@@ -1148,10 +1294,16 @@
     return(.opnca_error_envelope("CALCULATION_FAILED", conditionMessage(result)))
   }
 
+  # A session that can save runs keeps this result for the save
+  # (opnca-r#26); the id lets a save check it is the result on screen.
+  config_id <- if (is.null(dataset_env$config$output_dir)) NULL else {
+    .opnca_app_hold_result(dataset_env, body %||% list(), result$fit, result$metrics)
+  }
   .opnca_ok_envelope(list(
     results = result$results,
     summary = result$summary,
-    group_by = I(result$group_by)
+    group_by = I(result$group_by),
+    config_id = config_id
   ))
 }
 
@@ -1348,6 +1500,113 @@
   .opnca_run_prepared(prep, response)
 }
 
+# The browser-visible part of a session's launch configuration, sent in
+# /api/v1/meta. Never carries a filesystem path.
+.opnca_app_public_config <- function(config) {
+  list(
+    base_path = config$base_path %||% "/",
+    lock_dataset = isTRUE(config$lock_dataset),
+    max_upload_bytes = .opnca_app_max_upload_bytes(config),
+    preset_mapping = config$preset_mapping,
+    persist_mapping = !identical(config$persist_mapping, FALSE),
+    storage_namespace = config$storage_namespace,
+    export_enabled = !is.null(config$output_dir)
+  )
+}
+
+# Copy the static frontend for a session that runs under a base path and
+# point the page at it with <base href>, so relative asset and API URLs
+# resolve under the prefix even when the page was opened without its
+# trailing slash ("/apps/opnca" instead of "/apps/opnca/") (opnca-r#24).
+# Without a base path the installed directory is served unchanged.
+.opnca_app_prepare_www <- function(www_dir, base_path = "/") {
+  if (identical(base_path, "/")) {
+    return(www_dir)
+  }
+  target <- tempfile("opnca-www-")
+  dir.create(target)
+  file.copy(list.files(www_dir, full.names = TRUE, all.files = FALSE), target, recursive = TRUE)
+  index_path <- file.path(target, "index.html")
+  index <- readLines(index_path, warn = FALSE, encoding = "UTF-8")
+  head_at <- grep("<head>", index, fixed = TRUE)[1]
+  if (is.na(head_at)) {
+    stop("The app's index.html has no <head> element.", call. = FALSE)
+  }
+  index <- append(index, paste0('  <base href="', base_path, '" />'), after = head_at)
+  writeLines(index, index_path, useBytes = TRUE)
+  target
+}
+
+# Every API route as (method, path, handler factory). Handlers receive the
+# session's state through the closure built in .opnca_build_api().
+.opnca_app_routes <- function(port, dataset_env, job_env) {
+  list(
+    list("get", "api/v1/health", function(request) {
+      .opnca_route_health(request, port)
+    }),
+    list("get", "api/v1/meta", function(request) {
+      .opnca_route_meta(request, port, dataset_env)
+    }),
+    list("get", "api/v1/datasets/demo", function(request) {
+      .opnca_route_datasets_demo_list(request, port)
+    }),
+    list("post", "api/v1/datasets/demo/<name>", function(request, response, name) {
+      .opnca_route_datasets_demo_load(request, response, name, port, dataset_env)
+    }),
+    list("post", "api/v1/datasets/upload", function(request, response, body) {
+      .opnca_route_datasets_upload(request, response, body, port, dataset_env)
+    }),
+    list("get", "api/v1/dataset/schema", function(request, response) {
+      .opnca_route_dataset_schema(request, response, port, dataset_env)
+    }),
+    list("get", "api/v1/dataset/preview", function(request, response) {
+      .opnca_route_dataset_preview(request, response, port, dataset_env)
+    }),
+    list("get", "api/v1/dataset/qc", function(request, response) {
+      .opnca_route_dataset_qc(request, response, port, dataset_env)
+    }),
+    list("get", "api/v1/dataset/fingerprint", function(request, response) {
+      .opnca_route_dataset_fingerprint(request, response, port, dataset_env)
+    }),
+    list("get", "api/v1/dataset/profiles", function(request, response) {
+      .opnca_route_dataset_profiles(request, response, port, dataset_env)
+    }),
+    list("get", "api/v1/dataset/exclusions", function(request, response) {
+      .opnca_route_dataset_exclusions(request, response, port, dataset_env)
+    }),
+    list("post", "api/v1/dataset/exclude", function(request, response, body) {
+      .opnca_route_dataset_exclude(request, response, body, port, dataset_env)
+    }),
+    list("post", "api/v1/analysis/calculate", function(request, response, body) {
+      .opnca_route_analysis_calculate(request, response, body, port, dataset_env)
+    }),
+    list("post", "api/v1/analysis/terminal", function(request, response, body) {
+      .opnca_route_analysis_terminal(request, response, body, port, dataset_env)
+    }),
+    list("post", "api/v1/analysis/morphometry", function(request, response, body) {
+      .opnca_route_analysis_morphometry(request, response, body, port, dataset_env)
+    }),
+    list("post", "api/v1/analysis/fim", function(request, response, body) {
+      .opnca_route_analysis_fim(request, response, body, port, dataset_env)
+    }),
+    list("post", "api/v1/analysis/outliers", function(request, response, body) {
+      .opnca_route_analysis_outliers(request, response, body, port, dataset_env)
+    }),
+    list("post", "api/v1/analysis/dose-proportionality", function(request, response, body) {
+      .opnca_route_analysis_dose_proportionality(request, response, body, port, dataset_env)
+    }),
+    list("post", "api/v1/jobs", function(request, response, body) {
+      .opnca_route_job_start(request, response, body, port, dataset_env, job_env)
+    }),
+    list("get", "api/v1/jobs/<id>", function(request, response, id) {
+      .opnca_route_job_status(request, response, id, port, job_env)
+    }),
+    list("post", "api/v1/jobs/<id>/cancel", function(request, response, id) {
+      .opnca_route_job_cancel(request, response, id, port, job_env)
+    })
+  )
+}
+
 #' Build the plumber2 API used by opnca_app()
 #'
 #' @param dataset_env A `new.env(parent = emptyenv())` holding `$data` and
@@ -1355,8 +1614,12 @@
 #' @param port The port this session is bound to (for Host-header
 #'   validation - the actual bind happens later, in `plumber2::api_run()`).
 #' @param www_dir Directory containing the static frontend.
+#' @param config Launch configuration: `base_path` (where a reverse proxy
+#'   exposes the app, default `"/"`) and `allowed_hosts` (extra `Host`
+#'   values to accept, see .opnca_valid_host_header()).
 #' @noRd
-.opnca_build_api <- function(dataset_env, port, www_dir = system.file("www", package = "opnca")) {
+.opnca_build_api <- function(dataset_env, port, www_dir = system.file("www", package = "opnca"),
+                             config = list()) {
   plumber2::register_serializer(
     "json",
     function(...) reqres::format_json(..., auto_unbox = TRUE, null = "null"),
@@ -1364,68 +1627,35 @@
     default = TRUE
   )
 
+  base_path <- config$base_path %||% "/"
+  port <- .opnca_app_port(port, config$allowed_hosts %||% character())
+  dataset_env$config <- config
   job_env <- .opnca_new_job_env()
+  www_dir <- .opnca_app_prepare_www(www_dir, base_path)
+  routes <- .opnca_app_routes(port, dataset_env, job_env)
 
-  plumber2::api(host = "127.0.0.1") |>
-    plumber2::api_statics(at = "/", path = www_dir, fallthrough = TRUE, except = "api") |>
-    plumber2::api_get("/api/v1/health", function(request) {
-      .opnca_route_health(request, port)
-    }) |>
-    plumber2::api_get("/api/v1/meta", function(request) {
-      .opnca_route_meta(request, port, dataset_env)
-    }) |>
-    plumber2::api_get("/api/v1/datasets/demo", function(request) {
-      .opnca_route_datasets_demo_list(request, port)
-    }) |>
-    plumber2::api_post("/api/v1/datasets/demo/<name>", function(request, response, name) {
-      .opnca_route_datasets_demo_load(request, response, name, port, dataset_env)
-    }) |>
-    plumber2::api_post("/api/v1/datasets/upload", function(request, response, body) {
-      .opnca_route_datasets_upload(request, response, body, port, dataset_env)
-    }) |>
-    plumber2::api_get("/api/v1/dataset/schema", function(request, response) {
-      .opnca_route_dataset_schema(request, response, port, dataset_env)
-    }) |>
-    plumber2::api_get("/api/v1/dataset/preview", function(request, response) {
-      .opnca_route_dataset_preview(request, response, port, dataset_env)
-    }) |>
-    plumber2::api_get("/api/v1/dataset/qc", function(request, response) {
-      .opnca_route_dataset_qc(request, response, port, dataset_env)
-    }) |>
-    plumber2::api_get("/api/v1/dataset/fingerprint", function(request, response) {
-      .opnca_route_dataset_fingerprint(request, response, port, dataset_env)
-    }) |>
-    plumber2::api_get("/api/v1/dataset/profiles", function(request, response) {
-      .opnca_route_dataset_profiles(request, response, port, dataset_env)
-    }) |>
-    plumber2::api_get("/api/v1/dataset/exclusions", function(request, response) {
-      .opnca_route_dataset_exclusions(request, response, port, dataset_env)
-    }) |>
-    plumber2::api_post("/api/v1/dataset/exclude", function(request, response, body) {
-      .opnca_route_dataset_exclude(request, response, body, port, dataset_env)
-    }) |>
-    plumber2::api_post("/api/v1/analysis/calculate", function(request, response, body) {
-      .opnca_route_analysis_calculate(request, response, body, port, dataset_env)
-    }) |>
-    plumber2::api_post("/api/v1/analysis/terminal", function(request, response, body) {
-      .opnca_route_analysis_terminal(request, response, body, port, dataset_env)
-    }) |>
-    plumber2::api_post("/api/v1/analysis/morphometry", function(request, response, body) {
-      .opnca_route_analysis_morphometry(request, response, body, port, dataset_env)
-    }) |>
-    plumber2::api_post("/api/v1/analysis/fim", function(request, response, body) {
-      .opnca_route_analysis_fim(request, response, body, port, dataset_env)
-    }) |>
-    plumber2::api_post("/api/v1/analysis/outliers", function(request, response, body) {
-      .opnca_route_analysis_outliers(request, response, body, port, dataset_env)
-    }) |>
-    plumber2::api_post("/api/v1/jobs", function(request, response, body) {
-      .opnca_route_job_start(request, response, body, port, dataset_env, job_env)
-    }) |>
-    plumber2::api_get("/api/v1/jobs/<id>", function(request, response, id) {
-      .opnca_route_job_status(request, response, id, port, job_env)
-    }) |>
-    plumber2::api_post("/api/v1/jobs/<id>/cancel", function(request, response, id) {
-      .opnca_route_job_cancel(request, response, id, port, job_env)
-    })
+  # The app answers at the root - where a prefix-stripping proxy (Workbench,
+  # code-server) delivers requests - and, when a base path is set, also
+  # under it, so the session URL including the base path works directly
+  # and through a proxy that forwards the full path.
+  if (!is.null(config$output_dir)) {
+    routes <- c(routes, list(list("post", "api/v1/export/save", function(request, response, body) {
+      .opnca_route_export_save(request, response, body, port, dataset_env)
+    })))
+  }
+  if (!is.null(config$shutdown_token)) {
+    routes <- c(routes, list(list("post", "api/v1/shutdown", function(request, response) {
+      .opnca_route_shutdown(request, response, port, config)
+    })))
+  }
+
+  api <- plumber2::api(host = "127.0.0.1", max_request_size = config$max_upload_bytes)
+  for (prefix in unique(c("/", base_path))) {
+    api <- plumber2::api_statics(api, at = prefix, path = www_dir, fallthrough = TRUE, except = "api")
+    for (route in routes) {
+      add <- if (identical(route[[1]], "get")) plumber2::api_get else plumber2::api_post
+      api <- add(api, paste0(prefix, route[[2]]), route[[3]])
+    }
+  }
+  api
 }

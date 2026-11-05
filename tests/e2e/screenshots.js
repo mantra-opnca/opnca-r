@@ -55,6 +55,10 @@ const SHOTS = [
   { name: "outliers-result", scheme: "light", width: 1280, height: 1200, prepare: (p) => prepareAdvanced(p, "outliers", "run") },
   { name: "outliers-review", scheme: "light", width: 1280, height: 1200, prepare: (p) => prepareAdvanced(p, "outliers", "review") },
   { name: "outliers-applied", scheme: "light", width: 1280, height: 1200, prepare: (p) => prepareAdvanced(p, "outliers", "applied") },
+  { name: "data-view-grouping", scheme: "light", width: 1280, height: 1100, prepare: (p) => prepareGrouped(p, "data") },
+  { name: "results-group-by-columns", scheme: "light", width: 1280, height: 900, prepare: (p) => prepareGrouped(p, "summary") },
+  { name: "dose-proportionality-setup", scheme: "light", width: 1280, height: 900, prepare: (p) => prepareDoseProportionality(p, "setup") },
+  { name: "dose-proportionality-result", scheme: "light", width: 1280, height: 1900, prepare: (p) => prepareDoseProportionality(p, "run") },
   { name: "fim-idle", scheme: "light", width: 1280, height: 640, prepare: (p) => prepareAdvanced(p, "fim", "idle") },
   { name: "fim-profile-compare", scheme: "light", width: 1280, height: 1500, prepare: (p) => prepareFimProfile(p, "compare") },
   { name: "morphometry-excluded", scheme: "light", width: 1280, height: 1000, prepare: (p) => prepareAdvanced(p, "morphometry", "excluded") },
@@ -132,6 +136,43 @@ async function loadMultiDose(page) {
   await page.waitForSelector("#rs-params tbody tr");
 }
 
+// The grouped example (twelve profiles with COHORT, ARM and DOSE columns),
+// uploaded as a user's own file, with COHORT and ARM ticked as grouping
+// columns on the Data view; "summary" goes on to the grouped Summary tab.
+async function prepareGrouped(page, pane) {
+  await page.locator("#upload-input").setInputFiles(path.join(__dirname, "..", "..", "inst", "extdata", "grouped_sample.csv"));
+  await page.waitForFunction(() => document.getElementById("dataset-label").textContent.includes("uploaded file"));
+  await page.waitForFunction(() => /Subjects\s*\d+/.test(document.getElementById("data-stats").textContent));
+  await page.locator('[data-group-col="COHORT"]').check();
+  await page.locator('[data-group-col="ARM"]').check();
+  await page.waitForFunction(() => /COHORT .* ARM/.test(document.getElementById("group-by-order").textContent));
+  await page.waitForTimeout(600);
+  if (pane === "data") { return; }
+  await page.locator('.tab-button[data-tab="codegen"]').click();
+  await page.locator('[data-preset="standard"]').click();
+  await page.locator("#codegen-preview").click();
+  await page.waitForSelector("#rs-params tbody tr");
+  await page.locator("#rs-tab-summary").click();
+  await page.waitForSelector("#rs-summary tbody tr");
+  await page.waitForTimeout(500);
+}
+
+// The dose-proportionality demo is a metric table, so it opens its own view.
+async function prepareDoseProportionality(page, state) {
+  await page.locator('[data-demo="dose_proportionality_sample.csv"]').click();
+  await page.waitForSelector("#panel-dose-proportionality:not([hidden])");
+  await page.waitForTimeout(500);
+  if (state === "setup") {
+    await page.locator("#panel-dose-proportionality details.tool-settings").first().evaluate((d) => { d.open = true; });
+    await page.locator("#panel-dose-proportionality details.an-group").evaluateAll((all) => all.forEach((d) => { d.open = true; }));
+    await page.waitForTimeout(300);
+    return;
+  }
+  await page.locator("#dp-run").click();
+  await page.waitForSelector("#dp-result:not([hidden]) #dp-chart-elasticity .main-svg", { timeout: 60000 });
+  await page.waitForTimeout(800);
+}
+
 async function prepareMultiDose(page, pane) {
   await loadMultiDose(page);
   if (pane !== "params") {
@@ -168,7 +209,7 @@ async function prepareAdvanced(page, tool, state) {
   if (state === "excluded") {
     // Exclude cohort-03's peak, as a hand-picked exclusion, then reconstruct.
     await page.evaluate(async () => {
-      await fetch("/api/v1/dataset/exclude", { method: "POST", headers: { "Content-Type": "application/json" },
+      await fetch(window.opncaApi.url("/api/v1/dataset/exclude"), { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: "USUBJID", time: "ACTUAL_TIME", point_ids: ["cohort-03"], point_times: [4], source: "manual" }) });
       await window.opncaRefreshSchema();
     });
@@ -232,7 +273,7 @@ async function prepareFimProfile(page, state) {
 async function prepareExcludedAdvanced(page, view) {
   await prepareData(page);
   await page.evaluate(async () => {
-    await fetch("/api/v1/dataset/exclude", { method: "POST", headers: { "Content-Type": "application/json" },
+    await fetch(window.opncaApi.url("/api/v1/dataset/exclude"), { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: "USUBJID", time: "ACTUAL_TIME", point_ids: ["cohort-03"], point_times: [4], source: "manual" }) });
     await window.opncaRefreshSchema();
   });
@@ -373,6 +414,9 @@ async function prepareResultsCode(page) {
       await page.waitForSelector("#preview-card:not([hidden])");
       await shot.prepare(page);
       await page.evaluate(() => window.scrollTo(0, 0));
+      // Park the pointer in the corner so no card shows a hover state.
+      await page.mouse.move(1, 1);
+      await page.waitForTimeout(150);
       await page.screenshot({ path: path.join(OUT, shot.name + ".png"), fullPage: true });
       await context.close();
       console.log("wrote", shot.name + ".png");

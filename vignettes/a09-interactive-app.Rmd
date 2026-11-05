@@ -76,6 +76,136 @@ font are bundled, so it works without internet access) served directly by a
 maintain. A screenshot tour of the views is given in
 [A tour of the interactive app](app.html).
 
+## Behind a reverse proxy
+
+Posit Workbench and code-server do not let the browser reach
+`http://127.0.0.1:<port>/` directly. They open a local port through a proxy
+URL such as `https://host/proxy/<port>/` instead, remove that prefix and
+forward the request with their own `Host` header. Two things make the app work
+there. Every request the page makes is relative to the page, so it keeps the
+proxy's prefix. The `Host` check accepts the proxy's host when it is listed in
+`allowed_hosts`:
+
+```r
+session <- opnca_app(allowed_hosts = "workbench.example.com")
+```
+
+The same list can be given in the `OPNCA_APP_ALLOWED_HOSTS` environment
+variable (comma-separated). An entry without a port matches that host on any
+port. Inside Workbench or code-server the app accepts the host named by
+`RS_SERVER_URL` or `VSCODE_PROXY_URI` without being told; when the platform is
+detected but neither variable names a host, any `Host` is accepted. The server
+is bound to loopback in every case, so only a program on the same machine, such
+as the platform's own proxy, can reach it.
+
+A proxy that you control can expose the app under a fixed path. Give that path
+as `base_path`. The app then answers both at `/` and under the path, the page
+names the path in a `<base>` element (so `/apps/opnca` opened without its
+trailing slash still works), and `session$url()` includes it:
+
+```r
+session <- opnca_app(base_path = "/apps/opnca/", allowed_hosts = "127.0.0.1:8000")
+session$url()
+#> "http://127.0.0.1:53123/apps/opnca/"
+```
+
+## Running under a supervisor
+
+`opnca_app()` suits an R session: it copies a data frame to a temporary file
+and runs the server in a background process. A program that manages the app
+for someone (a launcher, a workflow tool, a test harness) needs something
+else: one process it starts and stops, a dataset named by its file, and a way
+to know when the server is ready. `opnca_serve()` provides that. It runs in the
+calling process until it is stopped:
+
+```sh
+Rscript -e 'opnca::opnca_serve(data_path = "input/analysis.csv", port = 0)'
+```
+
+The same settings are accepted as command-line options by a script that ships
+with the package, so the supervisor does not have to write R code into a
+string:
+
+```sh
+SERVE="$(Rscript -e 'cat(system.file("scripts", "serve.R", package = "opnca"))')"
+Rscript "$SERVE" --data-path input/analysis.csv --output-dir . --port 0 \
+  --mapping mapping.json --context analyte=parent --context run_id=r-0042 \
+  --lock-dataset
+```
+
+Once the server listens, it writes one line to standard output, for example
+`OPNCA_READY {"url":"http://127.0.0.1:53123/","host":"127.0.0.1","port":53123,"pid":4711}`,
+and `GET <url>api/v1/health` answers from then on. SIGINT or SIGTERM (macOS,
+Linux) and CTRL_C or CTRL_BREAK (Windows) stop it in an orderly way, with exit
+status 0. On Windows, `TerminateProcess` ends the process at once instead; the
+port is still released. With `--shutdown-token-env NAME` (or the
+`shutdown_token` argument), `POST <url>api/v1/shutdown` with the header
+`X-Opnca-Shutdown-Token` set to that token also stops it. The token is read
+from an environment variable so that it never appears in the process list.
+
+The options do the following:
+
+- `label` and `context` name the dataset in the app's header and in the
+  analysis record.
+- `mapping` (a named list, or a JSON file) gives the column mapping. The Data
+  view opens with it, ahead of any mapping remembered in the browser and of
+  the app's guesses; a role it leaves out is guessed. Every column it names
+  must exist in the data, or the launch fails.
+- `lock_dataset = TRUE` keeps the dataset: the upload and demo routes answer
+  403 and the page shows no upload or demo controls. Excluding observations
+  still works, because exclusions are part of the analysis.
+- `max_upload_bytes` sets the largest request body, 5 MiB by default.
+- `base_path` and `allowed_hosts` work as they do for `opnca_app()`.
+- `output_dir` names the run folder: generated code reads the input by its
+  path relative to it, and the Export view can save the run into it (below).
+- `persist_mapping = FALSE` stops the browser from remembering the column
+  mapping or applying a remembered one, so the preset (or the guesses) is the
+  only source. `storage_namespace` (for example a run id) instead keeps this
+  session's remembered mapping apart from other sessions.
+
+A browser keeps one `localStorage` per origin, and every session behind one
+proxy origin shares it. A remembered mapping is therefore stored per dataset,
+under a key made from the dataset's column names and label (and the namespace,
+when one is given), so a mapping confirmed for one dataset is never applied to
+another. The Data view says when a remembered mapping, or the launcher's
+preset, filled a role, and **Forget it** removes the remembered one. The light
+or dark theme is shared by every session on the origin, which is harmless.
+
+The input is recorded as a `file` source: the app knows the file's base name,
+its path relative to `output_dir` (or only its base name when it is outside
+that directory) and its MD5. No absolute path reaches the browser.
+
+### Saving a run to its folder
+
+A session started with `output_dir` shows **Save to run folder** on the Export
+view. The server writes the run itself, from the last analysis it holds, so
+the files describe exactly what was calculated; the browser sends only the
+figures, which exist only there. One save writes:
+
+- `analysis.R`, which reads the input by its relative path, recreates any
+  exclusions made in the app, repeats the `opnca()` call and writes the tables
+  to `replay/`;
+- `analysis-record.json`: the settings, every mapped role and BLQ rule, the
+  exclusions, the input's SHA-256 and relative path, the launch context, the
+  package and R versions and the time of the save;
+- `results/opnca-parameters-wide.csv`, `results/opnca-parameters-long.csv`,
+  `results/opnca-summary.csv` and `results/figures/`;
+- `artifacts.json`, listing every file with its media type, size and SHA-256;
+- `COMPLETE`, written last.
+
+Running `Rscript analysis.R` from the run folder reproduces the tables in
+`results/` under `replay/`, without touching the saved run. The files are
+written to a hidden staging folder first, checked against their hashes, and
+then moved into place, with `results/` moved in one step and `COMPLETE` last.
+A save that fails or is interrupted therefore leaves no `COMPLETE` marker. A
+folder that already holds a saved run is not written again unless
+**Replace a run already saved in this folder** is ticked. A save is refused
+when the analysis on screen is no longer the latest one (for example after an
+exclusion), when the input file has changed since the session started, and
+when the loaded dataset is not the session's own file. Figures are limited to
+eight, each a PNG or an SVG of at most 2 MiB. Without `output_dir` the route
+does not exist.
+
 ## Tabs
 
 **Data**: load a demo or upload a CSV, check it against the recognised
@@ -160,6 +290,26 @@ tabs then selects that column automatically, so a screening result can change
 what those tabs compute next and not only be read on its own. "Clear all
 applied exclusions" undoes it.
 
+**Dose proportionality**: runs [opnca_dose_proportionality()] on a table with
+one exposure value per subject and dose (`POST
+/api/v1/analysis/dose-proportionality`, synchronously, because the fit is
+closed-form). It has its own subject, dose and exposure pickers, because the
+table is not a concentration-time dataset, and the demo
+`dose_proportionality_sample.csv` opens it. The strict and liberal Hummel
+decisions are shown side by side, each with its criterion and limits, because
+they answer different questions; the power model, the exposure ratio across the
+dose range and the model-adequacy (lack-of-fit and curvature) results follow,
+with the observations and fitted line on log-log axes, the dose-normalised
+exposure by dose and the local slope by dose interval. The dashed slope-1 line
+is a reference, and the fitted line is drawn from the returned intercept and
+slope. A value the package returns as `NaN` is shown as not available with the
+reason, not as zero, and the model needs positive doses and exposures (a
+non-positive, missing or non-numeric value is refused with the reason).
+Several observations from one subject are not independent, and the SE method
+on the power model card says how they were handled. Exclusions made elsewhere
+in the app do not apply to this table. The three tables are published to the
+Export view.
+
 ## Long-running analyses
 
 FIM and outlier screening run in a separate worker process, so the app stays
@@ -171,7 +321,14 @@ because the engine does not report how far along it is.
 
 ## Features not available in the app
 
-Bioequivalence and optimal sampling-design visualization are not available in
-the app, and `opnca_bioequivalence()` and `opnca_sampling_design()` are
-available from the console only. The NCA tab's "Preview results" covers
-`opnca()` itself and not these other entry points.
+The app is a local convenience over exported functions, not a different
+analysis engine: each view calls the function it names and displays what it
+returns. Bioequivalence ([opnca_bioequivalence()]), concentration-QTc
+([opnca_cqt()]), metabolite and unbound PK ([opnca_metabolite()]) and optimal
+sampling design ([opnca_sampling_design()]) have no view yet and are available
+from the console only (planned in
+[#33](https://github.com/mantra-opnca/opnca-r/issues/33),
+[#34](https://github.com/mantra-opnca/opnca-r/issues/34),
+[#35](https://github.com/mantra-opnca/opnca-r/issues/35) and
+[#36](https://github.com/mantra-opnca/opnca-r/issues/36)). The Analyze view's
+"Run analysis" covers `opnca()` itself and not these other entry points.

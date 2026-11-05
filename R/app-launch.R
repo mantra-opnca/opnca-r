@@ -1,0 +1,442 @@
+# opnca_serve(): a file-backed, foreground way to run the app for a program
+# that supervises it (opnca-r#25). opnca_app() stays the interactive entry
+# point: it copies an in-memory data frame to a temporary file and runs the
+# server in a background child process. opnca_serve() instead runs the server
+# in the calling process until it is stopped, reads its dataset from a CSV or
+# RDS file that the caller names, and takes its whole configuration as
+# arguments, so a supervisor never has to build R code as a string.
+
+# Roles a preset mapping may set (the app's column roles, every observation
+# role opnca() accepts, tau and the BLQ rules).
+.opnca_app_column_roles <- function() {
+  c("id", "time", "concentration", "dose", "route", "excluded",
+    "nominal_time", "infusion_duration", "lloq", "blq", "missing")
+}
+
+.opnca_app_blq_rules <- function() {
+  c("exclude", "zero", "half-lloq", "lloq-over-sqrt2")
+}
+
+.opnca_app_mapping_roles <- function() {
+  c(.opnca_app_column_roles(), "group_by", "tau", "blq_predose", "blq_postdose", "blq_terminal")
+}
+
+# Validate a preset mapping against the loaded data. `mapping` is a named
+# list (or a path to a JSON file holding one object) using the app's role
+# names; a column role names one column of `data`, `group_by` names any
+# number, `tau` is a positive number or a column, and the BLQ rules take
+# opnca()'s values. Returns the normalised list, or NULL.
+.opnca_app_read_preset_mapping <- function(mapping, data) {
+  if (is.null(mapping)) {
+    return(NULL)
+  }
+  if (is.character(mapping) && length(mapping) == 1L) {
+    if (!file.exists(mapping) || dir.exists(mapping)) {
+      stop("`mapping` file not found: ", mapping, call. = FALSE)
+    }
+    mapping <- tryCatch(
+      jsonlite::fromJSON(mapping, simplifyVector = TRUE),
+      error = function(e) stop("`mapping` is not valid JSON: ", conditionMessage(e), call. = FALSE)
+    )
+  }
+  if (!is.list(mapping) || (length(mapping) > 0L && (is.null(names(mapping)) || any(!nzchar(names(mapping)))))) {
+    stop("`mapping` must be a named list (or a JSON object) of role = column.", call. = FALSE)
+  }
+  unknown <- setdiff(names(mapping), .opnca_app_mapping_roles())
+  if (length(unknown) > 0L) {
+    stop(
+      "Unknown `mapping` role(s): ", paste(unknown, collapse = ", "), ". Known roles: ",
+      paste(.opnca_app_mapping_roles(), collapse = ", "), ".",
+      call. = FALSE
+    )
+  }
+  columns <- names(data)
+  out <- list()
+  for (role in names(mapping)) {
+    value <- mapping[[role]]
+    if (is.null(value) || (length(value) == 1L && is.na(value))) {
+      next
+    }
+    if (role %in% .opnca_app_column_roles()) {
+      if (!is.character(value) || length(value) != 1L) {
+        stop("`mapping$", role, "` must be a single column name.", call. = FALSE)
+      }
+      if (nzchar(value) && !(value %in% columns)) {
+        stop("`mapping$", role, "` names a column that is not in the data: ", value, call. = FALSE)
+      }
+      out[[role]] <- value
+    } else if (identical(role, "group_by")) {
+      value <- as.character(unlist(value, use.names = FALSE))
+      missing_cols <- setdiff(value, columns)
+      if (length(missing_cols) > 0L) {
+        stop("`mapping$group_by` names column(s) not in the data: ", paste(missing_cols, collapse = ", "), call. = FALSE)
+      }
+      out$group_by <- unique(value)
+    } else if (identical(role, "tau")) {
+      if (is.character(value) && length(value) == 1L && value %in% columns) {
+        out$tau <- value
+      } else if (is.numeric(value) && length(value) == 1L && is.finite(value) && value > 0) {
+        out$tau <- value
+      } else {
+        stop("`mapping$tau` must be a positive number or the name of a column in the data.", call. = FALSE)
+      }
+    } else {
+      if (!is.character(value) || length(value) != 1L || !(value %in% .opnca_app_blq_rules())) {
+        stop(
+          "`mapping$", role, "` must be one of ", paste0('"', .opnca_app_blq_rules(), '"', collapse = ", "), ".",
+          call. = FALSE
+        )
+      }
+      out[[role]] <- value
+    }
+  }
+  out
+}
+
+# Read the dataset a supervisor hands over: a CSV, read exactly as the upload
+# route reads an uploaded file so column types match, or an RDS file holding
+# a data frame.
+.opnca_app_read_data_file <- function(data_path) {
+  if (!is.character(data_path) || length(data_path) != 1L || is.na(data_path) || !nzchar(data_path)) {
+    stop("`data_path` must be the path of a CSV or RDS file.", call. = FALSE)
+  }
+  if (!file.exists(data_path) || dir.exists(data_path)) {
+    stop("`data_path` not found: ", data_path, call. = FALSE)
+  }
+  ext <- tolower(tools::file_ext(data_path))
+  data <- if (identical(ext, "csv")) {
+    tryCatch(
+      .opnca_app_read_csv_file(data_path),
+      error = function(e) stop("Could not read `data_path` as CSV: ", conditionMessage(e), call. = FALSE)
+    )
+  } else if (identical(ext, "rds")) {
+    readRDS(data_path)
+  } else {
+    stop("`data_path` must end in .csv or .rds, not '", basename(data_path), "'.", call. = FALSE)
+  }
+  if (!is.data.frame(data)) {
+    stop("`data_path` must hold a data frame.", call. = FALSE)
+  }
+  if (nrow(data) == 0L) {
+    stop("`data_path` holds no rows.", call. = FALSE)
+  }
+  data
+}
+
+# The reader shared by the upload route and file-backed sessions (and named in
+# the generated code), so a CSV gives the same column types whichever way it
+# reaches the app.
+.opnca_app_read_csv_file <- function(path) {
+  utils::read.csv(path, stringsAsFactors = FALSE)
+}
+
+# Where generated code should find the input: its path relative to
+# `output_dir` when the file is inside it, else its base name. Never absolute.
+.opnca_app_relpath <- function(path, output_dir = NULL) {
+  path <- normalizePath(path, winslash = "/", mustWork = TRUE)
+  if (!is.null(output_dir)) {
+    root <- sub("/+$", "", normalizePath(output_dir, winslash = "/", mustWork = TRUE))
+    if (startsWith(path, paste0(root, "/"))) {
+      return(substring(path, nchar(root) + 2L))
+    }
+  }
+  basename(path)
+}
+
+# `context` is a flat set of labels (analyte, run id, ...) shown with the
+# dataset and copied into the analysis record.
+.opnca_app_check_context <- function(context) {
+  if (is.null(context)) {
+    return(NULL)
+  }
+  if (!is.list(context) && !is.atomic(context)) {
+    stop("`context` must be a named list of single values.", call. = FALSE)
+  }
+  context <- as.list(context)
+  ok_names <- !is.null(names(context)) && all(nzchar(names(context)))
+  ok_values <- all(vapply(context, function(v) is.atomic(v) && length(v) == 1L, logical(1)))
+  if (!ok_names || !ok_values) {
+    stop("`context` must be a named list of single values, such as list(analyte = \"parent\").", call. = FALSE)
+  }
+  lapply(context, function(v) if (is.na(v)) NULL else v)
+}
+
+.opnca_app_check_flag <- function(x, name) {
+  if (!is.logical(x) || length(x) != 1L || is.na(x)) {
+    stop("`", name, "` must be TRUE or FALSE.", call. = FALSE)
+  }
+  x
+}
+
+#' Serve the opnca app from a file, in the foreground
+#'
+#' Runs the same local app as [opnca_app()], but in the calling R process
+#' until it is stopped, with its dataset read from a file. It is meant for a
+#' program that supervises the app (a launcher, a workflow tool, a test
+#' harness): that program starts `Rscript`, waits for the ready line, opens
+#' the URL it names and stops the process when it is done. For interactive
+#' use, [opnca_app()] is simpler.
+#'
+#' @section Starting from Rscript:
+#' The script shipped with the package takes the same settings as command
+#' line options, so a supervisor never has to write R code into a string:
+#'
+#' ```sh
+#' Rscript "$(Rscript -e 'cat(system.file("scripts", "serve.R", package = "opnca"))')" \
+#'   --data-path input/analysis.csv --output-dir . --port 0 \
+#'   --mapping mapping.json --context analyte=parent --lock-dataset
+#' ```
+#'
+#' Run it with `--help` for the full list. Calling
+#' `Rscript -e 'opnca::opnca_serve(data_path = "input/analysis.csv")'` works
+#' too.
+#'
+#' @section Readiness and stopping:
+#' Once the server is listening it writes one line to standard output:
+#' `OPNCA_READY {"url": ..., "host": ..., "port": ..., "pid": ...}`. After that,
+#' `GET <url>api/v1/health` answers `{"ok": true, ...}` and can be used as a
+#' probe. The process is a single process holding the port.
+#'
+#' The server stops in an orderly way, and `opnca_serve()` returns `0`
+#' (so `Rscript` exits with status 0), on SIGINT or SIGTERM on macOS and
+#' Linux, and on CTRL_C or CTRL_BREAK on Windows. Windows has no SIGTERM; a
+#' `TerminateProcess` call (what most process libraries do to "kill" a
+#' process there) ends it at once without the orderly stop, which still
+#' releases the port. When `shutdown_token` is given, `POST <url>api/v1/shutdown`
+#' with the header `X-Opnca-Shutdown-Token: <token>` also stops it, on every
+#' platform.
+#'
+#' @param data_path Path of the dataset: a CSV file (read with
+#'   `read.csv(stringsAsFactors = FALSE)`, as the app reads an uploaded file)
+#'   or an RDS file holding a data frame.
+#' @param label Name shown for the dataset in the app and recorded in the
+#'   analysis record. Defaults to `"file: <base name>"`.
+#' @param context Optional named list of single values (for example
+#'   `list(analyte = "parent", run_id = "r-0042")`) shown with the dataset and
+#'   copied into the analysis record.
+#' @param mapping Optional column mapping, as a named list or the path of a
+#'   JSON file holding one object, with the app's role names: `id`, `time`,
+#'   `concentration`, `dose`, `route`, `excluded`, `nominal_time`,
+#'   `infusion_duration`, `lloq`, `blq`, `missing` (each one column name),
+#'   `group_by` (column names), `tau` (a positive number or a column name) and
+#'   `blq_predose`, `blq_postdose`, `blq_terminal` (as in [opnca()]). Every
+#'   column must exist in the data. The Data view opens with this mapping, and
+#'   it takes priority over a mapping remembered in the browser and over the
+#'   app's guesses.
+#' @param host Loopback host to bind to (`"127.0.0.1"` or `"localhost"`).
+#' @param port Port to bind to, or `0L` (default) to pick a free one.
+#' @param base_path,allowed_hosts As in [opnca_app()]: the path a reverse
+#'   proxy exposes the app under, and extra `Host` header values to accept.
+#' @param output_dir Optional run folder. It must already exist. The input's
+#'   path in generated code is given relative to it when the input is inside
+#'   it, and the Export view's *Save to run folder* writes the run into it:
+#'   `analysis.R`, `analysis-record.json`, `results/` (tables and figures),
+#'   `artifacts.json` (each file's SHA-256) and, last, `COMPLETE`. See
+#'   `vignette("a09-interactive-app")`.
+#' @param lock_dataset If `TRUE`, the dataset cannot be replaced: the upload
+#'   and demo routes answer 403 and the app shows no upload or demo controls.
+#'   Excluding observations still works.
+#' @param max_upload_bytes Largest accepted request body, and so the largest
+#'   uploadable CSV, in bytes. Default 5 MiB.
+#' @param shutdown_token Optional secret that enables `POST api/v1/shutdown`
+#'   (see above). `NULL` (default) leaves that route out.
+#' @param persist_mapping If `FALSE`, the browser neither remembers the column
+#'   mapping nor applies a remembered one; the preset `mapping` (or the app's
+#'   guesses) is the only source. Default `TRUE`.
+#' @param storage_namespace Optional name (letters, digits, `.`, `_`, `-`)
+#'   that keeps this session's remembered mapping apart from other sessions
+#'   served from the same browser origin, such as a run id. A remembered
+#'   mapping is always specific to the dataset's columns and label; the
+#'   namespace separates it further.
+#' @return Invisibly `0L`, once the server has stopped.
+#' @seealso [opnca_app()] for interactive use; `vignette("a09-interactive-app")`.
+#' @examples
+#' \dontrun{
+#' path <- system.file("extdata", "cohort_sample.csv", package = "opnca")
+#' opnca_serve(
+#'   data_path = path,
+#'   label = "Cohort sample",
+#'   context = list(analyte = "parent"),
+#'   mapping = list(id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC"),
+#'   lock_dataset = TRUE
+#' )
+#' }
+#' @export
+opnca_serve <- function(data_path,
+                        label = NULL,
+                        context = NULL,
+                        mapping = NULL,
+                        host = "127.0.0.1",
+                        port = 0L,
+                        base_path = NULL,
+                        allowed_hosts = NULL,
+                        output_dir = NULL,
+                        lock_dataset = FALSE,
+                        max_upload_bytes = 5 * 1024^2,
+                        shutdown_token = NULL,
+                        persist_mapping = TRUE,
+                        storage_namespace = NULL) {
+  .opnca_app_check_packages_installed(c("plumber2", "httpuv", "jsonlite", "reqres"))
+  .opnca_assert_loopback_host(host)
+  session <- .opnca_serve_prepare(
+    data_path = data_path, label = label, context = context, mapping = mapping, port = port,
+    base_path = base_path, allowed_hosts = allowed_hosts, output_dir = output_dir,
+    lock_dataset = lock_dataset, max_upload_bytes = max_upload_bytes,
+    shutdown_token = shutdown_token, persist_mapping = persist_mapping,
+    storage_namespace = storage_namespace
+  )
+  if (.opnca_app_port_is_open(host, session$port)) {
+    stop("opnca_serve: port ", session$port, " on ", host, " is already in use.", call. = FALSE)
+  }
+  .opnca_serve_run(session$api, host, session$port, session$config, session$control)
+}
+
+# Everything opnca_serve() does before binding: validate the arguments, read
+# the dataset and build the API. Split out so it can be tested without a
+# server.
+.opnca_serve_prepare <- function(data_path, label = NULL, context = NULL, mapping = NULL, port = 0L,
+                                 base_path = NULL, allowed_hosts = NULL, output_dir = NULL,
+                                 lock_dataset = FALSE, max_upload_bytes = 5 * 1024^2,
+                                 shutdown_token = NULL, persist_mapping = TRUE,
+                                 storage_namespace = NULL) {
+  lock_dataset <- .opnca_app_check_flag(lock_dataset, "lock_dataset")
+  persist_mapping <- .opnca_app_check_flag(persist_mapping, "persist_mapping")
+  if (!is.null(storage_namespace) &&
+      (!is.character(storage_namespace) || length(storage_namespace) != 1L ||
+         !grepl("^[A-Za-z0-9._-]{1,64}$", storage_namespace))) {
+    stop("`storage_namespace` must be 1-64 letters, digits, '.', '_' or '-'.", call. = FALSE)
+  }
+  if (!is.numeric(max_upload_bytes) || length(max_upload_bytes) != 1L || !is.finite(max_upload_bytes) ||
+      max_upload_bytes < 1) {
+    stop("`max_upload_bytes` must be a positive number of bytes.", call. = FALSE)
+  }
+  if (!is.null(label) && (!is.character(label) || length(label) != 1L || is.na(label) || !nzchar(label))) {
+    stop("`label` must be a single non-empty string.", call. = FALSE)
+  }
+  if (!is.null(shutdown_token) &&
+      (!is.character(shutdown_token) || length(shutdown_token) != 1L || nchar(shutdown_token) < 16L)) {
+    stop("`shutdown_token` must be a single string of at least 16 characters.", call. = FALSE)
+  }
+  if (!is.null(output_dir)) {
+    if (!is.character(output_dir) || length(output_dir) != 1L || !dir.exists(output_dir)) {
+      stop("`output_dir` must be an existing directory.", call. = FALSE)
+    }
+    output_dir <- normalizePath(output_dir, winslash = "/", mustWork = TRUE)
+  }
+  context <- .opnca_app_check_context(context)
+  data <- .opnca_app_read_data_file(data_path)
+  preset <- .opnca_app_read_preset_mapping(mapping, data)
+
+  port <- as.integer(port)
+  if (length(port) != 1L || is.na(port) || port < 0L) {
+    stop("`port` must be a port number, or 0 to pick a free one.", call. = FALSE)
+  }
+  if (identical(port, 0L)) {
+    port <- .opnca_app_find_free_port()
+  }
+
+  config <- list(
+    base_path = .opnca_app_normalize_base_path(base_path),
+    allowed_hosts = .opnca_app_allowed_hosts(allowed_hosts),
+    lock_dataset = lock_dataset,
+    max_upload_bytes = max_upload_bytes,
+    preset_mapping = preset,
+    output_dir = output_dir,
+    data_path = normalizePath(data_path, winslash = "/", mustWork = TRUE),
+    shutdown_token = shutdown_token,
+    persist_mapping = persist_mapping,
+    storage_namespace = storage_namespace
+  )
+  file <- basename(data_path)
+  source <- .opnca_app_source_info(
+    "file", file,
+    relpath = .opnca_app_relpath(data_path, output_dir),
+    format = tolower(tools::file_ext(data_path)),
+    md5 = unname(tools::md5sum(data_path)),
+    context = context
+  )
+  dataset_env <- new.env(parent = emptyenv())
+  .opnca_app_set_dataset(dataset_env, data, label %||% paste0("file: ", file), source)
+
+  control <- new.env(parent = emptyenv())
+  control$stop_requested <- FALSE
+  config$control <- control
+  api <- .opnca_build_api(dataset_env, port = port, config = config)
+  list(api = api, port = port, config = config, control = control, dataset_env = dataset_env)
+}
+
+# The line a supervisor waits for, written once the socket is bound.
+.opnca_serve_ready_line <- function(host, port, base_path) {
+  info <- list(
+    url = paste0("http://", host, ":", port, base_path),
+    host = host,
+    port = port,
+    pid = Sys.getpid()
+  )
+  paste("OPNCA_READY", jsonlite::toJSON(info, auto_unbox = TRUE))
+}
+
+# Run the API until SIGINT/SIGTERM (or CTRL_C/CTRL_BREAK on Windows) or the
+# token-protected shutdown route asks it to stop. fiery checks for a stop at
+# the end of every service cycle, so the server always closes its socket
+# through its own on.exit() before this returns.
+.opnca_serve_run <- function(api, host, port, config, control) {
+  ready <- FALSE
+  api <- plumber2::api_on(api, "cycle-start", function(...) {
+    if (!ready) {
+      ready <<- TRUE
+      cat(.opnca_serve_ready_line(host, port, config$base_path), "\n", sep = "")
+      flush(stdout())
+    }
+  })
+  api <- plumber2::api_on(api, "cycle-end", function(...) {
+    if (isTRUE(control$stop_requested) || isTRUE(.opnca_serve_sigterm("pending"))) {
+      plumber2::api_stop(api)
+    }
+  })
+
+  installed <- isTRUE(.opnca_serve_sigterm("install"))
+  if (installed) {
+    on.exit(.opnca_serve_sigterm("restore"), add = TRUE)
+  }
+  tryCatch(
+    plumber2::api_run(api, host = host, port = port, block = TRUE, showcase = FALSE, silent = TRUE),
+    interrupt = function(e) invisible(NULL)
+  )
+  invisible(0L)
+}
+
+# SIGTERM ends R immediately and base R cannot trap it, so a small handler in
+# the package's compiled code only records that the signal arrived; the
+# server loop above polls it. A no-op (returning FALSE) where there is no
+# SIGTERM (Windows).
+.opnca_serve_sigterm <- function(action = c("install", "pending", "restore")) {
+  action <- match.arg(action)
+  rust_serve_sigterm(action)
+}
+
+# POST api/v1/shutdown, registered only when a token was given at launch.
+.opnca_route_shutdown <- function(request, response, port, config) {
+  .opnca_route_validate_host(request, port)
+  given <- request$get_header("X-Opnca-Shutdown-Token")
+  if (!.opnca_constant_time_equal(given, config$shutdown_token)) {
+    response$status <- 403L
+    return(.opnca_error_envelope("FORBIDDEN", "Missing or wrong shutdown token."))
+  }
+  config$control$stop_requested <- TRUE
+  response$status <- 202L
+  .opnca_ok_envelope(list(stopping = TRUE))
+}
+
+# Compare two strings in time that does not depend on where they first differ.
+.opnca_constant_time_equal <- function(a, b) {
+  if (!is.character(a) || !is.character(b) || length(a) != 1L || length(b) != 1L || is.na(a) || is.na(b)) {
+    return(FALSE)
+  }
+  ra <- charToRaw(enc2utf8(a))
+  rb <- charToRaw(enc2utf8(b))
+  if (length(ra) != length(rb)) {
+    return(FALSE)
+  }
+  !any(as.logical(xor(ra, rb)))
+}

@@ -27,7 +27,7 @@ Wraps the background \code{processx} server process.
 \code{\link[=opnca_app]{opnca_app()}}.
   \subsection{Usage}{
     \if{html}{\out{<div class="r">}}
-    \preformatted{opnca_app_session$new(process, host, port)}
+    \preformatted{opnca_app_session$new(process, host, port, base_path = "/")}
     \if{html}{\out{</div>}}
   }
   \subsection{Arguments}{
@@ -35,6 +35,7 @@ Wraps the background \code{processx} server process.
     \describe{
       \item{\code{process}}{A live \code{processx::process}.}
       \item{\code{host, port}}{Where the server is bound.}
+      \item{\code{base_path}}{The path the app is served under (default \code{"/"}).}
     }
     \if{html}{\out{</div>}}
   }
@@ -56,7 +57,8 @@ Wraps the background \code{processx} server process.
 \if{html}{\out{<a id="method-opnca_app_session-url"></a>}}
 \if{latex}{\out{\hypertarget{method-opnca_app_session-url}{}}}
 \subsection{\code{opnca_app_session$url()}}{
-  The session URL.
+  The session URL, including the base path when one was
+given to \code{\link[=opnca_app]{opnca_app()}}.
   \subsection{Usage}{
     \if{html}{\out{<div class="r">}}
     \preformatted{opnca_app_session$url()}

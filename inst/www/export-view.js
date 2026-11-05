@@ -3,6 +3,8 @@
 // record" - a JSON description of the run plus an R script that repeats it.
 // Everything is built in the browser from the results the engine returned, so
 // nothing new is computed here beyond arithmetic already shown on Results.
+// A session with a run folder can also save the run on the server, which
+// builds those files from the result it holds (R/app-export.R).
 (function () {
   var api = window.opncaApi;
   var stats = window.opncaStats;
@@ -156,10 +158,10 @@
     return raw;
   }
 
-  function figureTraces(kind, raw, log) {
+  function figureTraces(kind, raw, log, boxMetric) {
     var c = theme.colors();
     if (kind === "box") {
-      var metric = els.figMetric.value;
+      var metric = boxMetric || els.figMetric.value;
       var ys = state.profiles.map(function (id) { return state.wide[id][metric]; }).filter(isNum);
       if (ys.length === 0) { return null; }
       return {
@@ -181,19 +183,11 @@
     };
   }
 
-  async function downloadFigure() {
-    var button = document.getElementById("ex-fig-go");
+  // Draw a figure off-screen at a fixed size (so the file does not depend on
+  // the window), hand the plot to `use`, and clean up.
+  async function withFigure(spec, use) {
     var host = null;
     try {
-      window.opncaSetBusy(button, true);
-      var kind = els.fig.value;
-      var raw = kind === "profiles" ? await fetchProfiles() : null;
-      var spec = figureTraces(kind, raw, els.figScale.value === "log" && kind === "profiles");
-      if (!spec) {
-        window.opncaSetStatus("There is nothing to draw for that figure - check the exclusions and the selected parameter.", true);
-        return;
-      }
-      // Drawn off-screen at a fixed size so the file does not depend on the window.
       host = document.createElement("div");
       host.style.cssText = "position:fixed;left:-10000px;top:0;width:1000px;height:600px";
       document.body.appendChild(host);
@@ -206,19 +200,93 @@
         layout[axis] = Object.assign({}, layout[axis], { gridcolor: "#e3e8ef", linecolor: "#1b2433", zerolinecolor: "#c9d1dc", tickfont: { color: "#1b2433" }, title: Object.assign({}, typeof (layout[axis] || {}).title === "string" ? { text: layout[axis].title } : (layout[axis] || {}).title, { font: { color: "#1b2433" } }) });
       });
       await window.Plotly.newPlot(host, spec.traces, layout, { staticPlot: true });
-      var format = els.figFormat.value;
-      await window.Plotly.downloadImage(host, {
-        format: format, width: 1000, height: 600, scale: format === "png" ? 2 : 1,
-        filename: "opnca-" + (kind === "box" ? "box-" + els.figMetric.value : "profiles") + "-" + stamp()
-      });
-      window.opncaSetStatus("Figure downloaded.");
-    } catch (err) {
-      window.opncaSetStatus("Could not create the figure: " + err.message, true);
+      return await use(host);
     } finally {
       if (host && host.parentNode) {
         try { window.Plotly.purge(host); } catch (e) { /* already gone */ }
         host.parentNode.removeChild(host);
       }
+    }
+  }
+
+  async function downloadFigure() {
+    var button = document.getElementById("ex-fig-go");
+    try {
+      window.opncaSetBusy(button, true);
+      var kind = els.fig.value;
+      var raw = kind === "profiles" ? await fetchProfiles() : null;
+      var spec = figureTraces(kind, raw, els.figScale.value === "log" && kind === "profiles");
+      if (!spec) {
+        window.opncaSetStatus("There is nothing to draw for that figure - check the exclusions and the selected parameter.", true);
+        return;
+      }
+      var format = els.figFormat.value;
+      await withFigure(spec, function (host) {
+        return window.Plotly.downloadImage(host, {
+          format: format, width: 1000, height: 600, scale: format === "png" ? 2 : 1,
+          filename: "opnca-" + (kind === "box" ? "box-" + els.figMetric.value : "profiles") + "-" + stamp()
+        });
+      });
+      window.opncaSetStatus("Figure downloaded.");
+    } catch (err) {
+      window.opncaSetStatus("Could not create the figure: " + err.message, true);
+    } finally {
+      window.opncaSetBusy(button, false);
+    }
+  }
+
+  // ---- save to the run folder (opnca_serve(output_dir =), opnca-r#26) -------
+
+  // The figures a saved run carries: the profiles on linear and log axes and a
+  // boxplot of each of the first six parameters, in the chosen format. Only
+  // the images come from the browser; the server builds everything else from
+  // the result it holds.
+  async function runFigures(format) {
+    var raw = await fetchProfiles();
+    var wanted = [
+      { name: "profiles-linear", spec: figureTraces("profiles", raw, false) },
+      { name: "profiles-log", spec: figureTraces("profiles", raw, true) }
+    ];
+    state.metrics.slice(0, 6).forEach(function (m) {
+      wanted.push({ name: "boxplot-" + m.toLowerCase().replace(/[^a-z0-9_-]+/g, "-"), spec: figureTraces("box", null, false, m) });
+    });
+    var out = { figure_names: [], figure_formats: [], figure_data: [] };
+    for (var i = 0; i < wanted.length; i++) {
+      if (!wanted[i].spec) { continue; }
+      var url = await withFigure(wanted[i].spec, function (host) {
+        return window.Plotly.toImage(host, { format: format, width: 1000, height: 600, scale: format === "png" ? 2 : 1 });
+      });
+      var data = url.indexOf("base64,") !== -1
+        ? url.slice(url.indexOf("base64,") + 7)
+        : btoa(unescape(encodeURIComponent(decodeURIComponent(url.slice(url.indexOf(",") + 1)))));
+      out.figure_names.push(wanted[i].name);
+      out.figure_formats.push(format);
+      out.figure_data.push(data);
+    }
+    return out;
+  }
+
+  async function saveRun() {
+    var button = document.getElementById("ex-save");
+    var status = document.getElementById("ex-save-status");
+    var results = state.results;
+    if (!results || !results.configId) {
+      status.textContent = "Run the analysis in this session first.";
+      return;
+    }
+    try {
+      window.opncaSetBusy(button, true);
+      status.textContent = "Saving...";
+      var body = await runFigures(els.figFormat.value);
+      body.config_id = results.configId;
+      body.overwrite = document.getElementById("ex-save-overwrite").checked;
+      var saved = await api.postJson("/api/v1/export/save", body);
+      status.textContent = "Saved " + saved.files.length + " files and artifacts.json to the run folder.";
+      window.opncaSetStatus("Run saved to the run folder.");
+    } catch (err) {
+      status.textContent = "Not saved: " + err.message;
+      window.opncaSetStatus("Could not save the run: " + err.message, true);
+    } finally {
       window.opncaSetBusy(button, false);
     }
   }
@@ -266,6 +334,19 @@
     return lines.join("\n") + "\n";
   }
 
+  function sourceRecord(source) {
+    if (!source || !source.kind) {
+      return null;
+    }
+    var out = { kind: source.kind };
+    ["file", "relpath", "format", "md5"].forEach(function (k) {
+      if (source[k] !== undefined && source[k] !== null) {
+        out[k] = source[k];
+      }
+    });
+    return out;
+  }
+
   async function buildRecord() {
     var results = state.results;
     var config = results.config || {};
@@ -273,9 +354,10 @@
     var fingerprint = {};
     var exclusions = { excluded_count: 0, by_source: {}, rows: [] };
     var version = "";
+    var meta = {};
     try {
       fingerprint = await api.getJson("/api/v1/dataset/fingerprint");
-      var meta = await api.getJson("/api/v1/meta");
+      meta = await api.getJson("/api/v1/meta");
       version = meta.package_version || "";
       if (mapping.id && mapping.time && mapping.concentration) {
         exclusions = await api.getJson("/api/v1/dataset/exclusions?" + new URLSearchParams({
@@ -295,12 +377,23 @@
         n_columns: fingerprint.n_columns === undefined ? null : fingerprint.n_columns,
         md5: fingerprint.md5 || null
       },
+      // A file-backed session (opnca_serve()) names its input file and the
+      // launch context it was given; neither carries an absolute path.
+      source: sourceRecord(meta.source),
+      context: meta.context || null,
       mapping: {
         id: config.id || null, time: config.time || null, concentration: config.concentration || null,
         dose: config.dose || null, route: config.route || null, excluded: config.excluded || null,
+        nominal_time: config.nominal_time || null, infusion_duration: config.infusion_duration || null,
+        lloq: config.lloq || null, blq: config.blq || null, missing: config.missing || null,
+        tau: config.tau_column || null,
         group_by: [].concat(results.groupBy || [])
       },
-      settings: { engine: config.engine || null, blq_method: config.blq_method || null, metrics: config.metrics || [] },
+      settings: {
+        engine: config.engine || null, blq_method: config.blq_method || null, metrics: config.metrics || [],
+        tau: config.tau_column ? null : (config.tau !== "" && isFinite(Number(config.tau)) ? Number(config.tau) : null),
+        blq_rules: { blq_predose: config.blq_predose || null, blq_postdose: config.blq_postdose || null, blq_terminal: config.blq_terminal || null }
+      },
       terminal_rules: terminalRules(config),
       exclusions: {
         count: exclusions.excluded_count || 0,
@@ -429,6 +522,8 @@
       });
     }
     renderStale();
+    var saveBox = document.getElementById("ex-save-box");
+    saveBox.hidden = !(window.opncaConfig && window.opncaConfig.export_enabled);
     record = await buildRecord();
     renderFacts();
     codeBlock.set(record.script);
@@ -450,6 +545,7 @@
     download("opnca-summary-" + stamp() + ".csv", summaryCsv());
   });
   document.getElementById("ex-fig-go").addEventListener("click", downloadFigure);
+  document.getElementById("ex-save").addEventListener("click", saveRun);
   els.fig.addEventListener("change", updateFigureFields);
   document.getElementById("ex-record").addEventListener("click", function () {
     if (!record) { return; }

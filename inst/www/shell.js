@@ -24,7 +24,17 @@
       // Private windows / blocked storage: the app just doesn't remember.
     }
   }
-  window.opncaStorage = { get: storageGet, set: storageSet };
+  function storageRemove(key) {
+    try {
+      window.localStorage.removeItem(key);
+    } catch (e) {
+      // As above.
+    }
+  }
+  // The theme ("opnca.theme") is shared by every session served from one
+  // origin, which is harmless; the column mapping is scoped per dataset (see
+  // data-view.js).
+  window.opncaStorage = { get: storageGet, set: storageSet, remove: storageRemove };
 
   function toast(message, kind) {
     if (!toastHost) {
@@ -173,11 +183,11 @@
     var schema = event.detail || {};
     var columns = (schema.columns || []).filter(function (c) { return !/^OPNCA_/.test(c); });
     var previous = window.opncaDataset;
-    // opnca_app(data = ...): the user brought their own data, so the demo and
-    // upload pickers start minimized (still one click away, and the section
-    // stays user-controlled after that).
+    // opnca_app(data = ...) or opnca_serve(): the user brought their own data,
+    // so the demo and upload pickers start minimized (still one click away,
+    // and the section stays user-controlled after that).
     var loadOptions = document.getElementById("load-options");
-    if (loadOptions && !previous && schema.source && schema.source.kind === "provided") {
+    if (loadOptions && !previous && schema.source && (schema.source.kind === "provided" || schema.source.kind === "file")) {
       loadOptions.open = false;
     }
     window.opncaDataset = {

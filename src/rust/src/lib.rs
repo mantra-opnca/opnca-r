@@ -5092,6 +5092,124 @@ fn rust_group_summary(
     List::from_names_and_values(&names, cols)
 }
 
+/// SHA-256 of a file's bytes, as lowercase hex, for the app's run export (opnca-r#26):
+/// `artifacts.json` and the analysis record name each file by its hash. Done here
+/// because base R only gained `tools::sha256sum()` in R 4.5.
+/// @noRd
+#[extendr]
+fn rust_sha256_file(path: &str) -> extendr_api::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)
+        .map_err(|e| extendr_api::Error::Other(format!("cannot open {path}: {e}")))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 65536];
+    loop {
+        let n = file
+            .read(&mut buffer)
+            .map_err(|e| extendr_api::Error::Other(format!("cannot read {path}: {e}")))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+    }
+    Ok(hex_lower(&hasher.finalize()))
+}
+
+/// SHA-256 of a UTF-8 string, as lowercase hex (the app's result identifier).
+/// @noRd
+#[extendr]
+fn rust_sha256_text(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex_lower(&Sha256::digest(text.as_bytes()))
+}
+
+/// Flush a file or directory to stable storage (fsync), so a run export's files and
+/// renames are durable before the completion marker is written. Returns FALSE if the
+/// platform cannot sync that path (a directory on Windows), TRUE otherwise.
+/// @noRd
+#[extendr]
+fn rust_sync_path(path: &str) -> bool {
+    match std::fs::File::open(path) {
+        Ok(file) => file.sync_all().is_ok(),
+        Err(_) => false,
+    }
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// `opnca_serve()`'s SIGTERM hook. Base R cannot trap SIGTERM (it ends the process
+/// at once), so `action = "install"` sets a handler that only records the signal,
+/// `"pending"` reports whether one arrived (the server loop polls this once per cycle
+/// and then stops in an orderly way), and `"restore"` puts the previous handler back.
+/// Returns FALSE where there is no SIGTERM (Windows) or the call fails.
+/// @noRd
+#[extendr]
+fn rust_serve_sigterm(action: &str) -> bool {
+    serve_signals::call(action)
+}
+
+#[cfg(unix)]
+mod serve_signals {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+
+    static PENDING: AtomicBool = AtomicBool::new(false);
+    static PREVIOUS: Mutex<Option<libc::sigaction>> = Mutex::new(None);
+
+    extern "C" fn on_sigterm(_signal: libc::c_int) {
+        PENDING.store(true, Ordering::SeqCst);
+    }
+
+    pub fn call(action: &str) -> bool {
+        match action {
+            "install" => install(),
+            "pending" => PENDING.load(Ordering::SeqCst),
+            "restore" => restore(),
+            _ => false,
+        }
+    }
+
+    fn install() -> bool {
+        PENDING.store(false, Ordering::SeqCst);
+        // SAFETY: a zeroed sigaction is a valid starting value; the handler only
+        // stores to an atomic, which is async-signal-safe.
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = on_sigterm as extern "C" fn(libc::c_int) as libc::sighandler_t;
+            libc::sigemptyset(&mut action.sa_mask);
+            let mut previous: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(libc::SIGTERM, &action, &mut previous) != 0 {
+                return false;
+            }
+            if let Ok(mut slot) = PREVIOUS.lock() {
+                if slot.is_none() {
+                    *slot = Some(previous);
+                }
+            }
+        }
+        true
+    }
+
+    fn restore() -> bool {
+        let previous = PREVIOUS.lock().ok().and_then(|mut slot| slot.take());
+        match previous {
+            // SAFETY: restores the action saved by install().
+            Some(previous) => unsafe { libc::sigaction(libc::SIGTERM, &previous, std::ptr::null_mut()) == 0 },
+            None => false,
+        }
+    }
+}
+
+#[cfg(not(unix))]
+mod serve_signals {
+    pub fn call(_action: &str) -> bool {
+        false
+    }
+}
+
 extendr_module! {
     mod opnca;
     fn rust_calculate;
@@ -5110,4 +5228,8 @@ extendr_module! {
     fn rust_composite_key;
     fn rust_profile_groups;
     fn rust_group_summary;
+    fn rust_serve_sigterm;
+    fn rust_sha256_file;
+    fn rust_sha256_text;
+    fn rust_sync_path;
 }

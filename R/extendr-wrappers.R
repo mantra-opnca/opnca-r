@@ -110,4 +110,28 @@ rust_profile_groups <- function(ids, columns, values) .Call(wrap__rust_profile_g
 #' @noRd
 rust_group_summary <- function(profile_id, metric, estimand, unit, status, value, flags, sensitivity_index, sensitivity_shift_log, group_profiles, group_columns, group_values, by) .Call(wrap__rust_group_summary, profile_id, metric, estimand, unit, status, value, flags, sensitivity_index, sensitivity_shift_log, group_profiles, group_columns, group_values, by)
 
+#' `opnca_serve()`'s SIGTERM hook. Base R cannot trap SIGTERM (it ends the process
+#' at once), so `action = "install"` sets a handler that only records the signal,
+#' `"pending"` reports whether one arrived (the server loop polls this once per cycle
+#' and then stops in an orderly way), and `"restore"` puts the previous handler back.
+#' Returns FALSE where there is no SIGTERM (Windows) or the call fails.
+#' @noRd
+rust_serve_sigterm <- function(action) .Call(wrap__rust_serve_sigterm, action)
+
+#' SHA-256 of a file's bytes, as lowercase hex, for the app's run export (opnca-r#26):
+#' `artifacts.json` and the analysis record name each file by its hash. Done here
+#' because base R only gained `tools::sha256sum()` in R 4.5.
+#' @noRd
+rust_sha256_file <- function(path) .Call(wrap__rust_sha256_file, path)
+
+#' SHA-256 of a UTF-8 string, as lowercase hex (the app's result identifier).
+#' @noRd
+rust_sha256_text <- function(text) .Call(wrap__rust_sha256_text, text)
+
+#' Flush a file or directory to stable storage (fsync), so a run export's files and
+#' renames are durable before the completion marker is written. Returns FALSE if the
+#' platform cannot sync that path (a directory on Windows), TRUE otherwise.
+#' @noRd
+rust_sync_path <- function(path) .Call(wrap__rust_sync_path, path)
+
 # nolint end

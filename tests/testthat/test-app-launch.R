@@ -1,0 +1,319 @@
+# opnca_serve(): the file-backed, foreground launcher (opnca-r#25).
+for (pkg in c("plumber2", "httpuv", "jsonlite", "reqres")) {
+  skip_if_not_installed(pkg)
+}
+
+fake_request <- function(headers = list(Host = "127.0.0.1:4242")) {
+  list(get_header = function(name) headers[[name]], query = list())
+}
+fake_response <- function() new.env(parent = emptyenv())
+
+cohort_csv <- function(dir = tempfile("opnca-launch-")) {
+  dir.create(file.path(dir, "input"), recursive = TRUE, showWarnings = FALSE)
+  path <- file.path(dir, "input", "analysis.csv")
+  file.copy(system.file("extdata", "cohort_sample.csv", package = "opnca"), path)
+  path
+}
+
+test_that(".opnca_app_read_data_file reads CSV and RDS and rejects anything else", {
+  csv <- cohort_csv()
+  from_csv <- .opnca_app_read_data_file(csv)
+  expect_equal(from_csv, utils::read.csv(csv, stringsAsFactors = FALSE))
+
+  rds <- tempfile(fileext = ".rds")
+  saveRDS(from_csv, rds)
+  expect_equal(.opnca_app_read_data_file(rds), from_csv)
+
+  expect_error(.opnca_app_read_data_file(tempfile(fileext = ".csv")), "not found")
+  expect_error(.opnca_app_read_data_file(dirname(csv)), "not found")
+  txt <- tempfile(fileext = ".txt")
+  writeLines("a", txt)
+  expect_error(.opnca_app_read_data_file(txt), "must end in .csv or .rds")
+  bad_rds <- tempfile(fileext = ".rds")
+  saveRDS(list(a = 1), bad_rds)
+  expect_error(.opnca_app_read_data_file(bad_rds), "data frame")
+  expect_error(.opnca_app_read_data_file(NA_character_), "CSV or RDS")
+})
+
+test_that(".opnca_app_read_preset_mapping validates roles, columns, tau and BLQ rules", {
+  data <- utils::read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
+  ok <- .opnca_app_read_preset_mapping(
+    list(id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "",
+         group_by = "ROUTE", tau = 12, blq_postdose = "zero"),
+    data
+  )
+  expect_identical(ok$id, "USUBJID")
+  expect_identical(ok$dose, "")
+  expect_identical(ok$group_by, "ROUTE")
+  expect_identical(ok$tau, 12)
+  expect_identical(ok$blq_postdose, "zero")
+  expect_null(.opnca_app_read_preset_mapping(NULL, data))
+
+  json <- tempfile(fileext = ".json")
+  writeLines('{"id": "USUBJID", "time": "ACTUAL_TIME", "group_by": ["ROUTE", "DOSE"]}', json)
+  from_json <- .opnca_app_read_preset_mapping(json, data)
+  expect_identical(from_json$group_by, c("ROUTE", "DOSE"))
+
+  expect_error(.opnca_app_read_preset_mapping(list(subject = "USUBJID"), data), "Unknown `mapping` role")
+  expect_error(.opnca_app_read_preset_mapping(list(time = "NOPE"), data), "not in the data: NOPE")
+  expect_error(.opnca_app_read_preset_mapping(list(group_by = c("ROUTE", "NOPE")), data), "NOPE")
+  expect_error(.opnca_app_read_preset_mapping(list(tau = -1), data), "positive number")
+  expect_error(.opnca_app_read_preset_mapping(list(blq_terminal = "drop"), data), "must be one of")
+  expect_error(.opnca_app_read_preset_mapping(list("USUBJID"), data), "named list")
+  expect_error(.opnca_app_read_preset_mapping(tempfile(fileext = ".json"), data), "file not found")
+  bad_json <- tempfile(fileext = ".json")
+  writeLines("{not json", bad_json)
+  expect_error(.opnca_app_read_preset_mapping(bad_json, data), "not valid JSON")
+})
+
+test_that(".opnca_app_relpath is relative to the output directory, else the base name", {
+  csv <- cohort_csv()
+  run_dir <- dirname(dirname(csv))
+  expect_identical(.opnca_app_relpath(csv, run_dir), "input/analysis.csv")
+  expect_identical(.opnca_app_relpath(csv, NULL), "analysis.csv")
+  other <- tempfile("opnca-other-")
+  dir.create(other)
+  expect_identical(.opnca_app_relpath(csv, other), "analysis.csv")
+})
+
+test_that(".opnca_serve_prepare builds a file-backed session without exposing absolute paths", {
+  csv <- cohort_csv()
+  run_dir <- dirname(dirname(csv))
+  session <- .opnca_serve_prepare(
+    data_path = csv, label = "Parent, run 42", context = list(analyte = "parent", run_id = "r-42"),
+    mapping = list(id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC"),
+    port = 4242L, output_dir = run_dir, lock_dataset = TRUE, max_upload_bytes = 1000
+  )
+  env <- session$dataset_env
+  expect_identical(env$source$kind, "file")
+  expect_identical(env$source$file, "analysis.csv")
+  expect_identical(env$source$relpath, "input/analysis.csv")
+  expect_identical(env$source$md5, unname(tools::md5sum(csv)))
+  expect_identical(env$source_label, "Parent, run 42")
+
+  meta <- .opnca_route_meta(fake_request(), session$port, env)$data
+  expect_identical(meta$source_label, "Parent, run 42")
+  expect_identical(meta$context, list(analyte = "parent", run_id = "r-42"))
+  expect_true(meta$config$lock_dataset)
+  expect_equal(meta$config$max_upload_bytes, 1000)
+  expect_identical(meta$config$preset_mapping$time, "ACTUAL_TIME")
+  # Nothing the browser sees names the run directory.
+  json <- jsonlite::toJSON(meta, auto_unbox = TRUE, null = "null")
+  expect_false(grepl(normalizePath(run_dir, winslash = "/"), json, fixed = TRUE))
+  expect_false(grepl("output_dir|data_path|shutdown_token", json))
+
+  expect_identical(.opnca_serve_prepare(data_path = csv, port = 4242L)$dataset_env$source_label, "file: analysis.csv")
+})
+
+test_that(".opnca_serve_prepare and opnca_serve() reject bad arguments", {
+  csv <- cohort_csv()
+  expect_error(opnca_serve(csv, host = "0.0.0.0"), "only supports binding")
+  expect_error(.opnca_serve_prepare(csv, lock_dataset = NA), "TRUE or FALSE")
+  expect_error(.opnca_serve_prepare(csv, max_upload_bytes = 0), "positive number")
+  expect_error(.opnca_serve_prepare(csv, label = ""), "non-empty string")
+  expect_error(.opnca_serve_prepare(csv, output_dir = tempfile()), "existing directory")
+  expect_error(.opnca_serve_prepare(csv, context = list("a")), "named list")
+  expect_error(.opnca_serve_prepare(csv, shutdown_token = "short"), "16 characters")
+  expect_error(.opnca_serve_prepare(csv, port = -1), "port number")
+  expect_error(.opnca_serve_prepare(tempfile(fileext = ".csv")), "not found")
+})
+
+test_that("persist_mapping and storage_namespace reach the browser config (#30)", {
+  csv <- cohort_csv()
+  meta <- function(...) {
+    s <- .opnca_serve_prepare(csv, port = 4242L, ...)
+    .opnca_route_meta(fake_request(), s$port, s$dataset_env)$data$config
+  }
+  default <- meta()
+  expect_true(default$persist_mapping)
+  expect_null(default$storage_namespace)
+  off <- meta(persist_mapping = FALSE, storage_namespace = "run-7")
+  expect_false(off$persist_mapping)
+  expect_identical(off$storage_namespace, "run-7")
+  expect_error(.opnca_serve_prepare(csv, persist_mapping = "no"), "TRUE or FALSE")
+  expect_error(.opnca_serve_prepare(csv, storage_namespace = "a b"), "storage_namespace")
+  expect_error(.opnca_serve_prepare(csv, storage_namespace = strrep("a", 65)), "storage_namespace")
+})
+
+test_that("a locked dataset refuses uploads and demo loads with 403", {
+  csv <- cohort_csv()
+  env <- .opnca_serve_prepare(csv, port = 4242L, lock_dataset = TRUE)$dataset_env
+  before <- env$load_id
+
+  response <- fake_response()
+  res <- .opnca_route_datasets_upload(fake_request(), response, "a,b\n1,2\n", 4242L, env)
+  expect_identical(response$status, 403L)
+  expect_identical(res$error$code, "DATASET_LOCKED")
+
+  response <- fake_response()
+  res <- .opnca_route_datasets_demo_load(fake_request(), response, "theoph_sample.csv", 4242L, env)
+  expect_identical(response$status, 403L)
+  expect_identical(env$load_id, before)
+
+  unlocked <- .opnca_serve_prepare(csv, port = 4242L)$dataset_env
+  res <- .opnca_route_datasets_demo_load(fake_request(), fake_response(), "theoph_sample.csv", 4242L, unlocked)
+  expect_true(res$ok)
+})
+
+test_that("the upload limit follows max_upload_bytes", {
+  csv <- cohort_csv()
+  env <- .opnca_serve_prepare(csv, port = 4242L, max_upload_bytes = 100)$dataset_env
+  response <- fake_response()
+  res <- .opnca_route_datasets_upload(
+    fake_request(list(Host = "127.0.0.1:4242", `Content-Length` = "101")), response, "x", 4242L, env
+  )
+  expect_identical(response$status, 413L)
+  expect_identical(res$error$code, "UPLOAD_TOO_LARGE")
+})
+
+test_that("the shutdown route needs the launch token", {
+  control <- new.env(parent = emptyenv())
+  control$stop_requested <- FALSE
+  config <- list(shutdown_token = "0123456789abcdef-token", control = control)
+
+  response <- fake_response()
+  res <- .opnca_route_shutdown(fake_request(), response, 4242L, config)
+  expect_identical(response$status, 403L)
+  expect_false(control$stop_requested)
+
+  response <- fake_response()
+  .opnca_route_shutdown(
+    fake_request(list(Host = "127.0.0.1:4242", `X-Opnca-Shutdown-Token` = "wrong")), response, 4242L, config
+  )
+  expect_identical(response$status, 403L)
+
+  response <- fake_response()
+  res <- .opnca_route_shutdown(
+    fake_request(list(Host = "127.0.0.1:4242", `X-Opnca-Shutdown-Token` = "0123456789abcdef-token")),
+    response, 4242L, config
+  )
+  expect_identical(response$status, 202L)
+  expect_true(control$stop_requested)
+  expect_error(.opnca_route_shutdown(fake_request(list(Host = "evil.example")), fake_response(), 4242L, config),
+               class = "reqres_problem")
+})
+
+test_that(".opnca_constant_time_equal compares exactly", {
+  expect_true(.opnca_constant_time_equal("abc", "abc"))
+  expect_false(.opnca_constant_time_equal("abc", "abd"))
+  expect_false(.opnca_constant_time_equal("abc", "abcd"))
+  expect_false(.opnca_constant_time_equal(NULL, "abc"))
+  expect_false(.opnca_constant_time_equal(NA_character_, "abc"))
+})
+
+test_that("the ready line names the URL, port and process", {
+  line <- .opnca_serve_ready_line("127.0.0.1", 4242L, "/apps/opnca/")
+  expect_match(line, "^OPNCA_READY \\{")
+  info <- jsonlite::fromJSON(sub("^OPNCA_READY ", "", line))
+  expect_identical(info$url, "http://127.0.0.1:4242/apps/opnca/")
+  expect_identical(info$port, 4242L)
+  expect_identical(info$pid, Sys.getpid())
+})
+
+# ---- A real foreground server in a child Rscript ---------------------------
+
+skip_on_cran()
+skip_if_not_installed("processx")
+skip_if_not_installed("httr2")
+
+start_serve <- function(command_args, env = character(), parent = parent.frame()) {
+  proc <- processx::process$new(
+    file.path(R.home("bin"), "Rscript"), c("--vanilla", command_args),
+    stdout = "|", stderr = "|", env = c("current", env), cleanup = TRUE
+  )
+  withr::defer(if (proc$is_alive()) proc$kill(), envir = parent)
+  out <- ""
+  deadline <- Sys.time() + 30
+  while (!grepl("OPNCA_READY [^\n]*\n", out)) {
+    if (!proc$is_alive()) stop("opnca_serve exited: ", out, proc$read_all_error(), call. = FALSE)
+    if (Sys.time() > deadline) stop("opnca_serve did not report ready: ", out, call. = FALSE)
+    proc$poll_io(200)
+    out <- paste0(out, proc$read_output())
+  }
+  line <- regmatches(out, regexpr("OPNCA_READY [^\n]*", out))
+  list(process = proc, info = jsonlite::fromJSON(sub("^OPNCA_READY ", "", line)))
+}
+
+serve_call <- function(...) {
+  args <- list(...)
+  inner <- paste(names(args), vapply(args, function(a) paste(deparse(a), collapse = ""), ""), sep = " = ", collapse = ", ")
+  c("-e", paste0("opnca::opnca_serve(", inner, ")"))
+}
+
+wait_exit <- function(proc, timeout = 15000) {
+  proc$wait(timeout)
+  expect_false(proc$is_alive())
+  proc$get_exit_status()
+}
+
+health <- function(url) {
+  httr2::request(paste0(url, "api/v1/health")) |> httr2::req_perform() |> httr2::resp_body_json()
+}
+
+test_that("opnca_serve() is one process that reports ready, serves health and stops on SIGINT", {
+  skip_on_os("windows")
+  csv <- cohort_csv()
+  server <- start_serve(serve_call(data_path = csv, port = 0L, label = "Cohort"))
+  expect_identical(server$info$pid, server$process$get_pid())
+  expect_true(health(server$info$url)$ok)
+  meta <- httr2::request(paste0(server$info$url, "api/v1/meta")) |> httr2::req_perform() |> httr2::resp_body_json()
+  expect_identical(meta$data$source_label, "Cohort")
+  expect_identical(meta$data$source$kind, "file")
+
+  server$process$signal(2L) # SIGINT
+  expect_identical(wait_exit(server$process), 0L)
+})
+
+test_that("opnca_serve() stops in an orderly way on SIGTERM", {
+  skip_on_os("windows")
+  server <- start_serve(serve_call(data_path = cohort_csv(), port = 0L))
+  expect_true(health(server$info$url)$ok)
+  server$process$signal(15L) # SIGTERM
+  expect_identical(wait_exit(server$process), 0L)
+  expect_false(.opnca_app_port_is_open("127.0.0.1", server$info$port))
+})
+
+test_that("serve.R takes the settings as options and stops through the token route", {
+  script <- system.file("scripts", "serve.R", package = "opnca")
+  skip_if(!nzchar(script), "serve.R is not installed")
+  csv <- cohort_csv()
+  token <- "test-token-0123456789"
+  server <- start_serve(
+    c(script, "--data-path", csv, "--port", "0", "--lock-dataset", "--context", "analyte=parent",
+      "--max-upload-bytes", "2048", "--shutdown-token-env", "OPNCA_TEST_TOKEN"),
+    env = c(OPNCA_TEST_TOKEN = token)
+  )
+  url <- server$info$url
+  meta <- httr2::request(paste0(url, "api/v1/meta")) |> httr2::req_perform() |> httr2::resp_body_json()
+  expect_true(meta$data$config$lock_dataset)
+  expect_identical(meta$data$context$analyte, "parent")
+
+  locked <- httr2::request(paste0(url, "api/v1/datasets/demo/theoph_sample.csv")) |>
+    httr2::req_method("POST") |> httr2::req_error(is_error = function(x) FALSE) |> httr2::req_perform()
+  expect_identical(httr2::resp_status(locked), 403L)
+
+  too_big <- httr2::request(paste0(url, "api/v1/datasets/upload")) |>
+    httr2::req_body_raw(strrep("a,b\n", 2000), type = "text/plain") |>
+    httr2::req_error(is_error = function(x) FALSE) |> httr2::req_perform()
+  expect_true(httr2::resp_status(too_big) %in% c(403L, 413L))
+
+  refused <- httr2::request(paste0(url, "api/v1/shutdown")) |> httr2::req_method("POST") |>
+    httr2::req_error(is_error = function(x) FALSE) |> httr2::req_perform()
+  expect_identical(httr2::resp_status(refused), 403L)
+  stop_resp <- httr2::request(paste0(url, "api/v1/shutdown")) |> httr2::req_method("POST") |>
+    httr2::req_headers(`X-Opnca-Shutdown-Token` = token) |> httr2::req_perform()
+  expect_identical(httr2::resp_status(stop_resp), 202L)
+  expect_identical(wait_exit(server$process), 0L)
+})
+
+test_that("serve.R reports a usage error with status 2", {
+  script <- system.file("scripts", "serve.R", package = "opnca")
+  skip_if(!nzchar(script), "serve.R is not installed")
+  res <- processx::run(file.path(R.home("bin"), "Rscript"), c("--vanilla", script, "--bogus"), error_on_status = FALSE)
+  expect_identical(res$status, 2L)
+  expect_match(res$stderr, "unknown option --bogus")
+  res <- processx::run(file.path(R.home("bin"), "Rscript"), c("--vanilla", script, "--data-path", tempfile(fileext = ".csv")),
+                       error_on_status = FALSE)
+  expect_identical(res$status, 1L)
+  expect_match(res$stderr, "not found")
+})

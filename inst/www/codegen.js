@@ -48,7 +48,7 @@
 
   function buildConfig() {
     var formData = new FormData(form);
-    return {
+    var config = {
       id: formData.get("id"),
       time: formData.get("time"),
       concentration: formData.get("concentration"),
@@ -56,13 +56,43 @@
       route: formData.get("route"),
       excluded: formData.get("excluded"),
       tau: String(formData.get("tau") || "").trim(),
+      // A dosing-interval column mapped on the Data view replaces the constant.
+      tau_column: (window.opncaMapping ? window.opncaMapping().tau : "") || "",
       engine: formData.get("engine"),
       blq_method: formData.get("blq_method"),
+      blq_predose: formData.get("blq_predose") || "zero",
+      blq_postdose: formData.get("blq_postdose") || "exclude",
+      blq_terminal: formData.get("blq_terminal") || "exclude",
       metrics: selectedMetrics(formData),
       terminal: terminalOptions(formData),
       // Grouping columns are chosen on the Data view (shared mapping).
       group_by: (window.opncaMapping ? window.opncaMapping().group_by : null) || []
     };
+    // Optional observation roles (nominal time, LLOQ, BLQ, missing, infusion
+    // duration), also chosen on the Data view.
+    return Object.assign(config, window.opncaObservationRoles ? window.opncaObservationRoles() : {});
+  }
+
+  // The BLQ rules matter only when the data say which observations are BLQ.
+  function blqRulesApply(config) {
+    return !!(config.blq || config.lloq);
+  }
+
+  var blqFieldset = document.getElementById("an-blq-rules");
+  var tauColumnNote = document.getElementById("an-tau-column");
+  function applyRoleControls(config) {
+    if (blqFieldset) {
+      blqFieldset.hidden = !blqRulesApply(config);
+    }
+    if (form.elements.tau) {
+      form.elements.tau.disabled = !!config.tau_column;
+    }
+    if (tauColumnNote) {
+      tauColumnNote.hidden = !config.tau_column;
+      tauColumnNote.textContent = config.tau_column
+        ? "\u03c4 is read from the column " + config.tau_column + " (chosen on the Data view)."
+        : "";
+    }
   }
 
   function rVector(values) {
@@ -76,6 +106,7 @@
 
   function render() {
     var config = buildConfig();
+    applyRoleControls(config);
     if (groupNote) {
       groupNote.textContent = config.group_by.length
         ? "Grouping: " + config.group_by.join(" × ") + " (chosen on the Data view)"
@@ -100,8 +131,21 @@
       if (config.concentration) argLines.push('concentration = "' + config.concentration + '"');
       if (config.dose) argLines.push('dose = "' + config.dose + '"');
       if (config.route) argLines.push('route = "' + config.route + '"');
+      ["nominal_time", "infusion_duration", "lloq", "blq", "missing"].forEach(function (role) {
+        if (config[role]) argLines.push(role + " = " + R.quote(config[role]));
+      });
       if (config.excluded && exclusionCode !== null) argLines.push('excluded = "' + config.excluded + '"');
-      if (config.tau !== "" && isFinite(Number(config.tau)) && Number(config.tau) > 0) argLines.push("tau = " + Number(config.tau));
+      if (config.tau_column) {
+        argLines.push("tau = " + R.quote(config.tau_column));
+      } else if (config.tau !== "" && isFinite(Number(config.tau)) && Number(config.tau) > 0) {
+        argLines.push("tau = " + Number(config.tau));
+      }
+      if (blqRulesApply(config)) {
+        // Stated even at their defaults, so the rules used are explicit.
+        ["blq_predose", "blq_postdose", "blq_terminal"].forEach(function (rule) {
+          argLines.push(rule + " = " + R.quote(config[rule]));
+        });
+      }
       if (config.metrics.length > 0) {
         argLines.push("metrics = " + rVector(config.metrics));
       }
@@ -204,6 +248,18 @@
     if (ds && ds.loadId !== tauLoadId && form.elements.tau) {
       tauLoadId = ds.loadId;
       form.elements.tau.value = ds.source && ds.source.tau ? ds.source.tau : "";
+      // A launcher's preset may fix a constant tau and the BLQ rules too.
+      var preset = ds.source && ds.source.kind === "file" && window.opncaConfig ? window.opncaConfig.preset_mapping : null;
+      if (preset) {
+        if (typeof preset.tau === "number") {
+          form.elements.tau.value = preset.tau;
+        }
+        ["blq_predose", "blq_postdose", "blq_terminal"].forEach(function (rule) {
+          if (preset[rule] && form.elements[rule]) {
+            form.elements[rule].value = preset[rule];
+          }
+        });
+      }
     }
     render();
   });
@@ -227,7 +283,7 @@
       var data = await window.opncaApi.postJson("/api/v1/analysis/calculate", config);
       window.opncaResults = {
         rows: data.results || [], summary: data.summary || [], groupBy: [].concat(data.group_by || []),
-        config: config, code: output.textContent, call: lastCall, ranAt: new Date(),
+        config: config, configId: data.config_id || null, code: output.textContent, call: lastCall, ranAt: new Date(),
         dataVersion: window.opncaDataVersion, dataset: window.opncaDataset
       };
       document.dispatchEvent(new CustomEvent("opnca:results", { detail: window.opncaResults }));

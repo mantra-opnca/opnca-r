@@ -57,8 +57,13 @@ previous one. Once a dataset is loaded, the view provides:
   not), and an unmapped or unrecognised route is a data-check error that blocks
   the analysis. Columns are guessed from common names
   (`USUBJID`, `ACTUAL_TIME`, `CONC`, `DOSE`, ...). Any change is remembered in
-  the browser and applied to every other view, so the data only need to be
-  mapped once.
+  the browser for that dataset and applied to every other view, so the data
+  only need to be mapped once. A collapsed *More columns* group maps the
+  optional roles `opnca()` also accepts: nominal time, LLOQ, a BLQ flag, a
+  missing flag, infusion duration and the dosing interval as a column. These
+  are adopted automatically only when exactly one conventional name (such as
+  `LLOQ` or `BLQ`) is present and no other role uses it. Once a BLQ or LLOQ
+  column is mapped, the Analyze view shows the three BLQ rules.
 * Optional grouping columns: any number of the dataset's other columns (for
   example `COHORT`, `ARM` and `DOSE`), ticked in the order the results should be
   grouped. They are profile metadata, not part of the subject ID, and they never
@@ -66,6 +71,9 @@ previous one. Once a dataset is loaded, the view provides:
   error, since it usually means the subject ID does not separate the profiles,
   and a profile whose value is blank or `NA` is a check and is shown as its own
   *(missing)* group.
+
+  ![Two grouping columns, `COHORT` and `ARM`, ticked on the Data view of the bundled grouped example. The line under the chips states the order the results are grouped in.](img/data-view-grouping.png)
+
 * A preview of the first rows, sortable by column, so that a swapped time and
   concentration column or a stray header row is evident immediately.
 
@@ -220,6 +228,8 @@ statistics. These are the same statistics as `opnca calculate --group-summary`
 and the MCP server's grouped summaries. Missing grouping values appear as
 *(missing)*. The generated `opnca()` call carries `group_by` and ends with
 `summary(fit)`, and the exports keep the grouping columns after `profile_id`.
+
+![The Summary tab for the grouped example: one row per parameter and `COHORT` × `ARM` group, with the number of profiles, the number that contributed a value and the number without one beside the statistics.](img/results-group-by-columns.png)
 
 Without grouping columns, the selector offers dose when the dataset has more
 than one dose level: the parameter table gains a Dose column, the summary gets
@@ -421,6 +431,40 @@ subject is excluded, FIM reports this instead of trying to fit nothing.
 The results are organized in tabs. The *Initial estimates* tab holds one
 highlighted code block per tool, each with a Copy button, ready to paste into a
 control file or script.
+
+## 9. Assess dose proportionality
+
+![Dose proportionality at rest: the three columns of the demo table, with the settings groups opened. Each setting starts at the default of `opnca_dose_proportionality()`.](img/dose-proportionality-setup.png)
+
+This view takes a table with one exposure value per subject and dose, such as
+an AUC or a Cmax from an earlier run, rather than concentration-time profiles.
+The demo `dose_proportionality_sample.csv` is one, and loading it opens the
+view. Choose the subject, dose and exposure columns, adjust the limits if the
+default ones do not suit the question, and press **Assess dose proportionality**.
+The R code below the settings is the call that runs.
+
+![After a run: the strict and liberal decisions side by side, the power-model, dose-range and model-adequacy cards, and the three charts.](img/dose-proportionality-result.png)
+
+The two decision cards are separate on purpose. The strict criterion asks
+whether the confidence interval of the exposure ratio across the dose range lies
+within the strict limits, and the liberal criterion asks the same of wider
+limits. Each card names its limits, so a pass on one is never read as a pass on
+the other. In the demo the exposure rises a little less than in proportion to
+dose, so the strict card reports that the data are not dose proportional while
+the liberal card reports that they are.
+
+Whether a straight line on log-log axes describes the data is a different
+question from whether its slope is 1, and the model adequacy card answers it with
+the lack-of-fit and curvature tests. The first chart shows the observations with
+the line fitted by the package. The dashed line marks exact proportionality as a
+reference, and it is not a fitted result. The second chart shows dose-normalised
+exposure at each dose, and the third the local slope between neighbouring doses
+against the curvature tolerance. Values the package could not compute, such as a
+lack-of-fit test without repeated doses, are shown as not available with the
+reason, and never as zero. Every table can be downloaded from the Export view.
+
+The app calls `opnca_dose_proportionality()` once and displays what it returns.
+It does not refit the model or apply a decision rule of its own.
 
 ## Getting around
 

@@ -107,7 +107,11 @@
     return(FALSE)
   }
   cmd <- result$stdout
-  grepl("opnca", cmd, fixed = TRUE) && grepl(".run_app_server", cmd, fixed = TRUE)
+  # opnca_app()'s child runs .run_app_server(); opnca_serve() runs in the
+  # caller's Rscript, started either by name or through inst/scripts/serve.R.
+  grepl("opnca", cmd, fixed = TRUE) &&
+    (grepl(".run_app_server", cmd, fixed = TRUE) || grepl("opnca_serve", cmd, fixed = TRUE) ||
+       grepl("scripts/serve.R", cmd, fixed = TRUE))
 }
 
 .opnca_app_kill_pid <- function(pid) {

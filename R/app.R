@@ -44,10 +44,12 @@ OpncaAppSession <- R6::R6Class(
     #'   [opnca_app()].
     #' @param process A live `processx::process`.
     #' @param host,port Where the server is bound.
-    initialize = function(process, host, port) {
+    #' @param base_path The path the app is served under (default `"/"`).
+    initialize = function(process, host, port, base_path = "/") {
       private$process_ <- process
       private$host_ <- host
       private$port_ <- port
+      private$base_path_ <- base_path
     },
 
     #' @description Is the server process still running?
@@ -55,9 +57,10 @@ OpncaAppSession <- R6::R6Class(
       private$process_$is_alive()
     },
 
-    #' @description The session URL.
+    #' @description The session URL, including the base path when one was
+    #'   given to [opnca_app()].
     url = function() {
-      paste0("http://", private$host_, ":", private$port_, "/")
+      paste0("http://", private$host_, ":", private$port_, private$base_path_)
     },
 
     #' @description Open the session, preferring the RStudio/Positron Viewer
@@ -106,7 +109,8 @@ OpncaAppSession <- R6::R6Class(
   private = list(
     process_ = NULL,
     host_ = NULL,
-    port_ = NULL
+    port_ = NULL,
+    base_path_ = "/"
   )
 )
 
@@ -114,9 +118,14 @@ OpncaAppSession <- R6::R6Class(
 #'
 #' Starts a local, loopback-only web app (a plumber2 API plus a static
 #' vanilla-JS/HTML frontend) for browsing concentration-time profiles,
-#' generating an [opnca()] call from a form, and visualizing cohort
-#' morphometry ([opnca_morphometry()]) and FIM compartmental-analysis
-#' ([opnca_fim()]) results. See `vignette("a09-interactive-app")`.
+#' generating an [opnca()] call from a form, screening for outliers
+#' ([screen_outliers()]), and visualizing cohort morphometry
+#' ([opnca_morphometry()]), FIM compartmental-analysis ([opnca_fim()]) and
+#' dose-proportionality ([opnca_dose_proportionality()]) results. Each view
+#' calls the exported function it names and displays what it returns; the app
+#' is a local convenience over the package, not a different analysis engine.
+#' Bioequivalence, concentration-QTc, metabolite and sampling-design analyses
+#' have no view yet. See `vignette("a09-interactive-app")`.
 #'
 #' This is a personal, single-user visualization helper, not a hosted
 #' multi-user service - so it deliberately has no login/token/session
@@ -128,6 +137,19 @@ OpncaAppSession <- R6::R6Class(
 #' machines, and is not meant to be run anywhere a genuinely untrusted
 #' party could reach `127.0.0.1` on the same machine.
 #'
+#' @section Behind a reverse proxy:
+#' Posit Workbench, code-server and similar tools open a local port through
+#' a proxy URL such as `https://host/proxy/<port>/`. The app's own requests
+#' are relative to the page, so they keep that prefix. The proxy forwards
+#' its own `Host`, which the Host-header check accepts when it is listed in
+#' `allowed_hosts` (or the `OPNCA_APP_ALLOWED_HOSTS` environment variable,
+#' comma-separated). Inside Workbench or code-server the host named by
+#' `RS_SERVER_URL` or `VSCODE_PROXY_URI` is accepted automatically; if the
+#' platform is detected but names no host, any `Host` is accepted. The
+#' server stays bound to loopback in every case. `base_path` is for a proxy
+#' that exposes the app under a fixed path you choose (see
+#' `vignette("a09-interactive-app")`).
+#'
 #' @param data An optional data frame to open the app with. Defaults to the
 #'   bundled `theoph_sample.csv` demo dataset when `NULL`.
 #' @param host Loopback host to bind to (`"127.0.0.1"` or `"localhost"`).
@@ -135,6 +157,13 @@ OpncaAppSession <- R6::R6Class(
 #' @param browse Whether to open the app (in the RStudio/Positron Viewer
 #'   pane if available, else the default system browser) once it is ready.
 #'   Defaults to `interactive()`.
+#' @param base_path The URL path a reverse proxy exposes the app under, such
+#'   as `"/apps/opnca/"`. The app then answers both at `/` and under this
+#'   path, and the session URL includes it. `NULL` (default) means none.
+#' @param allowed_hosts Extra `Host` header values to accept besides the
+#'   loopback authority: a character vector of `"host"` (any port) or
+#'   `"host:port"` entries. `NULL` (default) uses `OPNCA_APP_ALLOWED_HOSTS`,
+#'   then the Workbench/code-server detection described below.
 #' @return An [OpncaAppSession] object.
 #' @examples
 #' \dontrun{
@@ -154,9 +183,12 @@ OpncaAppSession <- R6::R6Class(
 #' stop_opnca_app(session)
 #' }
 #' @export
-opnca_app <- function(data = NULL, host = "127.0.0.1", port = 0L, browse = interactive()) {
+opnca_app <- function(data = NULL, host = "127.0.0.1", port = 0L, browse = interactive(),
+                      base_path = NULL, allowed_hosts = NULL) {
   .opnca_app_check_packages_installed()
   .opnca_assert_loopback_host(host)
+  base_path <- .opnca_app_normalize_base_path(base_path)
+  allowed_hosts <- .opnca_app_allowed_hosts(allowed_hosts)
 
   if (!is.null(data) && !is.data.frame(data)) {
     stop("`data` must be a data frame or NULL.", call. = FALSE)
@@ -183,13 +215,15 @@ opnca_app <- function(data = NULL, host = "127.0.0.1", port = 0L, browse = inter
       "current",
       OPNCA_APP_HOST = unname(host),
       OPNCA_APP_PORT = as.character(port),
-      OPNCA_APP_DATA_PATH = unname(data_path)
+      OPNCA_APP_DATA_PATH = unname(data_path),
+      OPNCA_APP_BASE_PATH = base_path,
+      OPNCA_APP_ALLOWED_HOSTS = paste(allowed_hosts, collapse = ",")
     )
   )
 
   .opnca_wait_for_app_server(host, port, process)
 
-  session <- OpncaAppSession$new(process = process, host = host, port = port)
+  session <- OpncaAppSession$new(process = process, host = host, port = port, base_path = base_path)
   if (isTRUE(browse)) {
     session$browse()
   }
@@ -241,6 +275,10 @@ stop_opnca_app <- function(session_or_port) {
     )
   }
 
-  api <- .opnca_build_api(dataset_env, port = port)
+  config <- list(
+    base_path = .opnca_app_normalize_base_path(Sys.getenv("OPNCA_APP_BASE_PATH", "/")),
+    allowed_hosts = .opnca_app_normalize_allowed_hosts(Sys.getenv("OPNCA_APP_ALLOWED_HOSTS", ""))
+  )
+  api <- .opnca_build_api(dataset_env, port = port, config = config)
   plumber2::api_run(api, host = host, port = port, block = TRUE, showcase = FALSE)
 }

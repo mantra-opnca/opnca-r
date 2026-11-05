@@ -168,6 +168,13 @@
     if (codeForm.elements.blq_method) {
       body.blq_method = codeForm.elements.blq_method.value;
     }
+    // The same observation roles and BLQ rules as the analysis (opnca-r#29).
+    Object.assign(body, window.opncaObservationRoles ? window.opncaObservationRoles() : {});
+    ["blq_predose", "blq_postdose", "blq_terminal"].forEach(function (rule) {
+      if (codeForm.elements[rule]) {
+        body[rule] = codeForm.elements[rule].value;
+      }
+    });
     return Object.assign(body, extra || {});
   }
 
