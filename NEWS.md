@@ -1,5 +1,7 @@
 # opnca
 
+# opnca (development version)
+
 ## App infrastructure (#24, #25, #26, #27, #29, #30, #31)
 
 * **Fix:** `opnca_app()` failed behind a local reverse proxy such as Posit Workbench or code-server: the page loaded, but every request to the server went to the host root instead of the proxy's prefix, and the proxy's `Host` header was rejected. Requests are now relative to the page, and `opnca_app()` gains `allowed_hosts` (also read from `OPNCA_APP_ALLOWED_HOSTS`) for extra `Host` values to accept; inside Workbench or code-server the platform's own host is accepted without being named. `opnca_app()` also gains `base_path`, for a proxy that exposes the app under a fixed path: the app then answers under that path as well as at `/`, the page carries a matching `<base>` element, and `session$url()` includes the path. The server stays bound to loopback (#24).
