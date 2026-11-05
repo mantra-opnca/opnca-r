@@ -823,7 +823,10 @@
 .opnca_route_meta <- function(request, port, dataset_env) {
   .opnca_route_validate_host(request, port)
   .opnca_ok_envelope(c(
-    list(package_version = as.character(utils::packageVersion("opnca"))),
+    list(
+      package_version = as.character(utils::packageVersion("opnca")),
+      config = .opnca_app_public_config(dataset_env$config %||% list())
+    ),
     .opnca_app_dataset_summary(dataset_env)
   ))
 }
@@ -1348,6 +1351,102 @@
   .opnca_run_prepared(prep, response)
 }
 
+# The browser-visible part of a session's launch configuration, sent in
+# /api/v1/meta. Never carries a filesystem path.
+.opnca_app_public_config <- function(config) {
+  list(base_path = config$base_path %||% "/")
+}
+
+# Copy the static frontend for a session that runs under a base path and
+# point the page at it with <base href>, so relative asset and API URLs
+# resolve under the prefix even when the page was opened without its
+# trailing slash ("/apps/opnca" instead of "/apps/opnca/") (opnca-r#24).
+# Without a base path the installed directory is served unchanged.
+.opnca_app_prepare_www <- function(www_dir, base_path = "/") {
+  if (identical(base_path, "/")) {
+    return(www_dir)
+  }
+  target <- tempfile("opnca-www-")
+  dir.create(target)
+  file.copy(list.files(www_dir, full.names = TRUE, all.files = FALSE), target, recursive = TRUE)
+  index_path <- file.path(target, "index.html")
+  index <- readLines(index_path, warn = FALSE, encoding = "UTF-8")
+  head_at <- grep("<head>", index, fixed = TRUE)[1]
+  if (is.na(head_at)) {
+    stop("The app's index.html has no <head> element.", call. = FALSE)
+  }
+  index <- append(index, paste0('  <base href="', base_path, '" />'), after = head_at)
+  writeLines(index, index_path, useBytes = TRUE)
+  target
+}
+
+# Every API route as (method, path, handler factory). Handlers receive the
+# session's state through the closure built in .opnca_build_api().
+.opnca_app_routes <- function(port, dataset_env, job_env) {
+  list(
+    list("get", "api/v1/health", function(request) {
+      .opnca_route_health(request, port)
+    }),
+    list("get", "api/v1/meta", function(request) {
+      .opnca_route_meta(request, port, dataset_env)
+    }),
+    list("get", "api/v1/datasets/demo", function(request) {
+      .opnca_route_datasets_demo_list(request, port)
+    }),
+    list("post", "api/v1/datasets/demo/<name>", function(request, response, name) {
+      .opnca_route_datasets_demo_load(request, response, name, port, dataset_env)
+    }),
+    list("post", "api/v1/datasets/upload", function(request, response, body) {
+      .opnca_route_datasets_upload(request, response, body, port, dataset_env)
+    }),
+    list("get", "api/v1/dataset/schema", function(request, response) {
+      .opnca_route_dataset_schema(request, response, port, dataset_env)
+    }),
+    list("get", "api/v1/dataset/preview", function(request, response) {
+      .opnca_route_dataset_preview(request, response, port, dataset_env)
+    }),
+    list("get", "api/v1/dataset/qc", function(request, response) {
+      .opnca_route_dataset_qc(request, response, port, dataset_env)
+    }),
+    list("get", "api/v1/dataset/fingerprint", function(request, response) {
+      .opnca_route_dataset_fingerprint(request, response, port, dataset_env)
+    }),
+    list("get", "api/v1/dataset/profiles", function(request, response) {
+      .opnca_route_dataset_profiles(request, response, port, dataset_env)
+    }),
+    list("get", "api/v1/dataset/exclusions", function(request, response) {
+      .opnca_route_dataset_exclusions(request, response, port, dataset_env)
+    }),
+    list("post", "api/v1/dataset/exclude", function(request, response, body) {
+      .opnca_route_dataset_exclude(request, response, body, port, dataset_env)
+    }),
+    list("post", "api/v1/analysis/calculate", function(request, response, body) {
+      .opnca_route_analysis_calculate(request, response, body, port, dataset_env)
+    }),
+    list("post", "api/v1/analysis/terminal", function(request, response, body) {
+      .opnca_route_analysis_terminal(request, response, body, port, dataset_env)
+    }),
+    list("post", "api/v1/analysis/morphometry", function(request, response, body) {
+      .opnca_route_analysis_morphometry(request, response, body, port, dataset_env)
+    }),
+    list("post", "api/v1/analysis/fim", function(request, response, body) {
+      .opnca_route_analysis_fim(request, response, body, port, dataset_env)
+    }),
+    list("post", "api/v1/analysis/outliers", function(request, response, body) {
+      .opnca_route_analysis_outliers(request, response, body, port, dataset_env)
+    }),
+    list("post", "api/v1/jobs", function(request, response, body) {
+      .opnca_route_job_start(request, response, body, port, dataset_env, job_env)
+    }),
+    list("get", "api/v1/jobs/<id>", function(request, response, id) {
+      .opnca_route_job_status(request, response, id, port, job_env)
+    }),
+    list("post", "api/v1/jobs/<id>/cancel", function(request, response, id) {
+      .opnca_route_job_cancel(request, response, id, port, job_env)
+    })
+  )
+}
+
 #' Build the plumber2 API used by opnca_app()
 #'
 #' @param dataset_env A `new.env(parent = emptyenv())` holding `$data` and
@@ -1355,8 +1454,12 @@
 #' @param port The port this session is bound to (for Host-header
 #'   validation - the actual bind happens later, in `plumber2::api_run()`).
 #' @param www_dir Directory containing the static frontend.
+#' @param config Launch configuration: `base_path` (where a reverse proxy
+#'   exposes the app, default `"/"`) and `allowed_hosts` (extra `Host`
+#'   values to accept, see .opnca_valid_host_header()).
 #' @noRd
-.opnca_build_api <- function(dataset_env, port, www_dir = system.file("www", package = "opnca")) {
+.opnca_build_api <- function(dataset_env, port, www_dir = system.file("www", package = "opnca"),
+                             config = list()) {
   plumber2::register_serializer(
     "json",
     function(...) reqres::format_json(..., auto_unbox = TRUE, null = "null"),
@@ -1364,68 +1467,24 @@
     default = TRUE
   )
 
+  base_path <- config$base_path %||% "/"
+  port <- .opnca_app_port(port, config$allowed_hosts %||% character())
+  dataset_env$config <- config
   job_env <- .opnca_new_job_env()
+  www_dir <- .opnca_app_prepare_www(www_dir, base_path)
+  routes <- .opnca_app_routes(port, dataset_env, job_env)
 
-  plumber2::api(host = "127.0.0.1") |>
-    plumber2::api_statics(at = "/", path = www_dir, fallthrough = TRUE, except = "api") |>
-    plumber2::api_get("/api/v1/health", function(request) {
-      .opnca_route_health(request, port)
-    }) |>
-    plumber2::api_get("/api/v1/meta", function(request) {
-      .opnca_route_meta(request, port, dataset_env)
-    }) |>
-    plumber2::api_get("/api/v1/datasets/demo", function(request) {
-      .opnca_route_datasets_demo_list(request, port)
-    }) |>
-    plumber2::api_post("/api/v1/datasets/demo/<name>", function(request, response, name) {
-      .opnca_route_datasets_demo_load(request, response, name, port, dataset_env)
-    }) |>
-    plumber2::api_post("/api/v1/datasets/upload", function(request, response, body) {
-      .opnca_route_datasets_upload(request, response, body, port, dataset_env)
-    }) |>
-    plumber2::api_get("/api/v1/dataset/schema", function(request, response) {
-      .opnca_route_dataset_schema(request, response, port, dataset_env)
-    }) |>
-    plumber2::api_get("/api/v1/dataset/preview", function(request, response) {
-      .opnca_route_dataset_preview(request, response, port, dataset_env)
-    }) |>
-    plumber2::api_get("/api/v1/dataset/qc", function(request, response) {
-      .opnca_route_dataset_qc(request, response, port, dataset_env)
-    }) |>
-    plumber2::api_get("/api/v1/dataset/fingerprint", function(request, response) {
-      .opnca_route_dataset_fingerprint(request, response, port, dataset_env)
-    }) |>
-    plumber2::api_get("/api/v1/dataset/profiles", function(request, response) {
-      .opnca_route_dataset_profiles(request, response, port, dataset_env)
-    }) |>
-    plumber2::api_get("/api/v1/dataset/exclusions", function(request, response) {
-      .opnca_route_dataset_exclusions(request, response, port, dataset_env)
-    }) |>
-    plumber2::api_post("/api/v1/dataset/exclude", function(request, response, body) {
-      .opnca_route_dataset_exclude(request, response, body, port, dataset_env)
-    }) |>
-    plumber2::api_post("/api/v1/analysis/calculate", function(request, response, body) {
-      .opnca_route_analysis_calculate(request, response, body, port, dataset_env)
-    }) |>
-    plumber2::api_post("/api/v1/analysis/terminal", function(request, response, body) {
-      .opnca_route_analysis_terminal(request, response, body, port, dataset_env)
-    }) |>
-    plumber2::api_post("/api/v1/analysis/morphometry", function(request, response, body) {
-      .opnca_route_analysis_morphometry(request, response, body, port, dataset_env)
-    }) |>
-    plumber2::api_post("/api/v1/analysis/fim", function(request, response, body) {
-      .opnca_route_analysis_fim(request, response, body, port, dataset_env)
-    }) |>
-    plumber2::api_post("/api/v1/analysis/outliers", function(request, response, body) {
-      .opnca_route_analysis_outliers(request, response, body, port, dataset_env)
-    }) |>
-    plumber2::api_post("/api/v1/jobs", function(request, response, body) {
-      .opnca_route_job_start(request, response, body, port, dataset_env, job_env)
-    }) |>
-    plumber2::api_get("/api/v1/jobs/<id>", function(request, response, id) {
-      .opnca_route_job_status(request, response, id, port, job_env)
-    }) |>
-    plumber2::api_post("/api/v1/jobs/<id>/cancel", function(request, response, id) {
-      .opnca_route_job_cancel(request, response, id, port, job_env)
-    })
+  # The app answers at the root - where a prefix-stripping proxy (Workbench,
+  # code-server) delivers requests - and, when a base path is set, also
+  # under it, so the session URL including the base path works directly
+  # and through a proxy that forwards the full path.
+  api <- plumber2::api(host = "127.0.0.1")
+  for (prefix in unique(c("/", base_path))) {
+    api <- plumber2::api_statics(api, at = prefix, path = www_dir, fallthrough = TRUE, except = "api")
+    for (route in routes) {
+      add <- if (identical(route[[1]], "get")) plumber2::api_get else plumber2::api_post
+      api <- add(api, paste0(prefix, route[[2]]), route[[3]])
+    }
+  }
+  api
 }

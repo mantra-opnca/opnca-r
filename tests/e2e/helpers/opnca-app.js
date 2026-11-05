@@ -17,16 +17,20 @@ function rscriptCommand() {
   return process.env.RSCRIPT_PATH || "Rscript";
 }
 
-function startApp() {
+// `options.args` is extra R source appended to the opnca_app() call, e.g.
+// 'allowed_hosts = "proxy.example"'. Specs that pass it always spawn their
+// own app, ignoring OPNCA_APP_URL.
+function startApp(options) {
+  options = options || {};
   // Point the specs at an already-running app (e.g. `opnca_app()` in an R
   // session, or a dev server) instead of spawning one.
-  if (process.env.OPNCA_APP_URL) {
+  if (process.env.OPNCA_APP_URL && !options.args) {
     return Promise.resolve({ url: process.env.OPNCA_APP_URL, process: null });
   }
   return new Promise((resolve, reject) => {
     const script = [
       "library(opnca)",
-      "session <- opnca_app(browse = FALSE)",
+      "session <- opnca_app(browse = FALSE" + (options.args ? ", " + options.args : "") + ")",
       'cat("OPNCA_APP_URL:", session$url(), "\\n")',
       "con <- file('stdin', 'r')",
       "while (TRUE) {",

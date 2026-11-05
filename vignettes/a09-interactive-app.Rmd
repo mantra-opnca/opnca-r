@@ -76,6 +76,39 @@ font are bundled, so it works without internet access) served directly by a
 maintain. A screenshot tour of the views is given in
 [A tour of the interactive app](app.html).
 
+## Behind a reverse proxy
+
+Posit Workbench and code-server do not let the browser reach
+`http://127.0.0.1:<port>/` directly. They open a local port through a proxy
+URL such as `https://host/proxy/<port>/` instead, remove that prefix and
+forward the request with their own `Host` header. Two things make the app work
+there. Every request the page makes is relative to the page, so it keeps the
+proxy's prefix. The `Host` check accepts the proxy's host when it is listed in
+`allowed_hosts`:
+
+```r
+session <- opnca_app(allowed_hosts = "workbench.example.com")
+```
+
+The same list can be given in the `OPNCA_APP_ALLOWED_HOSTS` environment
+variable (comma-separated). An entry without a port matches that host on any
+port. Inside Workbench or code-server the app accepts the host named by
+`RS_SERVER_URL` or `VSCODE_PROXY_URI` without being told; when the platform is
+detected but neither variable names a host, any `Host` is accepted. The server
+is bound to loopback in every case, so only a program on the same machine, such
+as the platform's own proxy, can reach it.
+
+A proxy that you control can expose the app under a fixed path. Give that path
+as `base_path`. The app then answers both at `/` and under the path, the page
+names the path in a `<base>` element (so `/apps/opnca` opened without its
+trailing slash still works), and `session$url()` includes it:
+
+```r
+session <- opnca_app(base_path = "/apps/opnca/", allowed_hosts = "127.0.0.1:8000")
+session$url()
+#> "http://127.0.0.1:53123/apps/opnca/"
+```
+
 ## Tabs
 
 **Data**: load a demo or upload a CSV, check it against the recognised

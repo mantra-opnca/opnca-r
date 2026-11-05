@@ -168,7 +168,7 @@ async function prepareAdvanced(page, tool, state) {
   if (state === "excluded") {
     // Exclude cohort-03's peak, as a hand-picked exclusion, then reconstruct.
     await page.evaluate(async () => {
-      await fetch("/api/v1/dataset/exclude", { method: "POST", headers: { "Content-Type": "application/json" },
+      await fetch(window.opncaApi.url("/api/v1/dataset/exclude"), { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: "USUBJID", time: "ACTUAL_TIME", point_ids: ["cohort-03"], point_times: [4], source: "manual" }) });
       await window.opncaRefreshSchema();
     });
@@ -232,7 +232,7 @@ async function prepareFimProfile(page, state) {
 async function prepareExcludedAdvanced(page, view) {
   await prepareData(page);
   await page.evaluate(async () => {
-    await fetch("/api/v1/dataset/exclude", { method: "POST", headers: { "Content-Type": "application/json" },
+    await fetch(window.opncaApi.url("/api/v1/dataset/exclude"), { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: "USUBJID", time: "ACTUAL_TIME", point_ids: ["cohort-03"], point_times: [4], source: "manual" }) });
     await window.opncaRefreshSchema();
   });

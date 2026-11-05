@@ -4,7 +4,14 @@
 \alias{opnca_app}
 \title{Launch the local opnca interactive app}
 \usage{
-opnca_app(data = NULL, host = "127.0.0.1", port = 0L, browse = interactive())
+opnca_app(
+  data = NULL,
+  host = "127.0.0.1",
+  port = 0L,
+  browse = interactive(),
+  base_path = NULL,
+  allowed_hosts = NULL
+)
 }
 \arguments{
 \item{data}{An optional data frame to open the app with. Defaults to the
@@ -17,6 +24,15 @@ bundled \code{theoph_sample.csv} demo dataset when \code{NULL}.}
 \item{browse}{Whether to open the app (in the RStudio/Positron Viewer
 pane if available, else the default system browser) once it is ready.
 Defaults to \code{interactive()}.}
+
+\item{base_path}{The URL path a reverse proxy exposes the app under, such
+as \code{"/apps/opnca/"}. The app then answers both at \code{/} and under this
+path, and the session URL includes it. \code{NULL} (default) means none.}
+
+\item{allowed_hosts}{Extra \code{Host} header values to accept besides the
+loopback authority: a character vector of \code{"host"} (any port) or
+\code{"host:port"} entries. \code{NULL} (default) uses \code{OPNCA_APP_ALLOWED_HOSTS},
+then the Workbench/code-server detection described below.}
 }
 \value{
 An \link{OpncaAppSession} object.
@@ -39,6 +55,21 @@ authority it is bound to). It is not intended to be reachable from other
 machines, and is not meant to be run anywhere a genuinely untrusted
 party could reach \verb{127.0.0.1} on the same machine.
 }
+\section{Behind a reverse proxy}{
+
+Posit Workbench, code-server and similar tools open a local port through
+a proxy URL such as \verb{https://host/proxy/<port>/}. The app's own requests
+are relative to the page, so they keep that prefix. The proxy forwards
+its own \code{Host}, which the Host-header check accepts when it is listed in
+\code{allowed_hosts} (or the \code{OPNCA_APP_ALLOWED_HOSTS} environment variable,
+comma-separated). Inside Workbench or code-server the host named by
+\code{RS_SERVER_URL} or \code{VSCODE_PROXY_URI} is accepted automatically; if the
+platform is detected but names no host, any \code{Host} is accepted. The
+server stays bound to loopback in every case. \code{base_path} is for a proxy
+that exposes the app under a fixed path you choose (see
+\code{vignette("a09-interactive-app")}).
+}
+
 \examples{
 \dontrun{
 # With no `data`, the app opens with the bundled theoph_sample.csv demo -

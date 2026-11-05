@@ -71,6 +71,36 @@ test_that("OpncaAppSession tracks liveness and stops cleanly", {
   expect_true(any(grepl("alive: FALSE", printed)))
 })
 
+test_that("OpncaAppSession$url() includes the base path (#24)", {
+  session <- OpncaAppSession$new(process = fake_processx(), host = "127.0.0.1", port = 4242L, base_path = "/apps/opnca/")
+  expect_identical(session$url(), "http://127.0.0.1:4242/apps/opnca/")
+})
+
+test_that("opnca_app() rejects an invalid base path or allowed host before launching", {
+  expect_error(opnca_app(base_path = "https://x/", browse = FALSE), "URL path")
+  expect_error(opnca_app(allowed_hosts = "https://x/", browse = FALSE), "host:port")
+})
+
+test_that(".run_app_server passes the base path and allowed hosts from its env vars to the API (#24)", {
+  testthat::local_mocked_bindings(api_run = function(...) invisible(NULL), .package = "plumber2")
+  built_config <- NULL
+  testthat::local_mocked_bindings(
+    .opnca_build_api = function(dataset_env, port, ..., config) {
+      built_config <<- config
+      list()
+    }
+  )
+  withr::with_envvar(
+    c(
+      OPNCA_APP_HOST = "127.0.0.1", OPNCA_APP_PORT = "4242", OPNCA_APP_DATA_PATH = "",
+      OPNCA_APP_BASE_PATH = "/apps/opnca/", OPNCA_APP_ALLOWED_HOSTS = "proxy.example,wb.example:8443"
+    ),
+    .run_app_server()
+  )
+  expect_identical(built_config$base_path, "/apps/opnca/")
+  expect_identical(built_config$allowed_hosts, c("proxy.example", "wb.example:8443"))
+})
+
 test_that("OpncaAppSession$stop() is a no-op when the process is already dead", {
   proc <- fake_processx(alive = FALSE)
   session <- OpncaAppSession$new(process = proc, host = "127.0.0.1", port = 4242L)

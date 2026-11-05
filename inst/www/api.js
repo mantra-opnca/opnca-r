@@ -3,8 +3,17 @@
 // vignette("a09-interactive-app")) - it has no login/token model, so there
 // is nothing to attach here beyond a plain same-origin fetch.
 window.opncaApi = (function () {
+  // Callers name routes as "/api/v1/...". Resolve them against the page's
+  // base URL (the <base href> a base-path session injects, else the page's
+  // own directory) rather than the host root, so they keep a reverse
+  // proxy's prefix such as Workbench's /p/<id>/ or code-server's
+  // /proxy/<port>/ (opnca-r#24).
+  function url(path) {
+    return new URL(String(path).replace(/^\/+/, ""), document.baseURI).toString();
+  }
+
   async function request(path, options) {
-    var response = await fetch(path, options || {});
+    var response = await fetch(url(path), options || {});
     var envelope;
     try {
       envelope = await response.json();
@@ -76,5 +85,5 @@ window.opncaApi = (function () {
     return postJson("/api/v1/jobs/" + encodeURIComponent(jobId) + "/cancel", {});
   }
 
-  return { getJson: getJson, postJson: postJson, postText: postText, runJob: runJob, cancelJob: cancelJob };
+  return { url: url, getJson: getJson, postJson: postJson, postText: postText, runJob: runJob, cancelJob: cancelJob };
 })();
