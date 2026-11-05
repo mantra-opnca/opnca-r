@@ -18,7 +18,84 @@
 }
 
 .opnca_app_mapping_roles <- function() {
-  c(.opnca_app_column_roles(), "group_by", "tau", "blq_predose", "blq_postdose", "blq_terminal")
+  c(.opnca_app_column_roles(), "group_by", "grouping", "tau", "blq_predose", "blq_postdose", "blq_terminal")
+}
+
+# A preset `grouping` (opnca-r#37): additional grouping `columns`, explicit
+# `combinations` (each a `label` and two or more `columns`, in display order) and an
+# optional `default_view` - "none", "dose", "route", an additional column, or a combination
+# label. Returns list(columns, combinations, default_view) with the default as a view id.
+.opnca_app_read_preset_grouping <- function(value, data, mapping) {
+  columns <- names(data)
+  if (!is.list(value) || is.data.frame(value) || (length(value) > 0L && is.null(names(value)))) {
+    stop("`mapping$grouping` must be a named list with columns, combinations and default_view.", call. = FALSE)
+  }
+  unknown <- setdiff(names(value), c("columns", "combinations", "default_view"))
+  if (length(unknown) > 0L) {
+    stop("Unknown `mapping$grouping` field(s): ", paste(unknown, collapse = ", "), ".", call. = FALSE)
+  }
+  extras <- unique(as.character(unlist(value$columns, use.names = FALSE)))
+  absent <- setdiff(extras, columns)
+  if (length(absent) > 0L) {
+    stop("`mapping$grouping$columns` names column(s) not in the data: ", paste(absent, collapse = ", "), call. = FALSE)
+  }
+  roles <- unlist(mapping[.opnca_app_column_roles()], use.names = FALSE)
+  taken <- intersect(extras, c(roles, .opnca_app_grouping_reserved))
+  if (length(taken) > 0L) {
+    stop(
+      "`mapping$grouping$columns` cannot include a mapped role column or a reserved name (Dose and Route are built-in views): ",
+      paste(taken, collapse = ", "), call. = FALSE
+    )
+  }
+  dose <- mapping$dose %||% "DOSE"
+  route <- mapping$route %||% "ROUTE"
+  allowed <- unique(c(extras, intersect(c(dose, route), columns)))
+  raw <- .opnca_app_rows(value$combinations)
+  combos <- list()
+  labels <- c(tolower(.opnca_app_grouping_builtin_labels), tolower(extras))
+  for (cmb in raw %||% list()) {
+    cols <- as.character(unlist(cmb$columns, use.names = FALSE))
+    label <- trimws(as.character(cmb$label %||% paste(cols, collapse = " \u00d7 ")))
+    if (length(cols) < 2L || anyDuplicated(cols)) {
+      stop("A `mapping$grouping$combinations` entry needs two or more different columns (", label, ").", call. = FALSE)
+    }
+    if (length(setdiff(cols, allowed)) > 0L) {
+      stop(
+        "Combination '", label, "' uses column(s) that are not the Dose, Route or an additional grouping column: ",
+        paste(setdiff(cols, allowed), collapse = ", "), call. = FALSE
+      )
+    }
+    if (length(label) != 1L || !nzchar(label) || tolower(label) %in% labels) {
+      stop("Combination labels must be non-empty and different from each other and from the built-in views ('", label, "').", call. = FALSE)
+    }
+    if (any(vapply(combos, function(k) identical(k$columns, cols), logical(1)))) {
+      stop("Combination '", label, "' repeats another combination's columns in the same order.", call. = FALSE)
+    }
+    labels <- c(labels, tolower(label))
+    combos[[length(combos) + 1L]] <- list(label = label, columns = cols)
+  }
+  default <- value$default_view
+  default_id <- NULL
+  if (!is.null(default)) {
+    default <- as.character(default)
+    default_id <- if (length(default) != 1L) {
+      NULL
+    } else if (default %in% c("none", "dose", "route")) {
+      default
+    } else if (default %in% extras) {
+      .opnca_app_view_id("column", default)
+    } else {
+      hit <- Filter(function(k) identical(k$label, default), combos)
+      if (length(hit)) .opnca_app_view_id("combination", hit[[1L]]$columns) else NULL
+    }
+    if (is.null(default_id)) {
+      stop(
+        "`mapping$grouping$default_view` must be \"none\", \"dose\", \"route\", one of the additional columns or a combination label.",
+        call. = FALSE
+      )
+    }
+  }
+  list(columns = extras, combinations = combos, default_view = default_id)
 }
 
 # Validate a preset mapping against the loaded data. `mapping` is a named
@@ -72,6 +149,11 @@
         stop("`mapping$group_by` names column(s) not in the data: ", paste(missing_cols, collapse = ", "), call. = FALSE)
       }
       out$group_by <- unique(value)
+    } else if (identical(role, "grouping")) {
+      if (!is.null(mapping$group_by)) {
+        stop("Set either `mapping$group_by` or `mapping$grouping`, not both.", call. = FALSE)
+      }
+      out$grouping <- .opnca_app_read_preset_grouping(value, data, mapping)
     } else if (identical(role, "tau")) {
       if (is.character(value) && length(value) == 1L && value %in% columns) {
         out$tau <- value
@@ -218,7 +300,12 @@
 #'   JSON file holding one object, with the app's role names: `id`, `time`,
 #'   `concentration`, `dose`, `route`, `excluded`, `nominal_time`,
 #'   `infusion_duration`, `lloq`, `blq`, `missing` (each one column name),
-#'   `group_by` (column names), `tau` (a positive number or a column name) and
+#'   `group_by` (column names; opens as extra grouping columns plus one explicit
+#'   combination of them all, the default view), `grouping` (a list with
+#'   `columns`, the additional grouping columns; `combinations`, each a `label`
+#'   and two or more `columns`; and `default_view`: `"none"`, `"dose"`,
+#'   `"route"`, an additional column or a combination label; set it instead of
+#'   `group_by`), `tau` (a positive number or a column name) and
 #'   `blq_predose`, `blq_postdose`, `blq_terminal` (as in [opnca()]). Every
 #'   column must exist in the data. The Data view opens with this mapping, and
 #'   it takes priority over a mapping remembered in the browser and over the

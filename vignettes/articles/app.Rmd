@@ -64,15 +64,24 @@ previous one. Once a dataset is loaded, the view provides:
   are adopted automatically only when exactly one conventional name (such as
   `LLOQ` or `BLQ`) is present and no other role uses it. Once a BLQ or LLOQ
   column is mapped, the Analyze view shows the three BLQ rules.
-* Optional grouping columns: any number of the dataset's other columns (for
-  example `COHORT`, `ARM` and `DOSE`), ticked in the order the results should be
-  grouped. They are profile metadata, not part of the subject ID, and they never
-  change a parameter. A value that changes within a profile is a data-check
-  error, since it usually means the subject ID does not separate the profiles,
-  and a profile whose value is blank or `NA` is a check and is shown as its own
-  *(missing)* group.
+* Optional grouping views. *Additional grouping columns* (a searchable list; the
+  chosen columns show as removable chips) declare profile metadata such as
+  `COHORT` or `ARM` that results can be viewed by. They are not part of the
+  subject ID and never change a parameter. The mapped Dose and Route are views
+  of their own and are not added here. Each additional column is an independent
+  view: choosing `ARM` leaves *Dose* available and does not mean `ARM × DOSE`.
+  Under *Grouping views* you can define named combinations of two or more
+  columns (for example `ARM × DOSE`), kept in the order chosen, and pick the
+  default view; with none chosen the default is Dose when there are several dose
+  levels, otherwise None. A line under the builder lists what is available and
+  the default, and says that changing the display grouping does not recalculate
+  any parameter. A value that changes within a profile is a data-check error for
+  an additional column, since it usually means the subject ID does not separate
+  the profiles; for Dose or Route it only makes that view unavailable, with the
+  reason. A profile whose value is blank or `NA` is a check and is shown as its
+  own *(missing)* group.
 
-  ![Two grouping columns, `COHORT` and `ARM`, ticked on the Data view of the bundled grouped example. The line under the chips states the order the results are grouped in.](img/data-view-grouping.png)
+  ![Two additional grouping columns, `COHORT` and `ARM`, and the grouping views they make available on the Data view of the bundled grouped example. The line under the builder states what is available and the default.](img/data-view-grouping.png)
 
 * A preview of the first rows, sortable by column, so that a swapped time and
   concentration column or a stray header row is evident immediately.
@@ -217,24 +226,29 @@ script.
 
 ![The R code panel on the Results view.](img/results-code.png)
 
-When grouping columns are chosen on the Data view, the *Group by* selector
-offers their full combination (for example `COHORT × ARM × DOSE`) and starts on
-it. The parameter table gains one column per grouping column, the profile
-plots colour and legend each group, the boxplots draw one box per group, and
-the Summary tab shows the grouped summary that `summary(fit)` returns for the
-same call: one row per parameter and group, with the number of profiles, the
-number that contributed a value and the number without one beside the
-statistics. These are the same statistics as `opnca calculate --group-summary`
-and the MCP server's grouped summaries. Missing grouping values appear as
-*(missing)*. The generated `opnca()` call carries `group_by` and ends with
-`summary(fit)`, and the exports keep the grouping columns after `profile_id`.
+The *Group by* selector lists every grouping view the run supports: None, Dose,
+Route, each additional column and each combination you defined, starting on the
+default view. Switching views redraws the run you already have; `opnca()` is not
+called again and the results do not become out of date. The parameter table gains
+one column per column of the view, the profile plots colour and legend each
+group, the boxplots draw one box per group, and the Summary tab shows what
+`summary(fit, by = )` returns for that view: one row per parameter and group, with
+the number of profiles, the number that contributed a value and the number without
+one beside the statistics. This holds for every view, including Dose and None, so
+the counts and status handling are the same everywhere. These are the same
+statistics as `opnca calculate --group-summary` and the MCP server's grouped
+summaries. Missing grouping values appear as *(missing)*, and only groups that
+profiles actually have are shown. A view the data cannot support (for example a
+Dose that changes within a profile) is listed as unavailable with the reason. The
+generated `opnca()` call carries one `group_by` with every column the views need
+and a `summary(fit, by = )` line for each view, and the exports keep the group
+columns after `profile_id`.
 
 ![The Summary tab for the grouped example: one row per parameter and `COHORT` × `ARM` group, with the number of profiles, the number that contributed a value and the number without one beside the statistics.](img/results-group-by-columns.png)
 
-Without grouping columns, the selector offers dose when the dataset has more
-than one dose level: the parameter table gains a Dose column, the summary gets
-one row per parameter and dose (with its own n), and the plots split by dose in
-the same way.
+For a dataset with several dose levels the default view is Dose: the parameter
+table gains a Dose column, the summary gets one row per parameter and dose (with its
+own n), and the plots split by dose in the same way.
 
 ![The Summary tab grouped by dose: one row per parameter and dose. The top dose has n = 2 for the half-life-based parameters because two of its subjects were not sampled long enough for a terminal phase.](img/results-grouped-summary.png)
 
@@ -262,14 +276,18 @@ The **Export** view provides a finished run as files:
 * Tables: the parameter table wide (one row per subject, units in the
   headings) or long (one row per subject and parameter, with unit and status),
   and the summary statistics, as CSV. With grouping columns, both parameter
-  tables carry them after `profile_id`, and the summary is the grouped summary
-  for every estimand with its profile and status counts. Missing values are left
+  tables carry every available group column after `profile_id`, and the summary
+  is the selected view's grouped summary for every estimand with its profile and
+  status counts. It starts with a `grouping` column naming the view, and the file
+  is named after it (`opnca-summary-by-<view>-<date>.csv`). Figures follow the
+  selected view too. Missing values are left
   blank, and text that a spreadsheet would read as a formula is neutralised.
 * Figure: the concentration-time profiles (linear or log) or a boxplot of
   one parameter, redrawn at a fixed size as PNG or SVG. Excluded observations
   are left out, and files are always dark-on-white whatever theme the app is in.
 * Analysis record: a JSON file describing the run, including the column mapping
-  (with the grouping columns and the number of groups), engine and BLQ method, the parameters, the terminal-phase rules (or null when
+  (with the grouping views, the columns they use, the default and selected views
+  and the number of groups), engine and BLQ method, the parameters, the terminal-phase rules (or null when
   they were not used), every exclusion with its source, the opnca version and
   an MD5 fingerprint of the data. Alongside it comes an R script that loads the
   user's copy of the data, recreates the exclusions, repeats the `opnca()` call

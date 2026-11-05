@@ -144,6 +144,7 @@
   // the column names. A preset replaces the remembered mapping entirely.
   function resolveMapping(schema) {
     var columns = schema.columns;
+    loadNotices = [];
     var own = sessionChoice.loadId === schema.load_id ? sessionChoice.mapping : null;
     var preset = presetFor(schema);
     var saved = preset ? {} : loadSavedMapping(schema);
@@ -174,12 +175,23 @@
       }
     });
     mappingFrom = from;
-    // Grouping columns are never guessed: only a choice that still names
-    // columns of this dataset.
-    var groups = own ? own.group_by : preset && preset.group_by !== undefined ? preset.group_by : saved.group_by;
-    out.group_by = asArray(groups).filter(function (c) {
-      return columns.indexOf(c) !== -1;
-    });
+    // Grouping is never guessed: only a declaration that still names columns of this
+    // dataset. An older single-tuple `group_by` (saved, preset or session) becomes extra
+    // columns plus one explicit combination of the whole tuple, once, with a notice.
+    var raw = own || (preset ? preset : saved) || {};
+    var declared = null;
+    if (raw.grouping && typeof raw.grouping === "object") {
+      declared = normaliseGrouping(raw.grouping);
+    } else if (raw.group_by !== undefined && asArray(raw.group_by).length) {
+      declared = GL.migrateLegacy(raw.group_by, out, columns);
+      if (declared) {
+        loadNotices.push("The grouping columns you chose earlier (" + asArray(raw.group_by).join(", ") +
+          ") were converted: " + (declared.combinations.length
+            ? "each column is available as its own view, and their full combination is kept as one explicit combination, shown by default. Remove it if you do not want it."
+            : "they are available as views."));
+      }
+    }
+    out.grouping = declared || emptyGrouping();
     return out;
   }
 
@@ -187,36 +199,455 @@
     sessionChoice = { loadId: currentSchema.load_id, mapping: window.opncaMapping() };
   }
 
-  // The identity, time and concentration columns cannot be grouping columns.
+  // ---- Grouping views (opnca-r#37) ------------------------------------------
+  //
+  // The declaration lives in mapping.grouping: `columns` (additional grouping columns),
+  // `combinations` ([{label, columns}], opt-in) and `default_view` (a view id, or null for
+  // automatic). Dose and Route are views of the mapped role columns, not additional
+  // columns. Which views exist, the union of columns a run needs and the effective
+  // default are derived below; none of it changes a parameter.
+  var GL = window.opncaGroupingLib;
+  var RESERVED = ["metric", "profile_id"];
+  var ROLE_COLUMN_ROLES = ["id", "time", "concentration", "dose", "route", "excluded", "nominal_time",
+    "infusion_duration", "lloq", "blq", "missing", "tau"];
+  // Why a role column cannot group the data and how many levels it has, from the data checks.
+  var ineligible = {};
+  var levelCount = {};
+  // Explanations of what was dropped or converted; kept until the next grouping edit.
+  var loadNotices = [];
+  var notices = [];
+  var pendingCombo = [];
+  var lastGroupingSig = "";
+
+  function emptyGrouping() {
+    return { v: 1, columns: [], combinations: [], default_view: null };
+  }
+
+  function normaliseGrouping(g) {
+    return {
+      v: 1,
+      columns: asArray(g.columns).filter(function (c) { return typeof c === "string"; }),
+      combinations: asArray(g.combinations).map(function (k) {
+        var cols = asArray(k && k.columns);
+        return { label: (k && k.label) || GL.defaultLabel(cols), columns: cols };
+      }),
+      default_view: typeof g.default_view === "string" && g.default_view ? g.default_view : null
+    };
+  }
+
+  function roleColumns() {
+    return ROLE_COLUMN_ROLES.map(function (r) { return mapping[r]; }).filter(function (c) { return c; });
+  }
+
+  // Columns that may be added as additional grouping columns: not an analysis role (Dose
+  // and Route are built-in views) and not a name the results reserve.
   function groupCandidates(schema) {
+    var roles = roleColumns();
+    var chosen = (mapping.grouping && mapping.grouping.columns) || [];
     return schema.columns.filter(function (c) {
-      return c !== mapping.id && c !== mapping.time && c !== mapping.concentration;
+      return roles.indexOf(c) === -1 && RESERVED.indexOf(c) === -1 && !/^OPNCA_/.test(c) && chosen.indexOf(c) === -1;
     });
   }
 
-  function renderGroupBy(schema) {
-    var box = document.getElementById("group-by-options");
-    var order = document.getElementById("group-by-order");
-    var candidates = groupCandidates(schema);
-    mapping.group_by = (mapping.group_by || []).filter(function (c) { return candidates.indexOf(c) !== -1; });
-    box.innerHTML = "";
-    candidates.forEach(function (col) {
-      var chip = document.createElement("label");
-      chip.className = "chip-toggle";
-      var input = document.createElement("input");
-      input.type = "checkbox";
-      input.value = col;
-      input.checked = mapping.group_by.indexOf(col) !== -1;
-      input.setAttribute("data-group-col", col);
-      var text = document.createElement("span");
-      text.textContent = col;
-      chip.appendChild(input);
-      chip.appendChild(text);
-      box.appendChild(chip);
+  function currentViews() {
+    return GL.buildViews(mapping.grouping, { dose: mapping.dose, route: mapping.route }, ineligible);
+  }
+
+  // The default view in effect: the explicit choice when it can be used, else Dose when
+  // the dataset has several dose levels, else None (the documented initial default).
+  function effectiveDefault(views) {
+    var requested = (mapping.grouping || {}).default_view;
+    var chosen = requested && views.filter(function (v) { return v.id === requested && v.status === "ok"; })[0];
+    if (chosen) {
+      return { id: chosen.id, fallback: null };
+    }
+    var dose = views.filter(function (v) { return v.id === "dose" && v.status === "ok"; })[0];
+    var auto = dose && (levelCount[mapping.dose] || 0) > 1 ? "dose" : "none";
+    var fallback = null;
+    if (requested) {
+      var missing = views.filter(function (v) { return v.id === requested; })[0];
+      fallback = missing
+        ? "The default view " + missing.label + " is unavailable (" + (missing.reason || "").replace(/; this view is unavailable\.$/, "") + "); showing " +
+          (auto === "dose" ? "Dose" : "None") + " instead."
+        : "The saved default view is no longer defined; showing " + (auto === "dose" ? "Dose" : "None") + " instead.";
+    }
+    return { id: auto, fallback: fallback };
+  }
+
+  // Drop whatever no longer fits the dataset or the mapping, saying why.
+  function reconcileGrouping(schema) {
+    var g = mapping.grouping || emptyGrouping();
+    var dropped = [];
+    var roles = roleColumns();
+    var seen = {};
+    g.columns = g.columns.filter(function (c) {
+      if (schema.columns.indexOf(c) === -1) {
+        dropped.push("The grouping column " + c + " is not in this dataset, so it was removed.");
+        return false;
+      }
+      if (roles.indexOf(c) !== -1) {
+        dropped.push(c + " is now mapped to an analysis role, so it was removed from the additional grouping columns" +
+          (c === mapping.dose || c === mapping.route ? " (it is available as the " + (c === mapping.dose ? "Dose" : "Route") + " view)." : "."));
+        return false;
+      }
+      if (RESERVED.indexOf(c) !== -1 || seen[c]) {
+        return false;
+      }
+      seen[c] = true;
+      return true;
     });
-    order.textContent = mapping.group_by.length
-      ? "Grouped by " + mapping.group_by.join(" × ") + "."
-      : "No grouping: results are summarised over all profiles.";
+    var allowed = g.columns.slice();
+    [mapping.dose, mapping.route].forEach(function (c) { if (c && allowed.indexOf(c) === -1) { allowed.push(c); } });
+    var ids = {};
+    g.combinations = g.combinations.filter(function (k) {
+      var cols = asArray(k.columns);
+      var lost = cols.filter(function (c) { return allowed.indexOf(c) === -1; });
+      if (lost.length) {
+        dropped.push("The combination " + k.label + " was removed: " + lost.join(", ") + (lost.length === 1 ? " is" : " are") + " no longer available.");
+        return false;
+      }
+      var id = GL.viewId("combination", cols);
+      if (cols.length < 2 || ids[id]) {
+        return false;
+      }
+      ids[id] = true;
+      return true;
+    });
+    var views = currentViews();
+    if (g.default_view && !views.some(function (v) { return v.id === g.default_view; })) {
+      dropped.push("The default view you chose is no longer defined; the default is automatic again.");
+      g.default_view = null;
+    }
+    mapping.grouping = g;
+    dropped.forEach(function (text) { if (notices.indexOf(text) === -1) { notices.push(text); } });
+    return dropped.length > 0;
+  }
+
+  // The declaration, its views and the effective default, for the other views.
+  window.opncaGrouping = function () {
+    var views = currentViews();
+    var def = effectiveDefault(views);
+    var g = mapping.grouping || emptyGrouping();
+    return {
+      columns: g.columns.slice(),
+      combinations: g.combinations.map(function (k) { return { label: k.label, columns: k.columns.slice() }; }),
+      requested_default: g.default_view,
+      default_view: def.id,
+      default_fallback: def.fallback,
+      views: views,
+      union: GL.unionColumns(views),
+      notices: notices.slice()
+    };
+  };
+
+  // A change to this signature changes what a run calculates or summarises, so results
+  // shown for the old one are out of date. Switching only the default view does not.
+  function groupingSignature() {
+    var views = currentViews();
+    return JSON.stringify([GL.unionColumns(views), views.map(function (v) { return [v.id, v.label, v.status]; })]);
+  }
+
+  function groupingChanged(options) {
+    options = options || {};
+    var schema = currentSchema;
+    if (!schema) {
+      return;
+    }
+    reconcileGrouping(schema);
+    rememberChoice();
+    saveMapping();
+    renderGrouping(schema);
+    var sig = groupingSignature();
+    var moved = sig !== lastGroupingSig;
+    lastGroupingSig = sig;
+    document.dispatchEvent(new CustomEvent("opnca:grouping", { detail: window.opncaGrouping() }));
+    if (moved && !options.quiet) {
+      document.dispatchEvent(new CustomEvent("opnca:mapping", { detail: mapping }));
+    }
+    return moved;
+  }
+
+  function clearNotices() {
+    notices = [];
+  }
+
+  function chip(text, removeAttr, removeValue) {
+    var node = el("span", "chip-removable");
+    node.setAttribute("data-group-chip", removeValue);
+    node.appendChild(el("span", null, text));
+    var button = el("button", null, "×");
+    button.type = "button";
+    button.setAttribute(removeAttr, removeValue);
+    button.setAttribute("aria-label", "Remove " + text);
+    node.appendChild(button);
+    return node;
+  }
+
+  var comboMatches = [];
+  var comboActive = -1;
+
+  function renderCombo(schema) {
+    var input = document.getElementById("group-extra-search");
+    var list = document.getElementById("group-extra-list");
+    var needle = input.value.trim().toLowerCase();
+    comboMatches = groupCandidates(schema).filter(function (c) {
+      return !needle || c.toLowerCase().indexOf(needle) !== -1;
+    }).slice(0, 50);
+    list.innerHTML = "";
+    comboMatches.forEach(function (col, i) {
+      var li = el("li", null, col);
+      li.setAttribute("role", "option");
+      li.id = "group-extra-opt-" + i;
+      li.setAttribute("data-col", col);
+      li.setAttribute("aria-selected", i === comboActive ? "true" : "false");
+      list.appendChild(li);
+    });
+    if (!comboMatches.length) {
+      var none = el("li", "muted", needle ? "No matching column" : "No other columns available");
+      none.setAttribute("aria-disabled", "true");
+      list.appendChild(none);
+    }
+    var open = document.activeElement === input || list.matches(":hover");
+    list.hidden = !open;
+    input.setAttribute("aria-expanded", open ? "true" : "false");
+    if (comboActive >= 0 && comboMatches[comboActive]) {
+      input.setAttribute("aria-activedescendant", "group-extra-opt-" + comboActive);
+    } else {
+      input.removeAttribute("aria-activedescendant");
+    }
+  }
+
+  function renderGrouping(schema) {
+    var g = mapping.grouping;
+    var views = currentViews();
+    var def = effectiveDefault(views);
+
+    var chips = document.getElementById("group-extra-chips");
+    chips.innerHTML = "";
+    g.columns.forEach(function (col) { chips.appendChild(chip(col, "data-group-remove", col)); });
+    renderCombo(schema);
+
+    var list = document.getElementById("group-views-list");
+    list.innerHTML = "";
+    views.forEach(function (v) {
+      var li = el("li", null, v.label + (v.id === def.id ? " (default)" : ""));
+      li.setAttribute("data-view", v.id);
+      li.setAttribute("data-status", v.status);
+      if (v.status === "disabled") {
+        li.title = v.reason;
+        li.appendChild(el("span", "muted small", " unavailable: " + v.reason.replace(/; this view is unavailable\.$/, "")));
+      }
+      if (v.kind === "combination") {
+        var remove = el("button", "link-button", "Remove");
+        remove.type = "button";
+        remove.setAttribute("data-combo-remove", v.id);
+        remove.setAttribute("aria-label", "Remove combination " + v.label);
+        li.appendChild(remove);
+      }
+      list.appendChild(li);
+    });
+
+    var pick = document.getElementById("group-combo-pick");
+    var options = [];
+    [mapping.dose, mapping.route].concat(g.columns).forEach(function (c) {
+      if (c && options.indexOf(c) === -1 && pendingCombo.indexOf(c) === -1) {
+        options.push(c);
+      }
+    });
+    // A redraw (for instance when the data checks return) must not discard the column the
+    // user has just chosen in the list.
+    var chosenColumn = pick.value;
+    pick.innerHTML = "";
+    options.forEach(function (c) {
+      var option = el("option", null, c === mapping.dose ? c + " (Dose)" : c === mapping.route ? c + " (Route)" : c);
+      option.value = c;
+      pick.appendChild(option);
+    });
+    if (chosenColumn && options.indexOf(chosenColumn) !== -1) {
+      pick.value = chosenColumn;
+    }
+    var pendingChips = document.getElementById("group-combo-chips");
+    pendingChips.innerHTML = "";
+    pendingCombo.forEach(function (c) { pendingChips.appendChild(chip(c, "data-combo-unpick", c)); });
+    document.getElementById("group-combo-add-column").disabled = !options.length;
+    document.getElementById("group-combo-add").disabled = pendingCombo.length < 2;
+
+    var select = document.getElementById("group-default");
+    select.innerHTML = "";
+    var auto = el("option", null, "(automatic: " + (def.id === "dose" ? "Dose" : "None") + " unless chosen)");
+    auto.value = "";
+    select.appendChild(auto);
+    views.forEach(function (v) {
+      var option = el("option", null, v.label + (v.status === "disabled" ? " (unavailable)" : ""));
+      option.value = v.id;
+      option.disabled = v.status === "disabled";
+      select.appendChild(option);
+    });
+    select.value = g.default_view || "";
+
+    document.getElementById("group-preview").textContent = GL.previewLine(views, def.id) +
+      " Combinations are opt-in; changing the display grouping does not recalculate.";
+    var box = document.getElementById("group-notices");
+    box.innerHTML = "";
+    notices.concat(def.fallback ? [def.fallback] : []).forEach(function (text) {
+      var li = el("li", "issue");
+      li.appendChild(el("span", "badge badge-warn", "Note"));
+      li.appendChild(el("span", null, text));
+      box.appendChild(li);
+    });
+  }
+
+  function addExtra(col) {
+    if (!col || !currentSchema || groupCandidates(currentSchema).indexOf(col) === -1) {
+      return;
+    }
+    clearNotices();
+    mapping.grouping.columns.push(col);
+    lastQc = null;
+    groupingChanged();
+    propagate(currentSchema);
+    refreshQc();
+  }
+
+  function removeExtra(col) {
+    clearNotices();
+    var g = mapping.grouping;
+    g.columns = g.columns.filter(function (c) { return c !== col; });
+    // A combination that used the column goes with it, and the user is told.
+    g.combinations = g.combinations.filter(function (k) {
+      if (k.columns.indexOf(col) === -1) {
+        return true;
+      }
+      notices.push("The combination " + k.label + " was removed because it used " + col + ".");
+      return false;
+    });
+    lastQc = null;
+    groupingChanged();
+    propagate(currentSchema);
+    refreshQc();
+  }
+
+  function comboError(text) {
+    var box = document.getElementById("group-combo-error");
+    box.textContent = text || "";
+    box.hidden = !text;
+  }
+
+  (function wireGrouping() {
+    var input = document.getElementById("group-extra-search");
+    var list = document.getElementById("group-extra-list");
+    input.addEventListener("input", function () { comboActive = -1; if (currentSchema) { renderCombo(currentSchema); } });
+    input.addEventListener("focus", function () { if (currentSchema) { renderCombo(currentSchema); } });
+    input.addEventListener("blur", function () {
+      window.setTimeout(function () { list.hidden = true; input.setAttribute("aria-expanded", "false"); }, 120);
+    });
+    input.addEventListener("keydown", function (event) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        comboActive = Math.max(0, Math.min(comboMatches.length - 1, comboActive + (event.key === "ArrowDown" ? 1 : -1)));
+        renderCombo(currentSchema);
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        var typed = input.value.trim().toLowerCase();
+        var exact = comboMatches.filter(function (c) { return c.toLowerCase() === typed; })[0];
+        var chosen = comboActive >= 0 ? comboMatches[comboActive] : exact || (typed && comboMatches.length === 1 ? comboMatches[0] : null);
+        if (chosen) {
+          input.value = "";
+          comboActive = -1;
+          addExtra(chosen);
+        }
+      } else if (event.key === "Escape") {
+        list.hidden = true;
+        input.setAttribute("aria-expanded", "false");
+      }
+    });
+    list.addEventListener("mousedown", function (event) {
+      var li = event.target.closest("li[data-col]");
+      if (li) {
+        event.preventDefault();
+        input.value = "";
+        comboActive = -1;
+        addExtra(li.getAttribute("data-col"));
+        input.focus();
+      }
+    });
+    document.getElementById("group-extra-chips").addEventListener("click", function (event) {
+      var col = event.target.getAttribute("data-group-remove");
+      if (col && currentSchema) {
+        removeExtra(col);
+      }
+    });
+    document.getElementById("group-views-list").addEventListener("click", function (event) {
+      var id = event.target.getAttribute("data-combo-remove");
+      if (!id || !currentSchema) {
+        return;
+      }
+      clearNotices();
+      var g = mapping.grouping;
+      g.combinations = g.combinations.filter(function (k) { return GL.viewId("combination", k.columns) !== id; });
+      groupingChanged();
+    });
+    document.getElementById("group-combo-add-column").addEventListener("click", function () {
+      var pick = document.getElementById("group-combo-pick");
+      if (pick.value && pendingCombo.indexOf(pick.value) === -1) {
+        pendingCombo.push(pick.value);
+        comboError("");
+        renderGrouping(currentSchema);
+      }
+    });
+    document.getElementById("group-combo-chips").addEventListener("click", function (event) {
+      var col = event.target.getAttribute("data-combo-unpick");
+      if (col) {
+        pendingCombo = pendingCombo.filter(function (c) { return c !== col; });
+        comboError("");
+        renderGrouping(currentSchema);
+      }
+    });
+    document.getElementById("group-combo-add").addEventListener("click", function () {
+      if (!currentSchema) {
+        return;
+      }
+      var label = document.getElementById("group-combo-label").value.trim() || GL.defaultLabel(pendingCombo);
+      var g = mapping.grouping;
+      var id = GL.viewId("combination", pendingCombo);
+      var views = currentViews();
+      if (pendingCombo.length === 0) {
+        comboError("Choose at least two columns for a combination.");
+      } else if (pendingCombo.length === 1) {
+        comboError("A combination needs two or more columns; one column already has its own view.");
+      } else if (views.some(function (v) { return v.id === id; })) {
+        comboError("That combination, in that order, is already defined.");
+      } else if (views.some(function (v) { return v.label.toLowerCase() === label.toLowerCase(); })) {
+        comboError("A view is already named " + label + "; choose a different name.");
+      } else {
+        comboError("");
+        clearNotices();
+        g.combinations.push({ label: label, columns: pendingCombo.slice() });
+        pendingCombo = [];
+        document.getElementById("group-combo-label").value = "";
+        groupingChanged();
+      }
+    });
+    document.getElementById("group-default").addEventListener("change", function (event) {
+      clearNotices();
+      mapping.grouping.default_view = event.target.value || null;
+      groupingChanged();
+    });
+  })();
+
+  // The data checks say which role columns can group the data and how many levels Dose
+  // has, so a view can be disabled with its reason and the initial default chosen.
+  function applyEligibility(qc) {
+    var before = JSON.stringify([ineligible, levelCount]);
+    ineligible = {};
+    levelCount = {};
+    asArray(qc && qc.grouping && qc.grouping.eligibility).forEach(function (e) {
+      levelCount[e.column] = e.n_levels;
+      if (!e.eligible && (e.role === "dose" || e.role === "route")) {
+        ineligible[e.column] = (e.reason || e.column + " cannot be used").replace(/\.$/, "");
+      }
+    });
+    return before !== JSON.stringify([ineligible, levelCount]);
   }
 
   function fillSelect(select, schema, value) {
@@ -278,6 +709,9 @@
           window.opncaStorage.remove(mappingKey(currentSchema));
           sessionChoice = { loadId: null, mapping: null };
           mapping = resolveMapping(currentSchema);
+          notices = loadNotices.slice();
+          reconcileGrouping(currentSchema);
+          lastGroupingSig = groupingSignature();
           renderMapping(currentSchema);
           renderStats();
           propagate(currentSchema);
@@ -296,29 +730,9 @@
       fillSelect(select, schema, mapping[role]);
       select.classList.toggle("needs-attention", REQUIRED.indexOf(role) !== -1 && !mapping[role]);
     });
-    renderGroupBy(schema);
+    renderGrouping(schema);
     renderMappingNote();
   }
-
-  // Grouping columns, in the order they were ticked.
-  document.getElementById("group-by-options").addEventListener("change", function (event) {
-    var col = event.target.getAttribute("data-group-col");
-    if (!col || !currentSchema) {
-      return;
-    }
-    var picked = (mapping.group_by || []).filter(function (c) { return c !== col; });
-    if (event.target.checked) {
-      picked.push(col);
-    }
-    mapping.group_by = picked;
-    rememberChoice();
-    saveMapping();
-    lastQc = null;
-    renderGroupBy(currentSchema);
-    propagate(currentSchema);
-    refreshQc();
-    document.dispatchEvent(new CustomEvent("opnca:mapping", { detail: mapping }));
-  });
 
   els.mappingForm.addEventListener("change", function (event) {
     var select = event.target;
@@ -328,7 +742,10 @@
     }
     mapping[role] = select.value;
     mappingFrom[role] = "session";
-    renderGroupBy(currentSchema);
+    // A changed role can take a column out of (or into) the grouping candidates.
+    reconcileGrouping(currentSchema);
+    lastGroupingSig = groupingSignature();
+    renderGrouping(currentSchema);
     rememberChoice();
     saveMapping();
     renderMappingNote();
@@ -353,7 +770,13 @@
 
   window.opncaMapping = function () {
     var copy = Object.assign({}, mapping);
-    copy.group_by = (mapping.group_by || []).slice();
+    var g = mapping.grouping || emptyGrouping();
+    copy.grouping = {
+      v: 1, columns: g.columns.slice(), default_view: g.default_view,
+      combinations: g.combinations.map(function (k) { return { label: k.label, columns: k.columns.slice() }; })
+    };
+    // The union of columns a run groups by: derived, never a requested combination.
+    copy.group_by = GL.unionColumns(currentViews());
     return copy;
   };
 
@@ -370,6 +793,7 @@
 
   var lastPayload = null;
   var lastQc = null;
+  var previousLoad = null;
 
   // The launch context of a file-backed session (analyte, run id, ...).
   function contextText(source) {
@@ -441,7 +865,17 @@
     currentSchema.source_label = payload.source_label;
     currentSchema.source = payload.source;
     currentSchema.load_id = payload.load_id;
+    var sameLoad = previousLoad === payload.load_id;
+    previousLoad = payload.load_id;
+    if (!sameLoad) {
+      ineligible = {};
+      levelCount = {};
+      pendingCombo = [];
+    }
     mapping = resolveMapping(currentSchema);
+    notices = loadNotices.slice();
+    reconcileGrouping(currentSchema);
+    lastGroupingSig = groupingSignature();
     var rows = payload.schema.n_rows;
     els.label.textContent = payload.source_label + " (" + rows + " rows)" + contextText(payload.source);
     els.chip.classList.add("loaded");
@@ -538,8 +972,10 @@
         params.set(role, mapping[role]);
       }
     });
-    if (mapping.group_by && mapping.group_by.length) {
-      params.set("group_by", mapping.group_by.join(","));
+    // Additional columns must be constant within a profile; Dose and Route are checked
+    // per view (qc.grouping.eligibility) and only disable their own views.
+    if (mapping.grouping && mapping.grouping.columns.length) {
+      params.set("group_by", mapping.grouping.columns.join(","));
     }
     try {
       var qc = await api.getJson("/api/v1/dataset/qc?" + params.toString());
@@ -547,8 +983,13 @@
         return;
       }
       lastQc = qc;
+      var eligibilityMoved = applyEligibility(qc);
       renderStats();
       renderQc(qc);
+      if (eligibilityMoved) {
+        // The usable views changed: re-reconcile, redraw, and tell the other views.
+        groupingChanged();
+      }
       var errors = asArray(qc.findings).filter(function (f) { return f.severity === "error"; });
       window.opncaQc = {
         blocking: errors.length > 0,

@@ -1,8 +1,13 @@
 // Results view: the analysis output as a per-subject parameter table, summary
 // statistics, profile plots (overlay, mean +/- SD, small-multiples grid) and
 // boxplots, all built client-side from the long-format rows opnca() returned
-// (one row per profile x metric) plus the raw concentration-time points.
+// (one row per profile x metric) plus the raw concentration-time points. Every
+// grouped display (parameter table, summary, plots, boxplots) follows ONE selected
+// grouping view (opnca-r#37); the group statistics are the package's own
+// summary(fit, by = <view columns>), returned with the run for every view, so
+// switching the view never calls opnca() again.
 (function () {
+  var GL = window.opncaGroupingLib;
   var theme = window.opncaPlotTheme;
   var stats = window.opncaStats;
   var els = {
@@ -12,6 +17,8 @@
     notes: document.getElementById("rs-notes"),
     tabs: Array.prototype.slice.call(document.querySelectorAll('#panel-results [role="tab"]')),
     group: document.getElementById("rs-group"),
+    groupNote: document.getElementById("rs-group-note"),
+    summaryNote: document.getElementById("rs-summary-note"),
     filter: document.getElementById("rs-filter"),
     params: document.getElementById("rs-params"),
     paramsNote: document.getElementById("rs-params-note"),
@@ -46,10 +53,9 @@
 
   var state = {
     results: null, metrics: [], profiles: [], wide: {}, units: {}, raw: null,
-    groupOf: {}, groups: [], groupBy: "",
-    // Grouping columns of the analysis (opnca(group_by = )), their values per
-    // profile, and the label of each profile's full tuple of values.
-    groupCols: [], groupVals: {}, tupleOf: {},
+    // The selected grouping view (an id from results.views), the groups it has, in the
+    // order of its summary, and each profile's value of every column the run grouped by.
+    view: "none", views: [], groups: [], rowGroups: {},
     pane: "params", plot: "overlay", log: false, boxLog: false, gridPage: 0,
     boxSel: null, sortCol: null, asc: true, filter: ""
   };
@@ -103,23 +109,34 @@
     return n;
   }
 
-  var MISSING = "(missing)";
+  var MISSING = GL.MISSING;
 
-  function groupText(v) {
-    return v === null || v === undefined || v === "" ? MISSING : String(v);
+  function viewDef() {
+    return state.views.filter(function (v) { return v.id === state.view; })[0] || null;
   }
 
+  // The dataset columns the selected view groups by (none for the None view).
+  function viewCols() {
+    var v = viewDef();
+    return v ? v.columns : [];
+  }
+
+  function grouped() {
+    return viewCols().length > 0;
+  }
+
+  // A profile's group in the selected view: the run's own label for it (the same text as
+  // the view's summary rows), or "All" for the None view.
   function groupOfProfile(id) {
-    if (state.groupBy === "tuple") {
-      return state.tupleOf[id] || MISSING;
+    if (!grouped()) {
+      return "All";
     }
-    return state.groupBy ? state.groupOf[id] || "(unknown)" : "All";
+    var map = ((state.results && state.results.profileGroups) || {})[state.view] || {};
+    return map[id] !== undefined ? map[id] : "(unknown)";
   }
 
-  // Legend and trace names: "Dose 10" for the dose grouping, the tuple label
-  // ("1 · A · 10") for the analysis's grouping columns.
   function groupName(g) {
-    return state.groupBy === "dose" ? "Dose " + g : g;
+    return g;
   }
 
   function groupColor(group) {
@@ -158,27 +175,22 @@
     state.wide = wide;
     state.units = units;
     state.hiddenEstimands = rows.length - observed.length;
-    // Grouping columns come with every result row; a missing value is its own
-    // group, shown as "(missing)".
-    state.groupCols = [].concat(results.groupBy || []);
-    state.groupPicked = false;
-    state.groupVals = {};
-    state.tupleOf = {};
-    if (state.groupCols.length) {
-      rows.forEach(function (r) {
-        if (state.groupVals[r.profile_id]) { return; }
-        state.groupVals[r.profile_id] = state.groupCols.map(function (c) { return groupText(r[c]); });
-        state.tupleOf[r.profile_id] = state.groupVals[r.profile_id].join(" · ");
-      });
-    }
+    // Every column the run grouped by comes with each result row (the full metadata, whichever
+    // view is shown); a missing value is its own group, shown as "(missing)".
+    var union = [].concat(results.groupBy || []);
+    state.rowGroups = {};
+    rows.forEach(function (r) {
+      if (state.rowGroups[r.profile_id]) { return; }
+      var values = {};
+      union.forEach(function (c) { values[c] = GL.groupLabel(r[c]); });
+      state.rowGroups[r.profile_id] = values;
+    });
+    state.views = results.views || [];
+    var wanted = results.defaultView;
+    var usable = state.views.filter(function (v) { return v.id === wanted && v.status === "ok"; })[0];
+    state.view = usable ? usable.id : "none";
     state.boxSel = null;
     state.gridPage = 0;
-  }
-
-  function values(metric, filterFn) {
-    return state.profiles
-      .filter(function (id) { return !filterFn || filterFn(id); })
-      .map(function (id) { var cell = state.wide[id][metric]; return cell ? cell.value : null; });
   }
 
   async function fetchRaw() {
@@ -188,15 +200,11 @@
       return;
     }
     var params = new URLSearchParams({ id: m.id, time: m.time, concentration: m.concentration });
-    if (m.dose) {
-      params.set("dose", m.dose);
-    }
     if (m.excluded) {
       params.set("excluded", m.excluded);
     }
     var data = await window.opncaApi.getJson("/api/v1/dataset/profiles?" + params.toString());
     var raw = {};
-    var groupOf = {};
     data.profiles.forEach(function (row) {
       if (!raw[row.id]) {
         raw[row.id] = { t: [], c: [], x: [] };
@@ -204,52 +212,53 @@
       raw[row.id].t.push(row.time);
       raw[row.id].c.push(row.concentration);
       raw[row.id].x.push(row.excluded === true);
-      if (isNum(row.dose) && groupOf[row.id] === undefined) {
-        groupOf[row.id] = fmt(row.dose, 6);
-      }
     });
     state.raw = raw;
-    state.groupOf = groupOf;
-    renderGroupPicker(m);
-    updateGroups();
   }
 
-  // The analysis's grouping columns are offered (and chosen) first; without
-  // them, dose groups are offered when the profiles actually differ.
-  function renderGroupPicker(m) {
-    var options = '<option value="">(none)</option>';
-    if (state.groupCols.length) {
-      var opt = document.createElement("option");
-      opt.value = "tuple";
-      opt.textContent = state.groupCols.join(" × ");
-      els.group.innerHTML = options + opt.outerHTML;
-      els.group.value = state.groupBy === "" && state.groupPicked ? "" : "tuple";
-    } else {
-      var offered = m && m.dose && new Set(Object.keys(state.groupOf).map(function (k) { return state.groupOf[k]; })).size > 1;
-      els.group.innerHTML = options + (offered ? '<option value="dose">Dose</option>' : "");
-      els.group.value = offered && state.groupBy === "dose" ? "dose" : "";
+  // The selector offers every view the run supports (None, Dose, Route, each additional
+  // column and each defined combination); a view the data cannot support is listed as
+  // unavailable, with the reason. Nothing here depends on which columns were ticked.
+  function renderGroupPicker() {
+    els.group.innerHTML = "";
+    state.views.forEach(function (v) {
+      var option = el("option", null, v.label + (v.status === "ok" ? "" : " (unavailable)"));
+      option.value = v.id;
+      option.disabled = v.status !== "ok";
+      if (v.reason) { option.title = v.reason; }
+      els.group.appendChild(option);
+    });
+    els.group.value = state.view;
+    var v = viewDef();
+    if (els.groupNote) {
+      var off = state.views.filter(function (x) { return x.status !== "ok"; });
+      els.groupNote.textContent = off.length ? off.map(function (x) { return x.label + ": " + x.reason; }).join(" ") : "";
     }
-    state.groupBy = els.group.value;
+    window.opncaSelectedView = function () { return state.view; };
+    return v;
   }
 
+  // The selected view's summary rows (observed-only, as on the rest of this page).
+  function summaryRows() {
+    var rows = ((state.results && state.results.summaries) || {})[state.view] || [];
+    return [].concat(rows).filter(function (r) { return !r.estimand || r.estimand === "observed_only"; });
+  }
+
+  // The groups of the selected view in the order of its summary (first appearance among
+  // the profiles), then any group only a profile shows.
   function updateGroups() {
-    var set = {};
-    state.profiles.forEach(function (id) { set[groupOfProfile(id)] = true; });
-    if (state.groupBy === "tuple") {
-      // The order of the grouped summary: first appearance in profile order.
-      var seen = [];
-      state.profiles.forEach(function (id) {
-        var g = groupOfProfile(id);
-        if (seen.indexOf(g) === -1) { seen.push(g); }
-      });
-      state.groups = seen;
+    if (!grouped()) {
+      state.groups = ["All"];
       return;
     }
-    state.groups = Object.keys(set).sort(function (a, b) {
-      var na = Number(a);
-      var nb = Number(b);
-      return isNum(na) && isNum(nb) ? na - nb : a < b ? -1 : 1;
+    var seen = [];
+    function add(g) { if (seen.indexOf(g) === -1) { seen.push(g); } }
+    var cols = viewCols();
+    summaryRows().forEach(function (r) {
+      add(cols.map(function (c) { return GL.groupLabel(r[c]); }).join(GL.SEP));
     });
+    state.profiles.forEach(function (id) { add(groupOfProfile(id)); });
+    state.groups = seen;
   }
 
   // ---- parameters table -------------------------------------------------
@@ -267,7 +276,7 @@
         return (va < vb ? -1 : va > vb ? 1 : 0) * (state.asc ? 1 : -1);
       });
     }
-    var grouped = !!state.groupBy;
+    var cols = viewCols();
     var table = el("table");
     var thead = el("thead");
     var tr = el("tr");
@@ -286,8 +295,7 @@
       tr.appendChild(cell);
     }
     th("Profile", "__id", false);
-    var groupHeads = state.groupBy === "tuple" ? state.groupCols : grouped ? ["Dose"] : [];
-    groupHeads.forEach(function (h) { tr.appendChild(el("th", null, h)); });
+    cols.forEach(function (h) { tr.appendChild(el("th", null, h)); });
     state.metrics.forEach(function (m) { th(heading(m), m, true); });
     thead.appendChild(tr);
     table.appendChild(thead);
@@ -296,13 +304,11 @@
     ids.forEach(function (id) {
       var row = el("tr");
       row.appendChild(el("td", null, id));
-      if (state.groupBy === "tuple") {
-        (state.groupVals[id] || []).forEach(function (v) {
-          row.appendChild(el("td", v === MISSING ? "cell-na" : null, v));
-        });
-      } else if (grouped) {
-        row.appendChild(el("td", null, groupOfProfile(id)));
-      }
+      cols.forEach(function (c) {
+        var v = (state.rowGroups[id] || {})[c];
+        v = v === undefined ? "(unknown)" : v;
+        row.appendChild(el("td", v === MISSING ? "cell-na" : null, v));
+      });
       state.metrics.forEach(function (m) {
         var cell = state.wide[id][m];
         var td = el("td", "cell-numeric");
@@ -336,12 +342,13 @@
 
   // ---- summary table ----------------------------------------------------
 
-  // The grouped summary opnca computed (summary(fit), the same statistics as
-  // the CLI and the MCP server), observed-only estimand as on the rest of this
-  // page: one row per parameter and full tuple of grouping values.
-  function renderServerSummary() {
-    var cols = state.groupCols;
-    var rows = [].concat(state.results.summary || []).filter(function (r) { return !r.estimand || r.estimand === "observed_only"; });
+  // The package's grouped summary for the selected view: summary(fit, by = <view columns>),
+  // the same statistics as the CLI and the MCP server, observed-only estimand as on the
+  // rest of this page: one row per parameter and group, with the profile counts. The None
+  // view is one row per parameter over all profiles. No statistic is computed here.
+  function renderSummary() {
+    var cols = viewCols();
+    var rows = summaryRows();
     var table = el("table");
     var head = ["Parameter"].concat(cols).concat(["Profiles", "n", "Not available", "Mean", "SD", "CV %", "Median", "Min", "Max", "Geo. mean", "Geo. CV %"]);
     var tr = el("tr");
@@ -355,7 +362,7 @@
         var row = el("tr");
         row.appendChild(el("td", null, heading(m)));
         cols.forEach(function (c) {
-          var v = groupText(r[c]);
+          var v = GL.groupLabel(r[c]);
           row.appendChild(el("td", v === MISSING ? "cell-na" : null, v));
         });
         var unavailable = (r.n_profiles || 0) - (r.n_contributing || 0);
@@ -373,47 +380,23 @@
     table.appendChild(tbody);
     els.summary.innerHTML = "";
     els.summary.appendChild(table);
-  }
-
-  function renderSummary() {
-    if (state.groupBy === "tuple") {
-      renderServerSummary();
-      return;
-    }
-    var grouped = !!state.groupBy;
-    var table = el("table");
-    var head = ["Parameter"].concat(grouped ? ["Dose"] : []).concat(["n", "Mean", "SD", "CV %", "Median", "Min", "Max", "Geo. mean", "Geo. CV %"]);
-    var tr = el("tr");
-    head.forEach(function (h, i) { tr.appendChild(el("th", i === 0 || (grouped && i === 1) ? null : "cell-numeric", h)); });
-    var thead = el("thead");
-    thead.appendChild(tr);
-    table.appendChild(thead);
-    var tbody = el("tbody");
-    state.metrics.forEach(function (m) {
-      state.groups.forEach(function (g) {
-        var s = stats.summarize(values(m, function (id) { return groupOfProfile(id) === g; }));
-        var row = el("tr");
-        row.appendChild(el("td", null, heading(m)));
-        if (grouped) {
-          row.appendChild(el("td", null, g));
-        }
-        [s.n, s.mean, s.sd, s.cv, s.median, s.min, s.max, s.geoMean, s.geoCv].forEach(function (v, i) {
-          var td = el("td", "cell-numeric", i === 0 ? String(v) : fmt(v));
-          if (i > 0 && s.n === 0) { td.className += " cell-na"; }
-          row.appendChild(td);
-        });
-        tbody.appendChild(row);
-      });
-    });
-    table.appendChild(tbody);
-    els.summary.innerHTML = "";
-    els.summary.appendChild(table);
+    var v = viewDef();
+    els.summaryNote.textContent = v ? "Grouped by " + v.label + (v.columns.length > 1 ? " (" + v.columns.join(GL.SEP) + ")" : "") + "." : "";
   }
 
   // ---- profile plots ----------------------------------------------------
 
   function yType() {
     return state.log ? "log" : "linear";
+  }
+
+  // The legend of a grouped plot is titled with the selected view.
+  function legendTitled(layout) {
+    var v = viewDef();
+    if (grouped() && v) {
+      layout.legend = Object.assign({}, layout.legend || {}, { title: { text: v.label } });
+    }
+    return layout;
   }
 
   function drawOverview() {
@@ -424,13 +407,13 @@
       seen[g] = true;
       var s = included(state.raw[id]);
       return {
-        x: s.t, y: s.c, mode: "lines+markers", type: "scatter", name: state.groupBy ? groupName(g) : id,
-        legendgroup: g, showlegend: state.groupBy ? first : state.profiles.length <= 12,
+        x: s.t, y: s.c, mode: "lines+markers", type: "scatter", name: grouped() ? groupName(g) : id,
+        legendgroup: g, showlegend: grouped() ? first : state.profiles.length <= 12,
         line: { color: groupColor(g), width: 1.3 }, marker: { size: 5 },
         hovertemplate: id + "<br>t=%{x}, C=%{y}<extra></extra>"
       };
     });
-    theme.draw(els.profileChart, traces, theme.layout({ yaxis: { type: yType() } }));
+    theme.draw(els.profileChart, traces, legendTitled(theme.layout({ yaxis: { type: yType() } })));
     els.profileNote.textContent = exclusionNote();
   }
 
@@ -461,12 +444,12 @@
         x: pts.map(function (p) { return p.t; }), y: pts.map(function (p) { return p.mean; }),
         error_y: { type: "data", array: pts.map(function (p) { return p.sd === null ? 0 : p.sd; }), visible: true, color: groupColor(g), thickness: 1.2 },
         customdata: pts.map(function (p) { return p.n; }),
-        mode: "lines+markers", type: "scatter", name: state.groupBy ? groupName(g) : "Mean ± SD",
+        mode: "lines+markers", type: "scatter", name: grouped() ? groupName(g) : "Mean ± SD",
         line: { color: groupColor(g), width: 2 }, marker: { size: 7 },
         hovertemplate: "t=%{x}<br>mean=%{y}<br>n=%{customdata}<extra></extra>"
       };
     });
-    theme.draw(els.profileChart, traces, theme.layout({ yaxis: { type: yType() } }));
+    theme.draw(els.profileChart, traces, legendTitled(theme.layout({ yaxis: { type: yType() } })));
     els.profileNote.textContent = "Samples are pooled by identical time value; use nominal times for cleaner means. Bars are ±1 SD (none where only one observation exists). " + exclusionNote();
   }
 
@@ -618,10 +601,10 @@
         anyValues = true;
         traces.push({
           type: "box", y: ids.map(function (id) { return state.wide[id][m].value; }), text: ids,
-          name: state.groupBy ? groupName(g) : "All", xaxis: "x" + n, yaxis: "y" + n,
+          name: grouped() ? groupName(g) : "All", xaxis: "x" + n, yaxis: "y" + n,
           marker: { color: groupColor(g), size: 5 }, line: { color: groupColor(g) },
           boxpoints: "all", jitter: 0.4, pointpos: 0, boxmean: false,
-          showlegend: i === 0 && !!state.groupBy, legendgroup: g,
+          showlegend: i === 0 && grouped(), legendgroup: g,
           hovertemplate: "%{text}: %{y}<extra></extra>"
         });
       });
@@ -637,8 +620,8 @@
     });
     var layout = theme.layout({});
     Object.keys(panel.layout).forEach(function (k) { layout[k] = panel.layout[k]; });
-    layout.showlegend = !!state.groupBy;
-    layout.legend = { orientation: "h", y: -0.08 };
+    layout.showlegend = grouped();
+    layout.legend = { orientation: "h", y: -0.08, title: { text: (viewDef() || {}).label || "" } };
     var dropped = 0;
     if (state.boxLog) {
       sel.forEach(function (m) {
@@ -660,7 +643,7 @@
   // The analysis call exactly as it ran, then the tables on screen in base R.
   function renderCode() {
     var base = (state.results && state.results.code) || "# run the analysis to generate code";
-    var cols = state.groupCols;
+    var cols = [].concat((state.results && state.results.groupBy) || []);
     var keys = ["profile_id"].concat(cols).map(function (c) { return '"' + c + '"'; });
     var idvar = cols.length ? "c(" + keys.join(", ") + ")" : '"profile_id"';
     var lines = [
@@ -677,10 +660,14 @@
       ""
     ];
     if (cols.length) {
+      var view = viewDef();
+      var by = viewCols();
+      var byText = by.length === 0 ? "character(0)" : by.length === 1 ? '"' + by[0] + '"' : "c(" + by.map(function (c) { return '"' + c + '"'; }).join(", ") + ")";
       lines = lines.concat([
-        "# Summary statistics by " + cols.join(" x ") + " (the Summary tab): one row per",
-        "# group, parameter and estimand, from the same code as the CLI and MCP server",
-        "summary(fit)"
+        "# Summary statistics by " + (view ? view.label : "all profiles") + " (the Summary tab): one row per",
+        "# group, parameter and estimand, from the same code as the CLI and MCP server.",
+        "# The parameters above are calculated once; the view only chooses the grouping.",
+        "summary(fit, by = " + byText + ")"
       ]);
     } else {
       lines = lines.concat([
@@ -769,12 +756,10 @@
     state.wide = {};
     state.units = {};
     state.raw = null;
-    state.groupOf = {};
     state.groups = [];
-    state.groupBy = "";
-    state.groupCols = [];
-    state.groupVals = {};
-    state.tupleOf = {};
+    state.view = "none";
+    state.views = [];
+    state.rowGroups = {};
     render();
   }
 
@@ -788,9 +773,9 @@
       await fetchRaw();
     } catch (err) {
       state.raw = null;
-      renderGroupPicker(window.opncaMapping ? window.opncaMapping() : {});
       window.opncaSetStatus("Could not load profiles for the plots: " + err.message, true);
     }
+    renderGroupPicker();
     updateGroups();
     render();
   }
@@ -808,11 +793,14 @@
       }
     });
   });
+  // Switching the view re-draws everything from the run already held: no calculation, and
+  // the results do not become out of date.
   els.group.addEventListener("change", function () {
-    state.groupBy = els.group.value;
-    state.groupPicked = true;
+    state.view = els.group.value;
     updateGroups();
+    renderCode();
     renderPane();
+    document.dispatchEvent(new CustomEvent("opnca:groupview", { detail: { view: state.view } }));
   });
   els.filter.addEventListener("input", function () {
     state.filter = els.filter.value;
