@@ -1,6 +1,6 @@
 # opnca
 
-# opnca (development version)
+# opnca 0.2.5
 
 ## App infrastructure (#24, #25, #26, #27, #29, #30, #31)
 
