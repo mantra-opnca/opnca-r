@@ -217,7 +217,15 @@ jobs:
           SRC="$(native "$PWD/$SRC_REL")"
           RMINOR="$(Rscript .github/scripts/r-info.R minor)"
           BASE="opnca_${VER}_R${RMINOR}_${{ matrix.name }}"
-          ASSET="${BASE}.${{ matrix.ext }}"
+          # install.packages() on a Windows zip takes the package name from the
+          # file name (it drops ".zip" and a trailing "_<digits.dots-hyphens>"
+          # and expects "opnca"), so a Windows binary has to be opnca_<ver>.zip;
+          # its platform and R minor are in BUILD-INFO.txt and the manifest.
+          if [ "${{ matrix.platform }}" = "windows" ]; then
+            ASSET="opnca_${VER}.zip"
+          else
+            ASSET="${BASE}.${{ matrix.ext }}"
+          fi
           mkdir -p out logs lib
 
           { rustc -vV; cargo -V; } > logs/toolchain.txt
@@ -226,7 +234,7 @@ jobs:
 
           built="$(ls out/opnca_*.${{ matrix.ext }})"
           test "$(echo "$built" | wc -l)" -eq 1
-          mv "$built" "out/${ASSET}"
+          [ "$built" = "out/${ASSET}" ] || mv "$built" "out/${ASSET}"
 
           # the build must have been locked and offline, and fetched nothing
           grep -q -- '--locked --offline' logs/install.log

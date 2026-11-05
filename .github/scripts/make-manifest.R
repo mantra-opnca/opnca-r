@@ -48,6 +48,7 @@ kind_of <- function(f) {
   "other"
 }
 
+info_files <- file.path(dir, grep("_BUILD-INFO\\.txt$", assets, value = TRUE))
 entries <- list()
 for (f in assets) {
   path <- file.path(dir, f)
@@ -57,8 +58,11 @@ for (f in assets) {
     cargo_lock_sha256 = lock_sha
   )
   if (kind == "binary") {
-    info_file <- file.path(dir, sub("\\.(tgz|zip)$", "_BUILD-INFO.txt", f))
-    if (!file.exists(info_file)) die("%s has no matching BUILD-INFO.txt (%s)", f, basename(info_file))
+    # Match by the `asset:` line, not by file name: a Windows binary has to be
+    # called opnca_<version>.zip for install.packages(), so its name cannot
+    # carry the platform and R minor that its BUILD-INFO.txt records.
+    info_file <- info_files[vapply(info_files, function(i) identical(unname(read_info(i)[["asset"]]), f), NA)]
+    if (length(info_file) != 1L) die("%s has no single matching BUILD-INFO.txt (found %d)", f, length(info_file))
     info <- read_info(info_file)
     need <- c("platform", "arch", "r_minor", "rustc", "cargo", "target")
     miss <- setdiff(need, names(info))

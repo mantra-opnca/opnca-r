@@ -35,7 +35,7 @@ Each [release](https://github.com/mantra-opnca/opnca-r/releases) carries prebuil
 
 ```r
 install.packages("R6")
-install.packages("opnca_<version>_R<minor>_<platform>.tgz", repos = NULL)  # .zip on Windows
+install.packages("opnca_<version>_R<minor>_<platform>.tgz", repos = NULL)  # Windows: opnca_<version>.zip
 library(opnca)
 ```
 

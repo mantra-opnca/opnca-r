@@ -17,13 +17,16 @@ package needs both.
 |---|---|---|
 | macOS on Apple silicon | `opnca_<version>_R<minor>_macos-arm64.tgz` | R and the R packages opnca imports |
 | macOS on Intel | `opnca_<version>_R<minor>_macos-x86_64.tgz` | the same |
-| Windows (64-bit) | `opnca_<version>_R<minor>_windows-x86_64.zip` | the same |
+| Windows (64-bit) | `opnca_<version>.zip` | the same |
 | Linux, or an R version with no binary | `opnca_<version>-vendored.tar.gz` | a Rust toolchain and C/C++ tools, no network |
 | A machine that can reach crates.io | `opnca_<version>.tar.gz` | a Rust toolchain and C/C++ tools |
 
 The binaries are built for the current R release minor (for example `R4.6`) and are not interchangeable
 across minors, because R compiled code links against the R it was built with. Check which one you have
-with `R.version$minor`. Only that minor is published at present; an older R needs the vendored source
+with `R.version$minor`. The macOS file names carry the R minor and the architecture. The Windows file keeps
+the plain name `opnca_<version>.zip`, because `install.packages()` reads the package name from a Windows
+zip's file name and would not find `opnca` in a longer one; its R minor and platform are recorded in its
+`BUILD-INFO.txt` and in `manifest.json`. Only that minor is published at present; an older R needs the vendored source
 package. Linux has no binary, since Linux distributions differ too much for one build to be dependable.
 
 Every release also carries `SHA256SUMS` and `manifest.json`, which list each file above (and the
