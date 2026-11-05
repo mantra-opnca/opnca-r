@@ -317,8 +317,9 @@ const ACTIONS = [
       await navTo(page, "results");
       const sel = page.locator("#rs-group");
       if (!(await sel.isVisible())) { return null; }
-      const n = await sel.locator("option").count();
-      await sel.selectOption({ index: Math.floor(r * n) });
+      const values = await sel.locator("option:not([disabled])").evaluateAll((o) => o.map((x) => x.value));
+      if (!values.length) { return null; }
+      await sel.selectOption(values[Math.floor(r * values.length)]);
       return "group by option";
   } },
   { name: "rs-filter", weight: 2, run: async ({ page, rng }) => {

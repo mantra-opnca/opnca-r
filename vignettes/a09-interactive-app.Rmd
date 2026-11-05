@@ -249,9 +249,10 @@ It is disabled while the Data view's checks report an error.
 **Results**: the output of the last run: a per-profile parameter table with
 units (a dash marks a value that could not be calculated, with the reason on
 hover), summary statistics (n, mean, SD, CV%, median, range, geometric mean
-and CV%) optionally split by dose, profile plots (overlay, mean +/- SD, paged
-grid) and boxplots. Everything is computed in the browser from the rows
-`POST /api/v1/analysis/calculate` returned.
+and CV%) split by the selected grouping view, profile plots (overlay, mean +/- SD, paged
+grid) and boxplots. Group summaries are the package's `summary(fit, by = )`, one
+per grouping view, returned with the rows by `POST /api/v1/analysis/calculate`
+(which accepts a `grouping` declaration; see `NEWS.md`).
 
 **Morphometry**: runs [opnca_morphometry()] on the loaded dataset and
 plots the reconstructed mean-plus-interval curve per subject, alongside

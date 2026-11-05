@@ -46,6 +46,23 @@
     return opts;
   }
 
+  function groupingRequest() {
+    var g = window.opncaGrouping ? window.opncaGrouping() : null;
+    if (!g) {
+      return { schema_version: 1, columns: [], views: [], default_view: null };
+    }
+    return {
+      schema_version: 1,
+      columns: g.columns,
+      // Every declared view is sent, including ones the data checks found unusable: the server
+      // checks the data itself and reports each unusable view with its reason.
+      views: g.views.map(function (v) {
+        return { id: v.id, label: v.label, kind: v.kind, columns: v.columns };
+      }),
+      default_view: g.default_view
+    };
+  }
+
   function buildConfig() {
     var formData = new FormData(form);
     var config = {
@@ -65,7 +82,10 @@
       blq_terminal: formData.get("blq_terminal") || "exclude",
       metrics: selectedMetrics(formData),
       terminal: terminalOptions(formData),
-      // Grouping columns are chosen on the Data view (shared mapping).
+      // Grouping is declared on the Data view (shared mapping). `grouping` is the request:
+      // the usable views and the default. `group_by` is the union of columns one opnca()
+      // call needs for them, kept for the generated code; the server groups by `grouping`.
+      grouping: groupingRequest(),
       group_by: (window.opncaMapping ? window.opncaMapping().group_by : null) || []
     };
     // Optional observation roles (nominal time, LLOQ, BLQ, missing, infusion
@@ -104,13 +124,39 @@
 
   var groupNote = document.getElementById("an-group-by");
 
+  function byArg(columns) {
+    return columns.length === 0 ? "character(0)" : columns.length === 1 ? '"' + columns[0] + '"' : rVector(columns);
+  }
+
+  // The statistics lines after the call: the default view's summary(fit, by = ), and, when
+  // more than one view is declared, one summary per view from the same fit.
+  function summaryTail(grouping, usable) {
+    var views = grouping.views.filter(function (v) { return usable.indexOf(v.id) !== -1; });
+    if (views.length <= 1) {
+      return "";
+    }
+    var def = views.filter(function (v) { return v.id === grouping.default_view; })[0] || views[0];
+    var tail = "\n\n# Statistics by " + def.label + " (the default view), per parameter and estimand\n" +
+      "summary(fit, by = " + byArg(def.columns) + ")";
+    if (views.length > 2) {
+      tail += "\n\n# One summary per grouping view; the parameters are calculated once above\nsummaries <- list(\n" +
+        views.map(function (v) {
+          return "  " + window.opncaRCode.quote(v.label) + " = summary(fit, by = " + byArg(v.columns) + ")";
+        }).join(",\n") + "\n)";
+    }
+    return tail;
+  }
+
   function render() {
     var config = buildConfig();
     applyRoleControls(config);
     if (groupNote) {
-      groupNote.textContent = config.group_by.length
-        ? "Grouping: " + config.group_by.join(" × ") + " (chosen on the Data view)"
-        : "Grouping: none (choose grouping columns on the Data view)";
+      var g = window.opncaGrouping ? window.opncaGrouping() : null;
+      var names = g ? g.views.filter(function (v) { return v.kind !== "none" && v.status === "ok"; }).map(function (v) { return v.label; }) : [];
+      groupNote.textContent = names.length
+        ? "Grouping views: " + names.join(", ") + " (default " + (g.views.filter(function (v) { return v.id === g.default_view; })[0] || { label: "None" }).label +
+          "). Calculated once with group_by = " + config.group_by.join(", ") + " (chosen on the Data view)."
+        : "Grouping: none (choose grouping views on the Data view)";
     }
     var R = window.opncaRCode;
     // Built as a function of the exclusion setup because the app's own
@@ -179,9 +225,9 @@
       lastCall = "fit <- opnca(\n" + argLines.map(function (line) { return "  " + line; }).join(",\n") + "\n)";
       var head = R.loadLines();
       if (exclusionCode) { head.push("", exclusionCode); }
-      var tail = config.group_by.length
-        ? "\n\n# Statistics by " + config.group_by.join(" x ") + ", per parameter and estimand\nsummary(fit)"
-        : "";
+      var usableIds = (window.opncaGrouping ? window.opncaGrouping().views : []).filter(function (v) { return v.status === "ok"; })
+        .map(function (v) { return v.id; });
+      var tail = config.group_by.length ? summaryTail(config.grouping, usableIds) : "";
       return head.join("\n") + "\n\n" + lastCall + tail;
     });
   }
@@ -240,6 +286,8 @@
 
   form.addEventListener("input", render);
   document.addEventListener("opnca:mapping", render);
+  // A different default or view definition changes the generated summary lines.
+  document.addEventListener("opnca:grouping", render);
   // A newly loaded dataset starts from its own interval: a steady-state demo
   // carries one, anything else clears the last dataset's.
   var tauLoadId = null;
@@ -283,6 +331,13 @@
       var data = await window.opncaApi.postJson("/api/v1/analysis/calculate", config);
       window.opncaResults = {
         rows: data.results || [], summary: data.summary || [], groupBy: [].concat(data.group_by || []),
+        // One summary per usable grouping view, each the package's summary(fit, by = ); the
+        // views, their labels and every profile's group label come with them, so switching
+        // the view needs no new calculation.
+        groupingSchemaVersion: data.grouping_schema_version || 1,
+        views: (data.views || []).map(function (v) { return Object.assign({}, v, { columns: [].concat(v.columns || []) }); }),
+        defaultView: data.default_view || "none", defaultFallback: data.default_fallback || null,
+        summaries: data.summaries || {}, profileGroups: data.profile_groups || {},
         config: config, configId: data.config_id || null, code: output.textContent, call: lastCall, ranAt: new Date(),
         dataVersion: window.opncaDataVersion, dataset: window.opncaDataset
       };

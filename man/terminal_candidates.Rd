@@ -3,7 +3,7 @@
 \name{terminal_candidates}
 \alias{terminal_candidates}
 \alias{terminal_candidates.opnca_fit}
-\title{Terminal-suffix candidate frontier for an \code{opnca_fit} (spec section 13.4, section 13.7)}
+\title{Terminal-suffix candidate frontier for an \code{opnca_fit}}
 \usage{
 terminal_candidates(x)
 

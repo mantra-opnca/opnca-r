@@ -250,3 +250,88 @@ test_that("the generated opnca() call states only what differs from the defaults
   }
   expect_true(grepl('tau = "TAU"', paste(.opnca_app_render_call(list(tau_column = "TAU", metrics = list("cmax"))), collapse = ""), fixed = TRUE))
 })
+
+# --- Grouping views (opnca-r#37) ---------------------------------------------
+
+run_views_session <- function() {
+  run <- tempfile("opnca-run-")
+  dir.create(file.path(run, "input"), recursive = TRUE)
+  csv <- file.path(run, "input", "analysis.csv")
+  file.copy(system.file("extdata", "grouped_sample.csv", package = "opnca"), csv)
+  s <- .opnca_serve_prepare(csv, port = 4242L, output_dir = run)
+  view <- function(kind, columns = character(0), label, id) list(id = id, label = label, kind = kind, columns = as.list(columns))
+  body <- list(
+    id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "DOSE", route = "ROUTE",
+    grouping = list(
+      schema_version = 1L, columns = list("ARM"), default_view = "dose",
+      views = list(
+        view("none", label = "None", id = "none"),
+        view("dose", "DOSE", "Dose", "dose"),
+        view("column", "ARM", "ARM", "col:ARM"),
+        view("combination", c("ARM", "DOSE"), "ARM x DOSE", "combo:ARM+DOSE")
+      )
+    ),
+    metrics = list("cmax", "auclast")
+  )
+  calc <- .opnca_route_analysis_calculate(req(), resp(), body, 4242L, s$dataset_env)
+  list(run = run, env = s$dataset_env, calc = calc$data)
+}
+
+test_that("a save writes one summary per declared view, the selected one as opnca-summary.csv", {
+  s <- run_views_session()
+  out <- .opnca_route_export_save(req(), resp(), save_body(s$calc$config_id, grouping_view = "combo:ARM+DOSE"), 4242L, s$env)
+  expect_true(out$ok)
+  files <- list.files(file.path(s$run, "results"))
+  expect_true(all(c(
+    "opnca-summary.csv", "opnca-summary-by-all-profiles.csv", "opnca-summary-by-dose.csv",
+    "opnca-summary-by-arm.csv", "opnca-summary-by-arm-by-dose.csv"
+  ) %in% files))
+  selected <- utils::read.csv(file.path(s$run, "results", "opnca-summary.csv"), check.names = FALSE)
+  expect_identical(unique(selected$grouping), "ARM x DOSE")
+  expect_identical(names(selected)[1:3], c("grouping", "ARM", "DOSE"))
+  by_dose <- utils::read.csv(file.path(s$run, "results", "opnca-summary-by-dose.csv"), check.names = FALSE)
+  expect_identical(unique(by_dose$grouping), "Dose")
+  expect_false("ARM" %in% names(by_dose))
+
+  # The long/wide tables keep every available group label, whichever view is selected.
+  long <- utils::read.csv(file.path(s$run, "results", "opnca-parameters-long.csv"), check.names = FALSE)
+  expect_identical(names(long)[1:3], c("profile_id", "DOSE", "ARM"))
+
+  rec <- jsonlite::fromJSON(file.path(s$run, "analysis-record.json"), simplifyVector = FALSE)
+  expect_identical(unlist(rec$mapping$group_by), c("DOSE", "ARM"))
+  g <- rec$grouping
+  expect_identical(g$schema_version, 1L)
+  expect_identical(unlist(g$available_columns), "ARM")
+  expect_identical(unlist(g$union), c("DOSE", "ARM"))
+  expect_identical(g$default_view, "dose")
+  expect_identical(g$selected_view, "combo:ARM+DOSE")
+  expect_identical(vapply(g$combinations, function(v) v$label, ""), "ARM x DOSE")
+  expect_identical(
+    vapply(g$views, function(v) v$file %||% "", "")[vapply(g$views, function(v) v$id, "") == "dose"],
+    "results/opnca-summary-by-dose.csv"
+  )
+  expect_identical(rec$results$n_groups, 6L)
+})
+
+test_that("an unknown or disabled grouping_view falls back to the default", {
+  s <- run_views_session()
+  .opnca_route_export_save(req(), resp(), save_body(s$calc$config_id, grouping_view = "nope"), 4242L, s$env)
+  selected <- utils::read.csv(file.path(s$run, "results", "opnca-summary.csv"), check.names = FALSE)
+  expect_identical(unique(selected$grouping), "Dose")
+})
+
+test_that("analysis.R replays the same per-view summaries from one opnca() call", {
+  skip_on_cran()
+  s <- run_views_session()
+  .opnca_route_export_save(req(), resp(), save_body(s$calc$config_id, grouping_view = "col:ARM"), 4242L, s$env)
+  script <- readLines(file.path(s$run, "analysis.R"))
+  expect_equal(sum(grepl("opnca(", script, fixed = TRUE)), 1L)
+  expect_true(any(grepl('group_by = c("DOSE", "ARM")', script, fixed = TRUE)))
+  ran <- withr::with_dir(s$run, system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", "analysis.R"), stdout = TRUE, stderr = TRUE))
+  expect_null(attr(ran, "status"), info = paste(ran, collapse = "\n"))
+  for (f in list.files(file.path(s$run, "results"), pattern = "^opnca-summary.*csv$")) {
+    saved <- utils::read.csv(file.path(s$run, "results", f), check.names = FALSE)
+    replay <- utils::read.csv(file.path(s$run, "replay", f), check.names = FALSE)
+    expect_equal(replay, saved, tolerance = 1e-10, info = f)
+  }
+})

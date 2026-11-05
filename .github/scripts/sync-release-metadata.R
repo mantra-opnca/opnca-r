@@ -11,12 +11,15 @@
 #
 # Writes NEWS.md / DESCRIPTION in place (unless DRY_RUN=true) and writes the
 # target version's changelog body to changelog.md. Emits action/version/tag/
-# tarball/changed to $GITHUB_OUTPUT when running under GitHub Actions.
+# tarball/vendored_tarball/changed to $GITHUB_OUTPUT when running under
+# GitHub Actions.
 #
 # Ported from ../deckifyr's .github/scripts/sync-release-metadata.R
 # (itself ported from ../quartifyr, itself from ../xpose.xtras) -- this file
-# is package-agnostic (Package is read from DESCRIPTION, not hardcoded), so
-# it carried over unmodified.
+# is package-agnostic (Package is read from DESCRIPTION, not hardcoded). The
+# only local addition is `vendored_tarball`, the name of the second source
+# asset (see tools/build_release_packages.sh); the package version inside both
+# archives is the same.
 
 dry_run <- identical(Sys.getenv("DRY_RUN"), "true")
 
@@ -125,6 +128,7 @@ changed <- !identical(news, news_orig) || !identical(desc_lines, desc_orig)
 
 tag <- sprintf("v%s", target)
 tarball <- sprintf("%s_%s.tar.gz", pkg, target)
+vendored_tarball <- sprintf("%s_%s-vendored.tar.gz", pkg, target)
 
 cat(sprintf(
   "action=%s version=%s tag=%s changed=%s\n",
@@ -147,8 +151,8 @@ gh_output <- Sys.getenv("GITHUB_OUTPUT")
 if (nzchar(gh_output)) {
   cat(
     sprintf(
-      "action=%s\nversion=%s\ntag=%s\ntarball=%s\nchanged=%s\n",
-      action, target, tag, tarball, tolower(as.character(changed))
+      "action=%s\nversion=%s\ntag=%s\ntarball=%s\nvendored_tarball=%s\nchanged=%s\n",
+      action, target, tag, tarball, vendored_tarball, tolower(as.character(changed))
     ),
     file = gh_output, append = TRUE
   )

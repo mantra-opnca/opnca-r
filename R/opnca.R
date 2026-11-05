@@ -6,7 +6,7 @@
 #'
 #' A small constructor matching the vocabulary already established by `opnca-cli`'s
 #' `--terminal-*` flags (`crates/opnca-cli/src/cli.rs`), so the R and CLI interfaces
-#' read as the same product (spec section 13.1).
+#' read as the same product.
 #'
 #' @param min_points Minimum number of terminal points required (default 3).
 #' @param adjusted_r2_tolerance Tolerance used when comparing adjusted R^2 across
@@ -262,7 +262,7 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #' Run a tensor-native (or reference-engine) NCA calculation
 #'
 #' The exported R function makes one batch-level Rust call for the whole dataset
-#' (spec section 11.8, section 13.6) and never an R-side `lapply()` over subjects.
+#' and never an R-side `lapply()` over subjects.
 #'
 #' @param data A data frame with one row per observation.
 #' @param id Name(s) of the column(s) in `data` that identify a profile. With several
@@ -303,7 +303,7 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #' @param imputation An [imputation_model()] object. Multiple imputation additionally
 #'   requires `missingness = "multiple-imputation"` and a common `nominal_time` column.
 #' @param engine `"tensor"` (default, production path) or `"reference"` (the
-#'   independently implemented comparison engine, spec section 13.1).
+#'   independently implemented comparison engine).
 #' @param reference_terminal `"rolling"` (default) or `"refit"` - only used when
 #'   `engine = "reference"`.
 #' @param exposure_engine `"fused"` (default) or `"blocked"`: how the tensor engine computes
@@ -333,8 +333,12 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #'   the two rules differ per segment by exactly `dt^2 * (C_next - C_prev) / 6`.
 #' @param metrics Character vector of metric tokens (see `opnca_metrics()`).
 #' @param terminal A [terminal_rules()] object.
-#' @param route_require_identifiable_systemic_volume Route identifiability switch
-#'   (spec section 6.4); default `TRUE`.
+#' @param route_require_identifiable_systemic_volume Whether the steady-state volume
+#'   of distribution (`vss`) is reported at all; default `TRUE`. It is then returned
+#'   only for IV bolus profiles and for IV infusion profiles with a known duration.
+#'   `FALSE` suppresses `vss` for every profile. Extravascular doses never yield `vss`,
+#'   whatever this is set to, because only `Vz/F` is identifiable after an
+#'   extravascular dose (see the "Route" section).
 #' @param max_memory_mb Target maximum working memory in MB (default 512). Set to
 #'   `Inf`, `NULL`, or `<= 0` for unlimited memory (single monolithic batch).
 #' @param chunk_size Optional explicit profile chunk size override (default `NULL`).
@@ -399,7 +403,7 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #' declining and positive) the values are still returned with `status = "ok"` but are
 #' flagged `leading_area_missing`, and `opnca()` emits a warning naming the affected
 #' profiles. A `0` row in the data avoids the extrapolation. `AUCtau`-family
-#' steady-state metrics are not extended. See spec section 5.8 of the opnca core.
+#' steady-state metrics are not extended.
 #'
 #' @section Intended use:
 #' opnca is a research tool, for research use only. It has not been validated for
@@ -604,7 +608,7 @@ print.opnca_fit <- function(x, ...) {
   invisible(x)
 }
 
-#' Diagnostics for an `opnca_fit` (spec section 13.7)
+#' Diagnostics for an `opnca_fit`
 #'
 #' Re-issues one batch-level Rust call using the same input the fit was built from,
 #' returning the terminal-phase selection diagnostics (points/slope/adjusted-R^2/
@@ -641,7 +645,7 @@ diagnostics.opnca_fit <- function(x) {
   df[, intersect(wanted, names(df)), drop = FALSE]
 }
 
-#' Terminal-suffix candidate frontier for an `opnca_fit` (spec section 13.4, section 13.7)
+#' Terminal-suffix candidate frontier for an `opnca_fit`
 #'
 #' One batch-level Rust call returning every evaluated terminal-suffix candidate for
 #' every profile (not just the one selected), sourced from the reference engine's
@@ -675,7 +679,7 @@ terminal_candidates.opnca_fit <- function(x) {
   ), stringsAsFactors = FALSE)
 }
 
-#' Cross-check the tensor and reference engines on one dataset (spec section 13.6)
+#' Cross-check the tensor and reference engines on one dataset
 #'
 #' One batch-level Rust call per engine - not an R-side loop over subjects or metrics.
 #'
@@ -684,8 +688,8 @@ terminal_candidates.opnca_fit <- function(x) {
 #' @param route Required column name holding the administration route, as for
 #'   [opnca()] (see the "Route" section there for the accepted values).
 #' @param lloq Optional column name holding the lower limit of quantification.
-#' @param engines Present for interface parity with spec section 13.6's shown call shape;
-#'   both engines are always compared (there is nothing else to validate against).
+#' @param engines Accepted for symmetry with [benchmark_opnca()] but not used: both
+#'   engines are always compared, since there is nothing else to validate against.
 #' @param compatibility `"pknca"` (default) or `"sign-first"`.
 #' @examples
 #' theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
@@ -714,7 +718,7 @@ validate_engines <- function(data,
   ), stringsAsFactors = FALSE)
 }
 
-#' Same-language tensor-vs-reference timing comparison (spec section 13.6, section 12.3)
+#' Same-language tensor-vs-reference timing comparison
 #'
 #' A lightweight, explicit-control wall-clock harness - the same approach as
 #' `opnca-cli benchmark` (`crates/opnca-cli/src/commands/benchmark.rs`), not a
@@ -724,14 +728,15 @@ validate_engines <- function(data,
 #' @param engines Character vector: any of `"tensor"`, `"reference"`.
 #' @param reference_terminal Character vector: any of `"refit"`, `"rolling"` - only
 #'   used when `"reference"` is in `engines`.
-#' @param threads Present for interface parity with spec section 13.6; neither engine spawns
-#'   worker threads this phase, so any value is accepted trivially (matches
-#'   `opnca-cli benchmark`'s own documented behavior).
+#' @param threads Accepted but not used: both engines run on one thread, so any value
+#'   has the same effect (as for `opnca-cli benchmark`). A single thread keeps the
+#'   comparison between the engines like for like.
 #' @param profiles,samples Integer vectors of batch sizes to benchmark.
 #' @param iterations Timed iterations per condition (default 10, plus 3 warmup).
-#' @param include_pknca Present for interface parity with spec section 13.6; PKNCA timing is
-#'   never included (spec section 12.7: PKNCA is a correctness comparator, never a speed
-#'   baseline) - passing `TRUE` is an error, not a silently ignored flag.
+#' @param include_pknca Must be `FALSE`. PKNCA is a scientific correctness comparator,
+#'   never a speed baseline, because a timing comparison with an R package would mix
+#'   the language runtime with the algorithm; passing `TRUE` is an error, not a
+#'   silently ignored flag.
 #' @examples
 #' \donttest{
 #' benchmark_opnca(profiles = c(16L, 32L), samples = 12L, iterations = 3L)

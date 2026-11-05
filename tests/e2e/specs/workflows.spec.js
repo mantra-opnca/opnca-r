@@ -536,15 +536,18 @@ test("export: nothing to export before an analysis, then tables, record and scri
   const wide = await download(page, () => page.locator("#ex-wide").click());
   expect(wide.name).toMatch(/^opnca-parameters-wide-\d{8}\.csv$/);
   const wideRows = wide.text.trim().split("\r\n");
-  expect(wideRows[0]).toMatch(/^profile_id,cmax \(/);
+  // Dose and Route are available grouping metadata, so every per-profile table carries them.
+  expect(wideRows[0]).toMatch(/^profile_id,DOSE,ROUTE,cmax \(/);
   expect(wideRows.length - 1).toBeGreaterThan(1);
   expect(wide.text).not.toMatch(/NaN|undefined|null/);
   expect(wideRows.length - 1).toBe(nProfiles);
 
   const long = await download(page, () => page.locator("#ex-long").click());
-  expect(long.text.split("\r\n")[0]).toBe("profile_id,metric,value,unit,status");
+  expect(long.text.split("\r\n")[0]).toBe("profile_id,DOSE,ROUTE,metric,value,unit,status");
+  // The summary is the package's summary(fit, by = ) for the selected view (None here).
   const summary = await download(page, () => page.locator("#ex-summary").click());
-  expect(summary.text.split("\r\n")[0]).toBe("metric,unit,n,mean,sd,cv_pct,median,min,max,geo_mean,geo_cv_pct");
+  expect(summary.name).toMatch(/^opnca-summary-by-all-profiles-\d+\.csv$/);
+  expect(summary.text.split("\r\n")[0]).toMatch(/^grouping,metric,estimand,sensitivity_index,/);
 
   const rec = await download(page, () => page.locator("#ex-record").click());
   const json = JSON.parse(rec.text);
@@ -653,10 +656,14 @@ test("results: profiles without a terminal phase show dashes with a reason, and 
   await expect(page.locator("#rs-notes")).toContainText(/could not be calculated|missing|not available/i);
 
   // Cmax is there for everyone; t½ has 10 values, not 12.
+  // (The None view: one row per parameter. Columns are Parameter, Profiles, n, Not available, ...)
+  await page.locator("#rs-group").selectOption("none");
   await page.locator("#rs-tab-summary").click();
   const rowFor = (label) => page.locator("#rs-summary tbody tr", { hasText: label }).first();
   await expect(rowFor("Cmax").locator("td").nth(1)).toHaveText("12");
-  await expect(rowFor("t½").locator("td").nth(1)).toHaveText("10");
+  await expect(rowFor("Cmax").locator("td").nth(2)).toHaveText("12");
+  await expect(rowFor("t½").locator("td").nth(1)).toHaveText("12");
+  await expect(rowFor("t½").locator("td").nth(2)).toHaveText("10");
   await healthy(page, monitor, "summary with missing half-lives");
 
   // Sorting puts the dashes last in either direction.
@@ -671,33 +678,33 @@ test("results: profiles without a terminal phase show dashes with a reason, and 
   await healthy(page, monitor, "boxplots with missing values");
 });
 
-test("results: grouping by dose splits the table, statistics and plots, and un-grouping restores them", async ({ page }) => {
+test("results: the Dose view splits the table, statistics and plots, and None restores them", async ({ page }) => {
   const monitor = await open(page);
-  // The cohort demo has a single dose, so the selector is only offered for data that has several.
+  // The cohort demo has a single dose: Dose and Route are still offered as views, and the default is None.
   await runStandard(page, "results");
-  await expect(page.locator("#rs-group option")).toHaveCount(1);
+  expect(await page.locator("#rs-group option").evaluateAll((o) => o.map((x) => x.value))).toEqual(["none", "dose", "route"]);
+  await expect(page.locator("#rs-group")).toHaveValue("none");
 
+  // Several doses: Dose is the documented initial default.
   await uploadMultiDose(page);
   await runStandard(page, "results");
-  await expect(page.locator("#rs-group option")).toHaveCount(2);
-  await expect(page.locator("#rs-params th", { hasText: /^Dose/ })).toHaveCount(0);
-
-  await page.locator("#rs-group").selectOption("dose");
-  await expect(page.locator("#rs-params th", { hasText: /^Dose/ })).toHaveCount(1);
+  await expect(page.locator("#rs-group")).toHaveValue("dose");
+  await expect(page.locator("#rs-params th", { hasText: /^DOSE$/ })).toHaveCount(1);
   const doses = await page.locator("#rs-params tbody tr td:nth-child(2)").allTextContents();
   expect(new Set(doses)).toEqual(new Set(["50", "100", "200"]));
   await healthy(page, monitor, "grouped parameters");
 
-  // Summary: one row per parameter and dose, with per-group n and dose-ordered means.
+  // Summary: the package's summary(fit, by = DOSE), one row per parameter and dose.
   await page.locator("#rs-tab-summary").click();
   const cmaxRows = page.locator("#rs-summary tbody tr", { hasText: "Cmax" });
   await expect(cmaxRows).toHaveCount(3);
   expect(await cmaxRows.locator("td:nth-child(2)").allTextContents()).toEqual(["50", "100", "200"]);
-  const means = (await cmaxRows.locator("td:nth-child(4)").allTextContents()).map(Number);
+  // Profiles, n, not available, mean: dose-ordered means.
+  const means = (await cmaxRows.locator("td:nth-child(6)").allTextContents()).map(Number);
   expect(means[0]).toBeLessThan(means[1]);
   expect(means[1]).toBeLessThan(means[2]);
   const halfRows = page.locator("#rs-summary tbody tr", { hasText: "t½" });
-  expect(await halfRows.locator("td:nth-child(3)").allTextContents()).toEqual(["4", "4", "2"]);
+  expect(await halfRows.locator("td:nth-child(4)").allTextContents()).toEqual(["4", "4", "2"]);
   await healthy(page, monitor, "grouped summary");
 
   // Plots: one colour per dose in the overlay, one box per dose.
@@ -711,8 +718,8 @@ test("results: grouping by dose splits the table, statistics and plots, and un-g
   await page.locator("#rs-tab-boxplots").click();
   await healthy(page, monitor, "grouped boxplots");
 
-  // Back to ungrouped: everything returns to one row per parameter.
-  await page.locator("#rs-group").selectOption("");
+  // Back to None: everything returns to one row per parameter.
+  await page.locator("#rs-group").selectOption("none");
   await page.locator("#rs-tab-summary").click();
   await expect(page.locator("#rs-summary tbody tr", { hasText: "Cmax" })).toHaveCount(1);
   await healthy(page, monitor, "ungrouped again");
@@ -1257,79 +1264,186 @@ test("help: the drawer explains the current view, follows navigation, and stays 
   await healthy(page, monitor, "help closed");
 });
 
-// ---- Grouping columns (opnca-r#21) -------------------------------------------
+// ---- Grouping views (opnca-r#21, opnca-r#37) ---------------------------------
 
 const GROUPED_CSV = require("fs").readFileSync(require("path").join(__dirname, "..", "..", "..", "inst", "extdata", "grouped_sample.csv"), "utf8");
 
-async function tickGroup(page, col) {
-  await page.locator('#group-by-options input[data-group-col="' + col + '"]').check();
+async function addExtra(page, col) {
+  await page.locator("#group-extra-search").fill(col);
+  await page.locator('#group-extra-list li[data-col="' + col + '"]').click();
   await settle(page);
 }
 
-test("grouping columns: several columns flow through checks, table, summary, plots, code and exports", async ({ page }) => {
+async function addCombination(page, label, cols) {
+  for (const col of cols) {
+    await page.locator("#group-combo-pick").selectOption(col);
+    await page.locator("#group-combo-add-column").click();
+  }
+  await page.locator("#group-combo-label").fill(label);
+  await page.locator("#group-combo-add").click();
+  await settle(page);
+}
+
+const viewValues = (page) => page.locator("#rs-group option").evaluateAll((o) => o.map((x) => x.value));
+const calculateCalls = (page) => page.evaluate(() => performance.getEntriesByType("resource").filter((e) => e.name.indexOf("/api/v1/analysis/calculate") !== -1).length);
+
+test("grouping views: extra columns, Dose and Route stay independent and combinations are opt-in", async ({ page }) => {
   const monitor = await open(page);
   await nav(page, "data");
   await upload(page, "grouped.csv", GROUPED_CSV);
   await expect(page.locator("#dataset-label")).toContainText("108 rows");
   await settle(page);
-  // Identity, time and concentration are not offered; ticking order is the grouping order.
-  await expect(page.locator('#group-by-options input[data-group-col="USUBJID"]')).toHaveCount(0);
-  await tickGroup(page, "COHORT");
-  await tickGroup(page, "ARM");
-  await tickGroup(page, "DOSE");
-  await expect(page.locator("#group-by-order")).toContainText("COHORT × ARM × DOSE");
-  await healthy(page, monitor, "grouping chosen");
 
-  // The generated call carries group_by and ends with summary(fit).
+  // Role columns (id, time, concentration, dose, route) are not offered as additional columns.
+  await page.locator("#group-extra-search").focus();
+  const offered = await page.locator("#group-extra-list li[data-col]").evaluateAll((li) => li.map((x) => x.getAttribute("data-col")));
+  expect(offered.sort()).toEqual(["ARM", "COHORT"]);
+  // Nothing is chosen yet: only None, Dose and Route.
+  await expect(page.locator("#group-preview")).toContainText("Available: Dose, Route; default: Dose.");
+
+  await addExtra(page, "ARM");
+  await addExtra(page, "COHORT");
+  await expect(page.locator('#group-extra-chips [data-group-chip="ARM"]')).toBeVisible();
+  // Selecting columns declares independent views, never ARM x COHORT or ARM x DOSE.
+  await expect(page.locator("#group-preview")).toContainText("Available: Dose, Route, ARM, COHORT; default: Dose.");
+  await expect(page.locator("#group-views-list li")).toHaveCount(5);
+
+  // A single column or an empty list is not a combination; a defined one is added once.
+  await page.locator("#group-combo-pick").selectOption("ARM");
+  await page.locator("#group-combo-add-column").click();
+  await expect(page.locator("#group-combo-add")).toBeDisabled();
+  await page.locator("#group-combo-pick").selectOption("DOSE");
+  await page.locator("#group-combo-add-column").click();
+  await page.locator("#group-combo-label").fill("ARM x DOSE");
+  await page.locator("#group-combo-add").click();
+  await addCombination(page, "COHORT x ROUTE", ["COHORT", "ROUTE"]);
+  await addCombination(page, "again", ["ARM", "DOSE"]);
+  await expect(page.locator("#group-combo-error")).toContainText("already defined");
+  // Remove the pending duplicate columns.
+  await page.locator("#group-combo-chips button").first().click();
+  await page.locator("#group-combo-chips button").first().click();
+  await expect(page.locator("#group-preview")).toContainText("Available: Dose, Route, ARM, COHORT, ARM x DOSE, COHORT x ROUTE; default: Dose.");
+  await page.locator("#group-default").selectOption({ label: "ARM x DOSE" });
+  await expect(page.locator("#group-preview")).toContainText("default: ARM x DOSE.");
+  await healthy(page, monitor, "views declared");
+
+  // The generated call groups once by the union and summarises each view.
   await nav(page, "codegen");
-  await expect(page.locator("#an-group-by")).toContainText("COHORT × ARM × DOSE");
-  await expect(page.locator("#codegen-output")).toContainText('group_by = c("COHORT", "ARM", "DOSE")');
-  await expect(page.locator("#codegen-output")).toContainText("summary(fit)");
+  await expect(page.locator("#codegen-output")).toContainText('group_by = c("DOSE", "ROUTE", "ARM", "COHORT")');
+  await expect(page.locator("#codegen-output")).toContainText('summary(fit, by = c("ARM", "DOSE"))');
+  await expect(page.locator("#codegen-output")).toContainText('"COHORT x ROUTE" = summary(fit, by = c("COHORT", "ROUTE"))');
   await runStandard(page, "results");
+  const calls = await calculateCalls(page);
 
-  // Parameter table: one column per grouping column; the full tuple is preselected.
-  await expect(page.locator("#rs-group")).toHaveValue("tuple");
-  for (const col of ["COHORT", "ARM", "DOSE"]) {
+  // The Results selector lists every view and honours the default.
+  expect(await viewValues(page)).toEqual(["none", "dose", "route", "col:ARM", "col:COHORT", "combo:ARM+DOSE", "combo:COHORT+ROUTE"]);
+  await expect(page.locator("#rs-group")).toHaveValue("combo:ARM+DOSE");
+  for (const col of ["ARM", "DOSE"]) {
     await expect(page.locator("#rs-params th", { hasText: new RegExp("^" + col + "$") })).toHaveCount(1);
   }
-  const s07 = page.locator("#rs-params tbody tr", { hasText: "S07" });
-  expect((await s07.locator("td").allTextContents()).slice(1, 4)).toEqual(["2", "A", "20"]);
-  await healthy(page, monitor, "grouped parameter table");
+  await healthy(page, monitor, "default combination");
 
-  // Summary: the package's grouped summary, six groups with profile counts 3,3,2,1,2,1.
+  // Dose is still its own view, and ARM does not mean ARM x DOSE.
+  await page.locator("#rs-group").selectOption("dose");
   await page.locator("#rs-tab-summary").click();
   const cmax = page.locator("#rs-summary tbody tr", { hasText: "Cmax" });
-  await expect(cmax).toHaveCount(6);
-  expect(await cmax.locator("td:nth-child(5)").allTextContents()).toEqual(["3", "3", "2", "1", "2", "1"]);
-  await healthy(page, monitor, "grouped summary");
+  expect(await cmax.locator("td:nth-child(2)").allTextContents()).toEqual(["10", "20", "40"]);
+  await page.locator("#rs-group").selectOption("col:ARM");
+  await expect(page.locator("#rs-summary th", { hasText: /^DOSE$/ })).toHaveCount(0);
+  expect(await cmax.locator("td:nth-child(2)").allTextContents()).toEqual(["A", "B"]);
+  await page.locator("#rs-group").selectOption("combo:ARM+DOSE");
+  const profiles = await cmax.locator("td:nth-child(5)").allTextContents();
+  expect(profiles.length).toBeGreaterThan(4);
+  await page.locator("#rs-group").selectOption("none");
+  await expect(cmax).toHaveCount(1);
 
-  // Plots: one legend entry per group.
+  // Switching views never ran the analysis again and never marked it out of date.
+  expect(await calculateCalls(page)).toBe(calls);
+  await expect(page.locator("#rs-notes .banner-warn", { hasText: "out of date" })).toHaveCount(0);
+  await healthy(page, monitor, "views switched");
+
+  // Plots and boxplots follow the selected view.
+  await page.locator("#rs-group").selectOption("col:COHORT");
   await page.locator("#rs-tab-profiles").click();
   await page.locator('[data-plot="mean"]').click();
-  await expect(page.locator("#rs-profile-chart .legend .traces")).toHaveCount(6);
-  await healthy(page, monitor, "grouped mean plot");
-  await expect(page.locator("#rs-code")).toContainText("summary(fit)");
+  await expect(page.locator("#rs-profile-chart .legend .traces")).toHaveCount(2);
+  await page.locator("#rs-tab-boxplots").click();
+  await healthy(page, monitor, "grouped boxplots");
+  await expect(page.locator("#rs-code")).toContainText('summary(fit, by = "COHORT")');
 
-  // Exports keep the grouping columns, and the record lists them.
+  // Exports: every table keeps all labels; the summary names its view.
   await nav(page, "export");
   const long = await download(page, () => page.locator("#ex-long").click());
-  expect(long.text.split(/\r?\n/)[0]).toBe("profile_id,COHORT,ARM,DOSE,metric,value,unit,status");
+  expect(long.text.split(/\r?\n/)[0]).toBe("profile_id,DOSE,ROUTE,ARM,COHORT,metric,value,unit,status");
   const summary = await download(page, () => page.locator("#ex-summary").click());
-  expect(summary.text.split(/\r?\n/)[0]).toMatch(/^COHORT,ARM,DOSE,metric,estimand,/);
-  await expect(page.locator("#ex-facts")).toContainText("COHORT × ARM × DOSE (6 groups)");
+  expect(summary.name).toMatch(/^opnca-summary-by-cohort-\d+\.csv$/);
+  expect(summary.text.split(/\r?\n/)[0]).toMatch(/^grouping,COHORT,metric,estimand,/);
+  expect(summary.text.split(/\r?\n/)[1]).toMatch(/^COHORT,/);
+  await expect(page.locator("#ex-facts")).toContainText("COHORT (2 groups); calculated by DOSE, ROUTE, ARM, COHORT");
   await healthy(page, monitor, "grouped exports");
 });
 
-test("grouping columns: a value that changes within a profile blocks the analysis", async ({ page }) => {
+test("grouping views: choices persist for the dataset and a legacy tuple becomes one explicit combination", async ({ page }) => {
+  const monitor = await open(page);
+  await nav(page, "data");
+  await upload(page, "grouped.csv", GROUPED_CSV);
+  await expect(page.locator("#dataset-label")).toContainText("108 rows");
+  await settle(page);
+  await addExtra(page, "ARM");
+  // A redraw of the builder (as when the data checks return) keeps the column chosen in the list.
+  await page.locator("#group-combo-pick").selectOption("ARM");
+  await page.locator("#group-default").selectOption({ label: "None" });
+  await expect(page.locator("#group-combo-pick")).toHaveValue("ARM");
+  await addCombination(page, "ARM x DOSE", ["ARM", "DOSE"]);
+  await page.locator("#group-default").selectOption({ label: "ARM x DOSE" });
+  const key = await page.evaluate(() => window.opncaMappingStorageKey());
+  const saved = await page.evaluate((k) => JSON.parse(window.localStorage.getItem(k)), key);
+  expect(saved.grouping).toEqual({ v: 1, columns: ["ARM"], combinations: [{ label: "ARM x DOSE", columns: ["ARM", "DOSE"] }], default_view: "combo:ARM+DOSE" });
+
+  await page.reload();
+  await expect(page.locator("#preview-card")).toBeVisible();
+  await settle(page);
+  await expect(page.locator("#group-preview")).toContainText("Available: Dose, Route, ARM, ARM x DOSE; default: ARM x DOSE.");
+
+  // An older saved mapping held one full tuple: it opens as extras plus one explicit combination.
+  await page.evaluate(([k, m]) => { window.localStorage.setItem(k, JSON.stringify(m)); }, [key, { id: "USUBJID", time: "ACTUAL_TIME", concentration: "CONC", dose: "DOSE", route: "ROUTE", group_by: ["COHORT", "ARM", "DOSE"] }]);
+  await page.reload();
+  await expect(page.locator("#preview-card")).toBeVisible();
+  await settle(page);
+  await expect(page.locator("#group-notices")).toContainText("were converted");
+  await expect(page.locator("#group-preview")).toContainText("COHORT × ARM × DOSE; default: COHORT × ARM × DOSE.");
+  await expect(page.locator('#group-extra-chips [data-group-chip="DOSE"]')).toHaveCount(0);
+
+  // Mapping a column to a role removes it from the extras, with an explanation.
+  await page.locator('#mapping-form select[data-mapping-role="excluded"]').selectOption("COHORT");
+  await expect(page.locator("#group-notices")).toContainText("COHORT is now mapped to an analysis role");
+  await healthy(page, monitor, "legacy migrated");
+});
+
+test("grouping views: a value that changes within a profile blocks the analysis, and a varying Dose disables only its views", async ({ page }) => {
   const monitor = await open(page);
   await nav(page, "data");
   const lines = GROUPED_CSV.split("\n");
   lines[2] = lines[2].replace(/,A$/, ",B"); // S01's second row
   await upload(page, "grouped-bad.csv", lines.join("\n"));
   await settle(page);
-  await tickGroup(page, "ARM");
+  await addExtra(page, "ARM");
   await expect(page.locator("#qc-list")).toContainText("Grouping column 'ARM' changes within 1 profile(s): S01");
   await nav(page, "codegen");
   await expect(page.locator("#codegen-preview")).toBeDisabled();
   await healthy(page, monitor, "inconsistent grouping blocked");
+
+  // A Dose that changes within a profile makes the Dose view unavailable; the analysis still runs.
+  await nav(page, "data");
+  const doseLines = GROUPED_CSV.split("\n");
+  doseLines[2] = doseLines[2].replace(/,10,/, ",99,"); // S01's second row
+  await upload(page, "grouped-dose.csv", doseLines.join("\n"));
+  await settle(page);
+  await expect(page.locator('#group-views-list li[data-view="dose"]')).toHaveAttribute("data-status", "disabled");
+  await expect(page.locator('#group-views-list li[data-view="dose"]')).toContainText("changes within 1 profile(s)");
+  await expect(page.locator("#group-preview")).toContainText("default: None.");
+  await runStandard(page, "results");
+  await expect(page.locator('#rs-group option[value="dose"]')).toHaveAttribute("disabled", "");
+  await expect(page.locator("#rs-group-note")).toContainText("changes within");
+  await healthy(page, monitor, "dose view unavailable");
 });

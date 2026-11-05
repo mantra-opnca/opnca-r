@@ -115,7 +115,7 @@ test("the ascending-dose and multiple-dose demos are offered and analyse", async
   await loadDemo(page, "ascending_dose_sample.csv");
   await runAnalysis(page);
   await nav(page, "results");
-  await expect(page.locator("#rs-group option")).toHaveCount(2);
+  await expect(page.locator("#rs-group option")).toHaveCount(3);
   await page.locator("#rs-group").selectOption("dose");
   const doses = await page.locator("#rs-params tbody tr td:nth-child(2)").allTextContents();
   expect(new Set(doses)).toEqual(new Set(["10", "25", "50", "100", "200"]));

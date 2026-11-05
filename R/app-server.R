@@ -338,8 +338,10 @@
 
   col_args <- .opnca_app_merge_args(.opnca_app_calculate_column_defaults(), body)
   excluded_col <- body$excluded
-  group_by <- .opnca_app_group_by(body$group_by)
-  missing_cols <- .opnca_app_missing_columns(data, c(unlist(col_args, use.names = FALSE), excluded_col, group_by))
+  # A body without `grouping` is the older single-tuple request (`group_by`); either way
+  # the plan below decides the columns opnca() groups by and the views to summarise.
+  legacy_group_by <- if (is.null(body$grouping)) .opnca_app_group_by(body$group_by) else character(0)
+  missing_cols <- .opnca_app_missing_columns(data, c(unlist(col_args, use.names = FALSE), excluded_col, legacy_group_by))
   if (length(missing_cols) > 0) {
     stop(paste0("Column(s) not found in the loaded dataset: ", paste(missing_cols, collapse = ", ")), call. = FALSE)
   }
@@ -354,6 +356,8 @@
   blq_method <- body$blq_method %||% "conventional"
   tau <- .opnca_app_tau_arg(data, body)
   observation <- .opnca_app_observation_args(data, body)
+  plan <- .opnca_app_grouping_plan(data, body, col_args)
+  group_by <- plan$union
 
   fit <- do.call(opnca, c(
     list(
@@ -373,10 +377,18 @@
   # core columns, matching the CLI's own established display convention for
   # a quick-look table (docs/guide/01_getting_started.md).
   results <- as.data.frame(fit)[, c("profile_id", group_by, "metric", "estimand", "value", "unit", "status")]
+  # One fit, one summary per usable view (`summary(fit, by = )`); switching views in the
+  # app never calls opnca() again.
+  by_view <- .opnca_app_grouping_summaries(fit, plan)
+  plan$views <- by_view$views
   list(
     results = results,
-    summary = as.data.frame(structure(summary(fit), class = "data.frame")),
+    # The default view's rows (for a legacy request, the full-tuple summary as before).
+    summary = by_view$summaries[[plan$default]],
     group_by = group_by,
+    plan = plan,
+    summaries = by_view$summaries,
+    profile_groups = by_view$profile_groups,
     fit = fit,
     metrics = metrics
   )
@@ -615,10 +627,11 @@
 .opnca_app_qc <- function(data, id, time, concentration, dose = NULL, route = NULL, excluded = NULL, group_by = NULL,
                           nominal_time = NULL, infusion_duration = NULL, lloq = NULL, blq = NULL, missing = NULL) {
   findings <- list()
-  add <- function(severity, code, message, profiles = NULL) {
+  add <- function(severity, code, message, profiles = NULL, view = NULL) {
     findings[[length(findings) + 1L]] <<- list(
       severity = severity, code = code, message = message,
-      profiles = if (is.null(profiles)) NULL else utils::head(unique(as.character(profiles)), 20L)
+      profiles = if (is.null(profiles)) NULL else utils::head(unique(as.character(profiles)), 20L),
+      view = view
     )
   }
   not_number <- function(raw, num) {
@@ -698,8 +711,9 @@
     varying <- names(by_id)[vapply(by_id, function(i) length(unique(d_num[i][is.finite(d_num[i])])) > 1L, logical(1))]
     if (length(varying) > 0L) {
       add("warning", "dose_varies", paste0(
-        length(varying), " profile(s) have more than one dose value: ", .opnca_app_qc_ids(varying), "."
-      ), varying)
+        length(varying), " profile(s) have more than one dose value: ", .opnca_app_qc_ids(varying), ". ",
+        "The Dose grouping view is unavailable."
+      ), varying, view = "dose")
     }
   }
   # The route is required (it decides which parameters can be estimated) and is
@@ -721,6 +735,13 @@
       add("error", "route_missing", paste0(
         sum(blank), " profile(s) have no route value. Every profile needs one of: ", accepted, "."
       ), ids[blank])
+    }
+    by_route <- names(by_id)[vapply(by_id, function(i) length(unique(trimws(r[i][!is.na(r[i]) & nzchar(trimws(r[i]))]))) > 1L, logical(1))]
+    if (length(by_route) > 0L) {
+      add("warning", "route_varies", paste0(
+        length(by_route), " profile(s) have more than one route value: ", .opnca_app_qc_ids(by_route), ". ",
+        "opnca reads each profile's route from its earliest row. The Route grouping view is unavailable."
+      ), by_route, view = "route")
     }
     known <- .opnca_route_normalise(unlist(.opnca_route_values(), use.names = FALSE))
     unknown <- first & !blank & !(.opnca_route_normalise(r) %in% known)
@@ -842,6 +863,7 @@
       time_max = if (any(is.finite(t_num))) max(t_num, na.rm = TRUE) else NA_real_,
       n_missing_concentration = sum(is.na(c_num))
     ),
+    grouping = list(eligibility = .opnca_app_grouping_eligibility(data, ids, dose, route, group_by)),
     findings = findings
   )
 }
@@ -1289,6 +1311,12 @@
   }
 
   result <- tryCatch(.opnca_app_run_calculate_full(dataset_env$data, body), error = function(e) e)
+  if (inherits(result, "opnca_grouping_error")) {
+    response$status <- result$status
+    return(.opnca_error_envelope(
+      if (result$status == 400L) "INVALID_GROUPING" else "CALCULATION_FAILED", conditionMessage(result)
+    ))
+  }
   if (inherits(result, "error")) {
     response$status <- if (grepl("^Column\\(s\\) not found", conditionMessage(result))) 400L else 422L
     return(.opnca_error_envelope("CALCULATION_FAILED", conditionMessage(result)))
@@ -1297,12 +1325,18 @@
   # A session that can save runs keeps this result for the save
   # (opnca-r#26); the id lets a save check it is the result on screen.
   config_id <- if (is.null(dataset_env$config$output_dir)) NULL else {
-    .opnca_app_hold_result(dataset_env, body %||% list(), result$fit, result$metrics)
+    .opnca_app_hold_result(dataset_env, body %||% list(), result$fit, result$metrics, result$plan)
   }
   .opnca_ok_envelope(list(
     results = result$results,
     summary = result$summary,
     group_by = I(result$group_by),
+    grouping_schema_version = .opnca_app_grouping_schema_version,
+    views = .opnca_app_grouping_views_json(result$plan),
+    default_view = result$plan$default,
+    default_fallback = result$plan$fallback,
+    summaries = result$summaries,
+    profile_groups = result$profile_groups,
     config_id = config_id
   ))
 }

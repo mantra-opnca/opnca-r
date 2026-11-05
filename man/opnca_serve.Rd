@@ -37,7 +37,12 @@ copied into the analysis record.}
 JSON file holding one object, with the app's role names: \code{id}, \code{time},
 \code{concentration}, \code{dose}, \code{route}, \code{excluded}, \code{nominal_time},
 \code{infusion_duration}, \code{lloq}, \code{blq}, \code{missing} (each one column name),
-\code{group_by} (column names), \code{tau} (a positive number or a column name) and
+\code{group_by} (column names; opens as extra grouping columns plus one explicit
+combination of them all, the default view), \code{grouping} (a list with
+\code{columns}, the additional grouping columns; \code{combinations}, each a \code{label}
+and two or more \code{columns}; and \code{default_view}: \code{"none"}, \code{"dose"},
+\code{"route"}, an additional column or a combination label; set it instead of
+\code{group_by}), \code{tau} (a positive number or a column name) and
 \code{blq_predose}, \code{blq_postdose}, \code{blq_terminal} (as in \code{\link[=opnca]{opnca()}}). Every
 column must exist in the data. The Data view opens with this mapping, and
 it takes priority over a mapping remembered in the browser and over the

@@ -30,14 +30,30 @@ and an [article for every module](https://mantra-opnca.github.io/opnca-r/article
 
 ## Installation
 
+Each [release](https://github.com/mantra-opnca/opnca-r/releases) carries prebuilt binaries for macOS
+(Apple silicon and Intel) and Windows, which need no Rust toolchain:
+
 ```r
-# install.packages("remotes")
-remotes::install_github("mantra-opnca/opnca-r")
+install.packages("R6")
+install.packages("opnca_<version>_R<minor>_<platform>.tgz", repos = NULL)  # .zip on Windows
 library(opnca)
 ```
 
-Building from source needs a Rust toolchain (`cargo` and `rustc`, see
-<https://rustup.rs/>).
+Pick the file that matches your platform and R minor (`R.version$minor`), and check it against
+`SHA256SUMS`. For a machine without a binary, or without network access, the release also has
+`opnca_<version>-vendored.tar.gz`: a source package that carries its Rust dependencies and installs offline
+(`R CMD INSTALL opnca_<version>-vendored.tar.gz`; it still needs a Rust toolchain). From source, with network
+access:
+
+```r
+# install.packages("remotes")
+remotes::install_github("mantra-opnca/opnca-r")
+```
+
+Building from source needs a Rust toolchain (`cargo` and `rustc`, see <https://rustup.rs/>); on Windows
+that means Rtools and the `x86_64-pc-windows-gnu` target. The
+[installation article](https://mantra-opnca.github.io/opnca-r/articles/install.html) covers each route,
+the supported R versions and platforms, and the checksum manifest.
 
 ## A first analysis
 

@@ -19,6 +19,20 @@
 # there's no need for an SSH deploy key to push past a ruleset - the default
 # GITHUB_TOKEN with `contents: write` can push directly, matching the parent
 # opnca monorepo's own (simpler) release.yml on this same account.
+#
+# Stages (a failure in any build or verify stage means nothing is published,
+# neither for a new release nor for a same-version refresh):
+#   prepare   sync metadata, build opnca_<ver>.tar.gz and
+#             opnca_<ver>-vendored.tar.gz (tools/build_release_packages.sh)
+#   binaries  R CMD INSTALL --build from the vendored tarball on macOS arm64,
+#             macOS x86_64 and Windows x86_64 (mantra-opnca/opnca-r#28)
+#   verify    smoke-test each binary with no Rust on PATH; install the
+#             vendored tarball offline from an empty Cargo home (#23)
+#   publish   SHA256SUMS + manifest.json over every asset, then create/refresh
+#             the release with all of them
+# `build_assets` lets a dry run exercise the build and verify stages without
+# publishing.
+
 on:
   push:
     branches: [main]
@@ -28,6 +42,10 @@ on:
         description: "Preview version detection/changelog without writing, tagging, or publishing anything"
         type: boolean
         default: true
+      build_assets:
+        description: "With dry_run: still build and verify the source and binary packages (never published)"
+        type: boolean
+        default: false
 
 name: release.yaml
 
@@ -39,12 +57,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  prepare:
     runs-on: blacksmith-4vcpu-ubuntu-2404
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
+    outputs:
+      action: ${{ steps.sync.outputs.action }}
+      version: ${{ steps.sync.outputs.version }}
+      tag: ${{ steps.sync.outputs.tag }}
+      tarball: ${{ steps.sync.outputs.tarball }}
+      vendored_tarball: ${{ steps.sync.outputs.vendored_tarball }}
+      sha: ${{ steps.head.outputs.sha }}
+      build: ${{ steps.plan.outputs.build }}
+      publish: ${{ steps.plan.outputs.publish }}
     steps:
       - uses: useblacksmith/checkout@v1
         with:
@@ -81,6 +108,10 @@ jobs:
           git commit -am "chore: sync release metadata for ${{ steps.sync.outputs.version }}"
           git push origin HEAD:main
 
+      - name: Record the release commit
+        id: head
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Check whether this commit is already released
         id: check
         if: env.DRY_RUN != 'true'
@@ -93,23 +124,300 @@ jobs:
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build package tarball
-        if: env.DRY_RUN != 'true' && steps.check.outputs.skip != 'true'
-        run: R CMD build . --compact-vignettes=gs+qpdf
+      - name: Decide what to build and publish
+        id: plan
+        run: |
+          build=false; publish=false
+          if [ "$DRY_RUN" != "true" ] && [ "${{ steps.check.outputs.skip }}" != "true" ]; then
+            build=true; publish=true
+          elif [ "$DRY_RUN" = "true" ] && [ "${{ inputs.build_assets }}" = "true" ]; then
+            build=true
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+      # Both source packages come from separate clean copies of the tracked
+      # tree (so the vendored archive cannot leak into the normal package) and
+      # are checked before anything else runs; see tools/build_release_packages.sh.
+      - name: Build source packages (normal and vendored)
+        if: steps.plan.outputs.build == 'true'
+        run: tools/build_release_packages.sh dist
+
+      - name: Check the packages carry the version being released
+        if: steps.plan.outputs.build == 'true'
+        run: |
+          test -f "dist/${{ steps.sync.outputs.tarball }}"
+          test -f "dist/${{ steps.sync.outputs.vendored_tarball }}"
+
+      - name: Keep the changelog with the packages
+        if: steps.plan.outputs.build == 'true' && env.DRY_RUN != 'true'
+        run: cp changelog.md dist/changelog.md
+
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.build == 'true'
+        with:
+          name: source-packages
+          path: dist/*
+          if-no-files-found: error
+
+  binaries:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    name: binary (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      # One asset per R minor and architecture. Supported matrix: the current R
+      # release minor (documented in vignettes/articles/install.Rmd). Add the
+      # previous minor here when a consumer needs it.
+      matrix:
+        include:
+          - {name: macos-arm64,     os: blacksmith-6vcpu-macos-15, platform: macos,   arch: arm64,  ext: tgz, target: aarch64-apple-darwin,    cc: cc}
+          # blacksmith's macOS runners are arm64; Intel needs a GitHub-hosted runner
+          - {name: macos-x86_64,    os: macos-15-intel,            platform: macos,   arch: x86_64, ext: tgz, target: x86_64-apple-darwin,     cc: cc}
+          # R for Windows links with Rtools' MinGW, so the crate builds for the GNU target
+          - {name: windows-x86_64,  os: blacksmith-4vcpu-windows-2025, platform: windows, arch: x86_64, ext: zip, target: x86_64-pc-windows-gnu, cc: gcc}
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+
+      - name: Install R dependencies of the package
+        run: Rscript -e 'install.packages("R6")'
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: source-packages
+          path: src-pkgs
+
+      # Built from the vendored tarball on purpose: it makes the binary build
+      # offline and locked, which also exercises the fallback source install.
+      - name: Build the binary package
+        shell: bash
+        run: |
+          set -euo pipefail
+          native() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
+
+          VER="${{ needs.prepare.outputs.version }}"
+          SRC="$(native "$PWD/src-pkgs/${{ needs.prepare.outputs.vendored_tarball }}")"
+          # shellcheck disable=SC2016  # R code, deliberately not expanded by the shell
+          RMINOR="$(Rscript -e 'cat(R.version$major, sub("\\..*", "", R.version$minor), sep = ".")')"
+          BASE="opnca_${VER}_R${RMINOR}_${{ matrix.name }}"
+          ASSET="${BASE}.${{ matrix.ext }}"
+          mkdir -p out logs lib
+
+          { rustc -vV; cargo -V; } > logs/toolchain.txt
+
+          (cd out && R CMD INSTALL --build --library="$(native "$PWD/../lib")" "$SRC") 2>&1 | tee logs/install.log
+
+          built="$(ls out/opnca_*.${{ matrix.ext }})"
+          test "$(echo "$built" | wc -l)" -eq 1
+          mv "$built" "out/${ASSET}"
+
+          # the build must have been locked and offline, and fetched nothing
+          grep -q -- '--locked --offline' logs/install.log
+          if grep -Eq 'Updating crates.io index|Downloading crates|Downloaded ' logs/install.log; then
+            echo "the vendored build touched the network" >&2; exit 1
+          fi
+
+          LOCKSHA="$(tar -xzOf "$SRC" opnca/src/rust/Cargo.lock > logs/Cargo.lock && Rscript -e 'cat(unname(tools::sha256sum("logs/Cargo.lock")))')"
+          {
+            echo "asset: ${ASSET}"
+            echo "package: opnca"
+            echo "version: ${VER}"
+            echo "platform: ${{ matrix.platform }}"
+            echo "arch: ${{ matrix.arch }}"
+            echo "r_minor: ${RMINOR}"
+            echo "r_version: $(Rscript -e 'cat(as.character(getRversion()))')"
+            echo "rustc: $(rustc --version)"
+            echo "cargo: $(cargo --version)"
+            echo "target: ${{ matrix.target }}"
+            echo "linker: $(${{ matrix.cc }} --version 2>&1 | head -n1)"
+            echo "cargo_lock_sha256: ${LOCKSHA}"
+            echo "source_commit: ${{ needs.prepare.outputs.sha }}"
+            echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "built_from: ${{ needs.prepare.outputs.vendored_tarball }}"
+            echo
+            echo "rustc -vV:"
+            rustc -vV | sed 's/^/  /'
+          } > "out/${BASE}_BUILD-INFO.txt"
+          cat "out/${BASE}_BUILD-INFO.txt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.name }}
+          path: out/*
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-${{ matrix.name }}
+          path: logs/*
+          if-no-files-found: error
+
+  verify-binaries:
+    needs: [prepare, binaries]
+    name: verify binary (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - {name: macos-arm64,    os: blacksmith-6vcpu-macos-15}
+          - {name: macos-x86_64,   os: macos-15-intel}
+          - {name: windows-x86_64, os: blacksmith-4vcpu-windows-2025}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+          # no Rtools compiler on PATH for this job
+          windows-path-include-mingw: false
+
+      - name: Install R dependencies of the package
+        run: Rscript -e 'install.packages("R6")'
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: binary-${{ matrix.name }}
+          path: asset
+
+      # Install the binary the way a user without a toolchain does. Every PATH
+      # entry that holds Cargo/rustc (and, on Windows, a MinGW gcc) is removed;
+      # the smoke test also refuses to run if either compiler is still found.
+      # (Apple's command line tools cannot be removed from a hosted macOS
+      # runner; a binary install never invokes them, and the install log is
+      # checked for any Cargo/rustc invocation.)
+      - name: Smoke-test the binary without a toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          native() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
+          RSCRIPT="$(command -v Rscript)"
+          ASSET="$(find asset -maxdepth 1 \( -name 'opnca_*.tgz' -o -name 'opnca_*.zip' \) | head -n1)"
+          test -n "$ASSET"
+
+          clean=""
+          IFS=':' read -ra dirs <<< "$PATH"
+          for d in "${dirs[@]}"; do
+            if [ -e "$d/cargo" ] || [ -e "$d/cargo.exe" ] || [ -e "$d/rustc" ] || [ -e "$d/rustc.exe" ]                || [ -e "$d/gcc.exe" ] || [ -e "$d/g++.exe" ]; then
+              echo "dropping from PATH: $d"
+            else
+              clean="${clean:+$clean:}$d"
+            fi
+          done
+
+          CARGO_HOME="$(mktemp -d)"
+          export CARGO_HOME
+          PATH="$clean" "$RSCRIPT" .github/scripts/smoke-test-binary.R \
+            "$(native "$PWD/$ASSET")" "$(native "$RUNNER_TEMP/smoke-lib")" 2>&1 | tee smoke.log
+
+          if grep -Eiq 'cargo |rustc ' smoke.log; then
+            echo "the binary install invoked Cargo or rustc" >&2; exit 1
+          fi
+
+  verify-vendored-offline:
+    needs: prepare
+    name: verify vendored install (offline)
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      - name: Install R dependencies of the package
+        run: Rscript -e 'install.packages("R6")'
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: source-packages
+          path: src-pkgs
+
+      - name: Install the vendored tarball with the network cut
+        env:
+          LOGS_DIR: ${{ github.workspace }}/offline-logs
+        run: .github/scripts/test-vendored-offline.sh "src-pkgs/${{ needs.prepare.outputs.vendored_tarball }}"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: offline-install-logs
+          path: offline-logs/*
+          if-no-files-found: ignore
+
+  publish:
+    needs: [prepare, binaries, verify-binaries, verify-vendored-offline]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: source-packages
+          path: assets
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: binary-*
+          merge-multiple: true
+          path: assets
+
+      - name: Write and verify SHA256SUMS and manifest.json
+        run: |
+          mv assets/changelog.md changelog.md
+          Rscript .github/scripts/make-manifest.R assets
+          (cd assets && sha256sum -c SHA256SUMS)
+          ls -l assets
 
       - name: Create release
-        if: env.DRY_RUN != 'true' && steps.check.outputs.skip != 'true' && steps.sync.outputs.action == 'new'
+        if: needs.prepare.outputs.action == 'new'
         run: |
-          gh release create "${{ steps.sync.outputs.tag }}" \
-            "${{ steps.sync.outputs.tarball }}" \
-            --target "$(git rev-parse HEAD)" \
-            --title "${{ steps.sync.outputs.tag }}" \
+          gh release create "${{ needs.prepare.outputs.tag }}" assets/* \
+            --target "${{ needs.prepare.outputs.sha }}" \
+            --title "${{ needs.prepare.outputs.tag }}" \
             --notes-file changelog.md
 
       - name: Refresh existing release
-        if: env.DRY_RUN != 'true' && steps.check.outputs.skip != 'true' && steps.sync.outputs.action == 'refresh'
+        if: needs.prepare.outputs.action == 'refresh'
         run: |
-          git tag -f "${{ steps.sync.outputs.tag }}" "$(git rev-parse HEAD)"
-          git push origin "${{ steps.sync.outputs.tag }}" --force
-          gh release edit "${{ steps.sync.outputs.tag }}" --notes-file changelog.md
-          gh release upload "${{ steps.sync.outputs.tag }}" "${{ steps.sync.outputs.tarball }}" --clobber
+          tag="${{ needs.prepare.outputs.tag }}"
+          git tag -f "$tag" "${{ needs.prepare.outputs.sha }}"
+          git push origin "$tag" --force
+          gh release edit "$tag" --notes-file changelog.md
+          gh release upload "$tag" assets/* --clobber
+          # drop assets from an earlier build that are not part of this set
+          for name in $(gh release view "$tag" --json assets --jq '.assets[].name'); do
+            [ -e "assets/$name" ] || gh release delete-asset "$tag" "$name" --yes
+          done

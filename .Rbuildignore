@@ -16,3 +16,6 @@
 ^LICENSE$
 ^data-raw$
 ^\.githooks$
+^dist$
+^src/vendor$
+^tools/build_release_packages\.sh$

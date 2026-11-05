@@ -21,7 +21,14 @@
 # alike (the script carries this function's source), so a replay produces the
 # same files. Observed-only values; the wide table has one row per profile
 # and one column per metric, named with its unit.
-.opnca_app_export_tables <- function(fit, metrics = character(), group_by = character()) {
+#
+# `views` (opnca-r#37) is a list of list(label, slug, columns): the grouping views the
+# run declared. Each gets its own `summary(fit, by = columns)` with a leading `grouping`
+# column naming the view, and a missing group value is the explicit "(missing)" group.
+# `summary` is the `selected` view's table (the first one when it is NULL); without views
+# it is the full-combination summary(fit), as before.
+.opnca_app_export_tables <- function(fit, metrics = character(), group_by = character(),
+                                     views = NULL, selected = NULL) {
   res <- as.data.frame(fit)
   res <- res[res$estimand == "observed_only", , drop = FALSE]
   key_cols <- c("profile_id", group_by)
@@ -37,9 +44,25 @@
     wide[[name]] <- rows$value[match(profiles, rows$profile_id)]
   }
   rownames(wide) <- NULL
-  groups <- summary(fit)
-  class(groups) <- "data.frame"
-  list(wide = wide, long = long, summary = groups)
+  if (length(views) == 0L) {
+    groups <- summary(fit)
+    class(groups) <- "data.frame"
+    return(list(wide = wide, long = long, summary = groups))
+  }
+  summaries <- list()
+  for (v in views) {
+    by <- as.character(unlist(v$columns))
+    s <- summary(fit, by = by)
+    class(s) <- "data.frame"
+    for (col in by) {
+      x <- as.character(s[[col]])
+      x[is.na(x) | !nzchar(trimws(x))] <- "(missing)"
+      s[[col]] <- x
+    }
+    summaries[[v$slug]] <- cbind(grouping = v$label, s, stringsAsFactors = FALSE)
+  }
+  chosen <- if (!is.null(selected) && selected %in% names(summaries)) selected else names(summaries)[[1L]]
+  list(wide = wide, long = long, summary = summaries[[chosen]], summaries = summaries)
 }
 
 .opnca_app_export_csv_text <- function(df) {
@@ -66,7 +89,7 @@
 # The opnca() call for a held calculate request. It mirrors the Analyze
 # view's code (inst/www/codegen.js), argument for argument, so the saved
 # script and the code the user saw agree.
-.opnca_app_render_call <- function(config, data_name = "df", has_exclusions = FALSE) {
+.opnca_app_render_call <- function(config, data_name = "df", has_exclusions = FALSE, group_by = NULL) {
   arg <- function(name, value) paste0(name, " = ", value)
   lines <- data_name
   for (role in c("id", "time", "concentration", "dose", "route")) {
@@ -98,7 +121,8 @@
   metrics <- as.character(unlist(config[["metrics"]]))
   if (length(metrics) == 0L) metrics <- .opnca_app_calculate_default_metrics()
   lines <- c(lines, arg("metrics", .opnca_app_r_strings(metrics)))
-  group_by <- .opnca_app_group_by(config[["group_by"]])
+  # The union of columns every declared view needs (one opnca() call), else the legacy list.
+  if (is.null(group_by)) group_by <- .opnca_app_group_by(config[["group_by"]])
   if (length(group_by)) lines <- c(lines, arg("group_by", .opnca_app_r_strings(group_by)))
   engine <- config[["engine"]] %||% "tensor"
   if (!identical(engine, "tensor")) lines <- c(lines, arg("engine", .opnca_app_r_string(engine)))
@@ -184,10 +208,37 @@
   )
 }
 
-.opnca_app_render_script <- function(held, source, data, saved_at) {
+.opnca_app_render_script <- function(held, source, data, saved_at, selected = NULL) {
   exclusion <- .opnca_app_render_exclusion_code(data, held$config)
-  group_by <- .opnca_app_group_by(held$config[["group_by"]])
+  group_by <- held$plan$union %||% .opnca_app_group_by(held$config[["group_by"]])
+  views <- .opnca_app_export_views(held$plan)
   tables_fn <- paste(deparse(.opnca_app_export_tables), collapse = "\n")
+  view_lines <- if (length(views)) {
+    c(
+      "# The grouping views declared for this run. Each is summary(fit, by = <columns>) on the",
+      "# one fit above; changing the view never recalculates the parameters.",
+      "views <- list(",
+      paste0(
+        "  list(label = ", vapply(views, function(v) .opnca_app_r_string(v$label), ""),
+        ", slug = ", vapply(views, function(v) .opnca_app_r_string(v$slug), ""),
+        ", columns = ", vapply(views, function(v) if (length(v$columns)) .opnca_app_r_strings(v$columns) else "character()", ""),
+        ")", c(rep(",", length(views) - 1L), "")
+      ),
+      ")"
+    )
+  }
+  views_arg <- if (length(views)) {
+    paste0(", views = views, selected = ", .opnca_app_r_string(.opnca_app_selected_slug(held$plan, selected)))
+  } else {
+    ""
+  }
+  summary_lines <- if (length(views)) {
+    c(
+      "for (slug in names(tables$summaries)) {",
+      "  write.csv(tables$summaries[[slug]], file.path(\"replay\", paste0(\"opnca-summary-by-\", slug, \".csv\")), row.names = FALSE, na = \"\")",
+      "}"
+    )
+  }
   c(
     "# opnca analysis script, saved by the app's \"Save to run folder\"",
     paste0("# opnca ", as.character(utils::packageVersion("opnca")), ", saved ", saved_at),
@@ -198,18 +249,43 @@
     .opnca_app_render_load_lines(source),
     if (length(exclusion)) c("", exclusion),
     "",
-    .opnca_app_render_call(held$config, "df", has_exclusions = length(exclusion) > 0L),
+    .opnca_app_render_call(held$config, "df", has_exclusions = length(exclusion) > 0L, group_by = if (!is.null(held$plan)) group_by),
     "",
+    if (length(view_lines)) c(view_lines, ""),
     "# The tables, built exactly as the app saved them in results/. They are",
     "# written to replay/ so a replay never overwrites the saved run.",
     paste0("export_tables <- ", tables_fn),
     paste0("tables <- export_tables(fit, metrics = ", .opnca_app_r_strings(held$metrics), ", group_by = ",
-           if (length(group_by)) .opnca_app_r_strings(group_by) else "character()", ")"),
+           if (length(group_by)) .opnca_app_r_strings(group_by) else "character()", views_arg, ")"),
     "dir.create(\"replay\", showWarnings = FALSE)",
     "write.csv(tables$wide, file.path(\"replay\", \"opnca-parameters-wide.csv\"), row.names = FALSE, na = \"\")",
     "write.csv(tables$long, file.path(\"replay\", \"opnca-parameters-long.csv\"), row.names = FALSE, na = \"\")",
-    "write.csv(tables$summary, file.path(\"replay\", \"opnca-summary.csv\"), row.names = FALSE, na = \"\")"
+    "write.csv(tables$summary, file.path(\"replay\", \"opnca-summary.csv\"), row.names = FALSE, na = \"\")",
+    summary_lines
   )
+}
+
+# The usable grouping views of a held run as export_tables() takes them, or NULL for a
+# legacy single-tuple request (whose file set is unchanged).
+.opnca_app_export_views <- function(plan) {
+  if (is.null(plan) || isTRUE(plan$legacy)) {
+    return(NULL)
+  }
+  ok <- Filter(function(v) identical(v$status, "ok"), plan$views)
+  lapply(ok, function(v) list(label = v$label, slug = v$slug, columns = v$columns))
+}
+
+# The slug of the view a save should call the selected one: the request's `grouping_view`
+# (a declared view id), else the run's default.
+.opnca_app_selected_view <- function(plan, requested = NULL) {
+  ids <- vapply(plan$views, function(v) v$id, "")
+  ok <- vapply(plan$views, function(v) identical(v$status, "ok"), logical(1))
+  id <- if (is.character(requested) && length(requested) == 1L && requested %in% ids[ok]) requested else plan$default
+  plan$views[[match(id, ids)]]
+}
+
+.opnca_app_selected_slug <- function(plan, requested = NULL) {
+  .opnca_app_selected_view(plan, requested)$slug
 }
 
 # ---- The held result --------------------------------------------------------
@@ -217,7 +293,7 @@
 # Called by the calculate route when exporting is enabled: keep what the save
 # needs, and an id the browser echoes back so a save can tell that the result
 # it holds is the one on screen.
-.opnca_app_hold_result <- function(dataset_env, body, fit, metrics) {
+.opnca_app_hold_result <- function(dataset_env, body, fit, metrics, plan = NULL) {
   data_md5 <- .opnca_app_fingerprint(dataset_env$data)$md5
   id_source <- jsonlite::toJSON(
     list(config = body, load_id = dataset_env$load_id %||% 0L, data_md5 = data_md5),
@@ -228,6 +304,7 @@
     config = body,
     fit = fit,
     metrics = metrics,
+    plan = plan,
     load_id = dataset_env$load_id %||% 0L,
     data_md5 = data_md5,
     ran_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
@@ -291,7 +368,7 @@
 
 # ---- Record and artifact index ---------------------------------------------
 
-.opnca_app_export_record <- function(held, dataset_env, config, saved_at, figures, input_sha256) {
+.opnca_app_export_record <- function(held, dataset_env, config, saved_at, figures, input_sha256, selected = NULL) {
   data <- dataset_env$data
   source <- dataset_env$source
   body <- held$config
@@ -300,7 +377,9 @@
     v <- body[[name]]
     if (is.character(v) && length(v) == 1L && nzchar(v)) v else NULL
   }
-  group_by <- .opnca_app_group_by(body[["group_by"]])
+  plan <- held$plan
+  group_by <- plan$union %||% .opnca_app_group_by(body[["group_by"]])
+  chosen <- if (is.null(plan)) NULL else .opnca_app_selected_view(plan, selected)
   counts <- .opnca_app_exclusion_counts(data)
   col <- .opnca_app_exclusion_column_name()
   flagged <- if (is.null(data[[col]])) logical(nrow(data)) else as.logical(data[[col]]) %in% TRUE
@@ -353,12 +432,45 @@
     results = list(
       n_profiles = length(unique(res$profile_id)),
       n_metrics = length(unique(res$metric)),
-      n_groups = if (length(group_by)) nrow(unique(res[, group_by, drop = FALSE])) else NULL,
+      n_groups = if (!is.null(chosen)) chosen$n_groups else if (length(group_by)) nrow(unique(res[, group_by, drop = FALSE])) else NULL,
       plan_hash = unique(res$plan_hash)[1],
       input_hash = unique(res$input_hash)[1]
     ),
+    grouping = .opnca_app_export_grouping_record(plan, chosen),
     script = "analysis.R",
     figures = I(vapply(figures, function(f) paste0("results/figures/", f$name, ".", f$format), ""))
+  )
+}
+
+# The grouping declaration of a run, for the analysis record: the available columns, the
+# explicitly defined combinations, every view with whether the data supported it and the
+# file its summary was written to, and the default and selected views. The union of columns
+# is what opnca() grouped by; it is not a requested combination.
+.opnca_app_export_grouping_record <- function(plan, chosen) {
+  if (is.null(plan)) {
+    return(NULL)
+  }
+  views <- lapply(plan$views, function(v) {
+    out <- list(
+      id = v$id, label = v$label, kind = v$kind, columns = I(v$columns), status = v$status,
+      slug = v$slug
+    )
+    if (!is.null(v$reason)) out$reason <- v$reason
+    if (!is.null(v$n_groups)) out$n_groups <- v$n_groups
+    if (!isTRUE(plan$legacy) && identical(v$status, "ok")) {
+      out$file <- paste0("results/opnca-summary-by-", v$slug, ".csv")
+    }
+    out
+  })
+  combos <- Filter(function(v) v$kind == "combination", plan$views)
+  list(
+    schema_version = .opnca_app_grouping_schema_version,
+    available_columns = I(plan$extras),
+    union = I(plan$union),
+    combinations = lapply(combos, function(v) list(id = v$id, label = v$label, columns = I(v$columns))),
+    views = views,
+    default_view = plan$default,
+    selected_view = chosen$id
   )
 }
 
@@ -490,11 +602,13 @@
   }
 
   saved_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
-  group_by <- .opnca_app_group_by(held$config[["group_by"]])
-  tables <- .opnca_app_export_tables(held$fit, held$metrics, group_by)
+  group_by <- held$plan$union %||% .opnca_app_group_by(held$config[["group_by"]])
+  views <- .opnca_app_export_views(held$plan)
+  selected <- if (is.null(held$plan)) NULL else .opnca_app_selected_view(held$plan, body$grouping_view)
+  tables <- .opnca_app_export_tables(held$fit, held$metrics, group_by, views, selected$slug)
   input_sha256 <- .opnca_app_sha256_file(config$data_path)
-  record <- .opnca_app_export_record(held, dataset_env, config, saved_at, figures, input_sha256)
-  script <- .opnca_app_render_script(held, source, dataset_env$data, saved_at)
+  record <- .opnca_app_export_record(held, dataset_env, config, saved_at, figures, input_sha256, selected$id)
+  script <- .opnca_app_render_script(held, source, dataset_env$data, saved_at, selected$id)
   text <- function(x) charToRaw(enc2utf8(x))
   files <- list(
     "analysis.R" = text(paste0(paste(script, collapse = "\n"), "\n")),
@@ -505,6 +619,9 @@
     "results/opnca-parameters-long.csv" = text(.opnca_app_export_csv_text(tables$long)),
     "results/opnca-summary.csv" = text(.opnca_app_export_csv_text(tables$summary))
   )
+  for (slug in names(tables$summaries)) {
+    files[[paste0("results/opnca-summary-by-", slug, ".csv")]] <- text(.opnca_app_export_csv_text(tables$summaries[[slug]]))
+  }
   for (f in figures) {
     files[[paste0("results/figures/", f$name, ".", f$format)]] <- f$bytes
   }

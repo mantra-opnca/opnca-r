@@ -126,10 +126,35 @@
               </details>
             </form>
             <fieldset id="group-by" class="group-by">
-              <legend>Grouping columns <span class="muted small">(optional, any number)</span></legend>
-              <p class="muted small">Profile metadata such as cohort, arm or dose. Each value must be constant within a profile, and a blank or NA value is shown as its own (missing) group. Results, summaries, plots and exports are grouped by the full combination, in the order chosen; grouping never changes a parameter.</p>
-              <div id="group-by-options" class="chip-row" role="group" aria-label="Grouping columns"></div>
-              <p class="muted small" id="group-by-order"></p>
+              <legend>Grouping <span class="muted small">(optional)</span></legend>
+              <p class="muted small">Profile metadata such as cohort or arm. Each value must be constant within a profile, and a blank or NA value is shown as its own (missing) group. Grouping never changes a parameter, and the mapped Dose and Route are available as views without being added here.</p>
+
+              <div class="group-extra">
+                <label for="group-extra-search">Additional grouping columns</label>
+                <div class="combo" id="group-extra-combo">
+                  <input id="group-extra-search" type="search" role="combobox" autocomplete="off" aria-autocomplete="list" aria-expanded="false" aria-controls="group-extra-list" placeholder="Search columns" />
+                  <ul id="group-extra-list" class="combo-list" role="listbox" aria-label="Columns that can be added" hidden></ul>
+                </div>
+                <div id="group-extra-chips" class="chip-row" aria-label="Selected additional grouping columns"></div>
+              </div>
+
+              <div class="group-views">
+                <h4>Grouping views</h4>
+                <p class="muted small">A view is one way to display the same results. None, Dose, Route and each additional column are views; a combination is a view you define, never implied.</p>
+                <ul id="group-views-list" class="group-views-list"></ul>
+                <div class="group-combo-builder" role="group" aria-label="Define a combination">
+                  <label>Combination name <input id="group-combo-label" type="text" maxlength="80" placeholder="(columns joined with ×)" /></label>
+                  <label>Column <select id="group-combo-pick"></select></label>
+                  <button type="button" id="group-combo-add-column" class="ghost">Add column</button>
+                  <div id="group-combo-chips" class="chip-row" aria-label="Columns of the new combination, in order"></div>
+                  <button type="button" id="group-combo-add" class="ghost" disabled>Add combination</button>
+                  <p class="muted small" id="group-combo-error" role="alert" hidden></p>
+                </div>
+                <label class="group-default">Default view <select id="group-default"></select></label>
+              </div>
+              <p class="small" id="group-preview" aria-live="polite"></p>
+              <p class="muted small">Changing the display grouping does not recalculate any parameter.</p>
+              <ul id="group-notices" class="issue-list" role="status" aria-live="polite"></ul>
             </fieldset>
             <p class="muted small" id="route-help">Route is required: every profile needs an administration route, because it decides which parameters can be estimated (for example CL/F rather than CL after an oral dose). Use a column holding <code>iv-bolus</code> (or <code>iv</code>, <code>bolus</code>), <code>iv-infusion</code> (or <code>infusion</code>) or <code>extravascular</code> (or <code>ev</code>, <code>po</code>, <code>oral</code>); case and <code>-</code>/<code>_</code> do not matter. Anything else, such as <code>intravascular</code>, is rejected.</p>
           </div>
@@ -395,9 +420,10 @@
         <button type="button" role="tab" id="rs-tab-profiles" aria-controls="rs-pane-profiles" aria-selected="false" data-pane="profiles">Profiles</button>
         <button type="button" role="tab" id="rs-tab-boxplots" aria-controls="rs-pane-boxplots" aria-selected="false" data-pane="boxplots">Boxplots</button>
         <label class="rs-group">Group by
-          <select id="rs-group"><option value="">(none)</option></select>
+          <select id="rs-group"><option value="none">None</option></select>
         </label>
       </div>
+      <p class="muted small" id="rs-group-note" role="status"></p>
 
       <div id="rs-pane-params" role="tabpanel" aria-labelledby="rs-tab-params" class="card">
         <div class="rs-toolbar">
@@ -409,7 +435,8 @@
 
       <div id="rs-pane-summary" role="tabpanel" aria-labelledby="rs-tab-summary" class="card" hidden>
         <p class="muted small">Sample SD (n &minus; 1). Geometric mean and CV% use strictly positive values only.
-          Profiles without a value for a parameter (for example no terminal phase) are not counted in <em>n</em>.</p>
+          Profiles without a value for a parameter (for example no terminal phase) are not counted in <em>n</em>.
+          <span id="rs-summary-note"></span></p>
         <div id="rs-summary" class="table-scroll"></div>
       </div>
 
@@ -917,6 +944,7 @@
   <script src="shell.js"></script>
   <script src="jobs.js"></script>
   <script src="code-block.js"></script>
+  <script src="grouping.js"></script>
   <script src="data-view.js"></script>
   <script src="profile-selector.js"></script>
   <script src="table-render.js"></script>

@@ -15,6 +15,7 @@ articles:
   - title: "Start here"
     navbar: "Start here"
     contents:
+      - articles/install
       - a01-getting-started
       - a02-bioequivalence-and-outliers
   - title: "Interactive app"

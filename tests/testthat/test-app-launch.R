@@ -317,3 +317,44 @@ test_that("serve.R reports a usage error with status 2", {
   expect_identical(res$status, 1L)
   expect_match(res$stderr, "not found")
 })
+
+test_that("a preset grouping declares extra columns, combinations and a default view (opnca-r#37)", {
+  data <- utils::read.csv(system.file("extdata", "grouped_sample.csv", package = "opnca"))
+  ok <- .opnca_app_read_preset_mapping(list(
+    dose = "DOSE", route = "ROUTE",
+    grouping = list(
+      columns = c("ARM", "COHORT"),
+      combinations = list(list(label = "ARM x DOSE", columns = c("ARM", "DOSE")), list(label = "COHORT x ROUTE", columns = c("COHORT", "ROUTE"))),
+      default_view = "ARM x DOSE"
+    )
+  ), data)
+  expect_identical(ok$grouping$columns, c("ARM", "COHORT"))
+  expect_identical(vapply(ok$grouping$combinations, function(k) k$label, ""), c("ARM x DOSE", "COHORT x ROUTE"))
+  expect_identical(ok$grouping$combinations[[1]]$columns, c("ARM", "DOSE"))
+  expect_identical(ok$grouping$default_view, "combo:ARM+DOSE")
+  expect_null(ok$group_by)
+
+  by_name <- .opnca_app_read_preset_mapping(list(grouping = list(columns = "ARM", default_view = "ARM")), data)
+  expect_identical(by_name$grouping$default_view, "col:ARM")
+  expect_identical(.opnca_app_read_preset_mapping(list(grouping = list(default_view = "dose")), data)$grouping$default_view, "dose")
+
+  # From a JSON file, where combinations arrive as a data frame.
+  json <- tempfile(fileext = ".json")
+  writeLines('{"grouping": {"columns": ["ARM"], "combinations": [{"label": "ARM x DOSE", "columns": ["ARM", "DOSE"]}]}}', json)
+  expect_identical(.opnca_app_read_preset_mapping(json, data)$grouping$combinations[[1]]$columns, c("ARM", "DOSE"))
+
+  bad <- function(grouping, pattern) expect_error(.opnca_app_read_preset_mapping(list(grouping = grouping), data), pattern)
+  bad(list(columns = "NOPE"), "not in the data")
+  expect_error(
+    .opnca_app_read_preset_mapping(list(id = "USUBJID", grouping = list(columns = "USUBJID")), data), "mapped role"
+  )
+  bad(list(columns = "ARM", combinations = list(list(label = "x", columns = "ARM"))), "two or more")
+  bad(list(columns = "ARM", combinations = list(list(label = "x", columns = c("ARM", "COHORT")))), "not the Dose")
+  bad(list(columns = "ARM", combinations = list(list(label = "Dose", columns = c("ARM", "DOSE")))), "built-in")
+  bad(list(columns = "ARM", default_view = "COHORT"), "default_view")
+  bad(list(extra = 1), "Unknown")
+  expect_error(
+    .opnca_app_read_preset_mapping(list(group_by = "ARM", grouping = list(columns = "ARM")), data),
+    "not both"
+  )
+})

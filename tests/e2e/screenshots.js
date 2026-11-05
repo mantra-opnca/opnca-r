@@ -137,15 +137,26 @@ async function loadMultiDose(page) {
 }
 
 // The grouped example (twelve profiles with COHORT, ARM and DOSE columns),
-// uploaded as a user's own file, with COHORT and ARM ticked as grouping
-// columns on the Data view; "summary" goes on to the grouped Summary tab.
+// uploaded as a user's own file, with COHORT and ARM as additional grouping
+// columns and one defined combination (COHORT x ARM) as the default view on the
+// Data view; "summary" goes on to the grouped Summary tab.
 async function prepareGrouped(page, pane) {
   await page.locator("#upload-input").setInputFiles(path.join(__dirname, "..", "..", "inst", "extdata", "grouped_sample.csv"));
   await page.waitForFunction(() => document.getElementById("dataset-label").textContent.includes("uploaded file"));
   await page.waitForFunction(() => /Subjects\s*\d+/.test(document.getElementById("data-stats").textContent));
-  await page.locator('[data-group-col="COHORT"]').check();
-  await page.locator('[data-group-col="ARM"]').check();
-  await page.waitForFunction(() => /COHORT .* ARM/.test(document.getElementById("group-by-order").textContent));
+  for (const col of ["COHORT", "ARM"]) {
+    await page.locator("#group-extra-search").fill(col);
+    await page.locator('#group-extra-list li[data-col="' + col + '"]').click();
+  }
+  for (const col of ["COHORT", "ARM"]) {
+    await page.locator("#group-combo-pick").selectOption(col);
+    await page.locator("#group-combo-add-column").click();
+  }
+  await page.locator("#group-combo-label").fill("COHORT x ARM");
+  await page.locator("#group-combo-add").click();
+  await page.locator("#group-default").selectOption({ label: "COHORT x ARM" });
+  await page.waitForFunction(() => /default: COHORT x ARM/.test(document.getElementById("group-preview").textContent));
+  await page.locator("#group-extra-search").blur();
   await page.waitForTimeout(600);
   if (pane === "data") { return; }
   await page.locator('.tab-button[data-tab="codegen"]').click();

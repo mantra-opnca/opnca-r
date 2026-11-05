@@ -51,7 +51,10 @@ test("the preset mapping wins over a mapping remembered in the browser", async (
   await page.reload();
   await expect(page.locator('[data-mapping-role="time"]')).toHaveValue("ACTUAL_TIME");
   await expect(page.locator('[data-mapping-role="dose"]')).toHaveValue("DOSE");
-  await expect(page.locator('[data-group-col="DOSE"]')).toBeChecked();
+  // The older single-tuple preset (group_by = "DOSE") opens as the Dose view, with a notice.
+  await expect(page.locator("#group-default")).toHaveValue("dose");
+  await expect(page.locator("#group-preview")).toContainText("default: Dose.");
+  await expect(page.locator("#group-notices")).toContainText("were converted");
   // The observation roles and BLQ rules of the preset arrive too (opnca-r#29).
   await expect(page.locator('[data-mapping-role="lloq"]')).toHaveValue("LLOQ");
   await expect(page.locator('[data-mapping-role="blq"]')).toHaveValue("QFLAG");

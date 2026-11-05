@@ -6,6 +6,7 @@
 // A session with a run folder can also save the run on the server, which
 // builds those files from the result it holds (R/app-export.R).
 (function () {
+  var GL = window.opncaGroupingLib;
   var api = window.opncaApi;
   var stats = window.opncaStats;
   var theme = window.opncaPlotTheme;
@@ -113,29 +114,49 @@
     return toCsv(["profile_id"].concat(state.groupCols).concat(["metric", "value", "unit", "status"]), rows);
   }
 
-  // With grouping columns, the grouped summary opnca computed (summary(fit)),
-  // every estimand, with the profile and status counts beside the statistics.
+  // ---- grouping view (opnca-r#37) -------------------------------------------
+
+  // The view the Results tab shows (else the run's default): the one the summary download and
+  // the figures follow, so every file says what it is grouped by.
+  function selectedView() {
+    var results = state.results || {};
+    var views = results.views || [];
+    var id = window.opncaSelectedView ? window.opncaSelectedView() : results.defaultView;
+    return views.filter(function (v) { return v.id === id && v.status === "ok"; })[0] ||
+      views.filter(function (v) { return v.id === results.defaultView; })[0] ||
+      { id: "none", label: "None", kind: "none", columns: [], slug: "all-profiles", status: "ok" };
+  }
+
+  function groupOfId(view, id) {
+    var map = ((state.results && state.results.profileGroups) || {})[view.id] || {};
+    return view.columns.length ? (map[id] !== undefined ? map[id] : "(unknown)") : "All";
+  }
+
+  // Groups of a view in the order of its summary, so colours match the Results tab.
+  function groupOrder(view) {
+    var seen = [];
+    var rows = ((state.results && state.results.summaries) || {})[view.id] || [];
+    rows.forEach(function (r) {
+      var g = view.columns.map(function (c) { return GL.groupLabel(r[c]); }).join(GL.SEP);
+      if (seen.indexOf(g) === -1) { seen.push(g); }
+    });
+    return seen;
+  }
+
+  // The package's grouped summary for the selected view (summary(fit, by = <columns>)), every
+  // estimand, with the profile and status counts beside the statistics. A leading `grouping`
+  // column names the view, so the file stays unambiguous away from its name.
   var GROUP_SUMMARY_COLUMNS = ["metric", "estimand", "sensitivity_index", "sensitivity_shift_log", "unit",
     "n_profiles", "n_contributing", "n_not_identifiable", "n_insufficient_data", "n_failed", "n_flagged",
     "n_positive", "mean", "sd", "cv_pct", "geomean", "geocv_pct", "median", "min", "max"];
 
-  function groupSummaryCsv() {
-    var header = state.groupCols.concat(GROUP_SUMMARY_COLUMNS);
-    var rows = [].concat(state.results.summary || []).map(function (r) {
-      return header.map(function (k) { return r[k] === undefined ? null : r[k]; });
+  function summaryCsv() {
+    var view = selectedView();
+    var header = ["grouping"].concat(view.columns).concat(GROUP_SUMMARY_COLUMNS);
+    var rows = [].concat(((state.results.summaries || {})[view.id]) || []).map(function (r) {
+      return header.map(function (k) { return k === "grouping" ? view.label : (r[k] === undefined ? null : r[k]); });
     });
     return toCsv(header, rows);
-  }
-
-  function summaryCsv() {
-    if (state.groupCols.length) {
-      return groupSummaryCsv();
-    }
-    var rows = state.metrics.map(function (m) {
-      var s = stats.summarize(state.profiles.map(function (id) { return state.wide[id][m]; }));
-      return [m, state.units[m] || "", s.n, s.mean, s.sd, s.cv, s.median, s.min, s.max, s.geoMean, s.geoCv];
-    });
-    return toCsv(["metric", "unit", "n", "mean", "sd", "cv_pct", "median", "min", "max", "geo_mean", "geo_cv_pct"], rows);
   }
 
   // ---- figure -------------------------------------------------------------
@@ -158,28 +179,54 @@
     return raw;
   }
 
+  // Figures follow the selected grouping view: one colour and legend entry per group (the
+  // None view keeps one trace per profile and a single box).
   function figureTraces(kind, raw, log, boxMetric) {
     var c = theme.colors();
+    var view = selectedView();
+    var grouped = view.columns.length > 0;
+    var order = grouped ? groupOrder(view) : [];
+    state.profiles.forEach(function (id) {
+      var g = groupOfId(view, id);
+      if (grouped && order.indexOf(g) === -1) { order.push(g); }
+    });
+    function colorOf(g) { return theme.palette[Math.max(0, order.indexOf(g)) % theme.palette.length]; }
+    var legendTitle = grouped ? { title: { text: view.label } } : {};
     if (kind === "box") {
       var metric = boxMetric || els.figMetric.value;
-      var ys = state.profiles.map(function (id) { return state.wide[id][metric]; }).filter(isNum);
-      if (ys.length === 0) { return null; }
+      var anyValue = state.profiles.some(function (id) { return isNum(state.wide[id][metric]); });
+      if (!anyValue) { return null; }
+      var traces = grouped ? order.map(function (g) {
+        var ids = state.profiles.filter(function (id) { return groupOfId(view, id) === g && isNum(state.wide[id][metric]); });
+        return {
+          type: "box", y: ids.map(function (id) { return state.wide[id][metric]; }), boxpoints: "all", jitter: 0.4, pointpos: 0,
+          name: g, marker: { color: colorOf(g) }, line: { color: colorOf(g) }
+        };
+      }).filter(function (t) { return t.y.length > 0; }) : [{
+        type: "box", y: state.profiles.map(function (id) { return state.wide[id][metric]; }).filter(isNum),
+        boxpoints: "all", jitter: 0.4, pointpos: 0, name: metric, marker: { color: c.accent }
+      }];
       return {
-        traces: [{ type: "box", y: ys, boxpoints: "all", jitter: 0.4, pointpos: 0, name: metric, marker: { color: c.accent } }],
-        layout: { yaxis: { title: metric + (state.units[metric] ? " (" + state.units[metric] + ")" : ""), type: log ? "log" : "linear" }, showlegend: false }
+        traces: traces,
+        layout: { yaxis: { title: metric + (state.units[metric] ? " (" + state.units[metric] + ")" : ""), type: log ? "log" : "linear" }, showlegend: grouped, legend: legendTitle }
       };
     }
     var ids = Object.keys(raw || {});
     if (ids.length === 0) { return null; }
+    var shown = {};
     return {
       traces: ids.map(function (id, i) {
+        var g = groupOfId(view, id);
+        var color = grouped ? colorOf(g) : theme.palette[i % theme.palette.length];
+        var first = !shown[g];
+        shown[g] = true;
         return {
-          x: raw[id].t, y: raw[id].c, mode: "lines+markers", type: "scatter", name: id,
-          line: { color: theme.palette[i % theme.palette.length], width: 1.2 },
-          marker: { color: theme.palette[i % theme.palette.length], size: 5 }
+          x: raw[id].t, y: raw[id].c, mode: "lines+markers", type: "scatter", name: grouped ? g : id,
+          legendgroup: grouped ? g : id, showlegend: grouped ? first : ids.length <= 12,
+          line: { color: color, width: 1.2 }, marker: { color: color, size: 5 }
         };
       }),
-      layout: { xaxis: { title: "Time" }, yaxis: { title: "Concentration", type: log ? "log" : "linear" }, showlegend: ids.length <= 12 }
+      layout: { xaxis: { title: "Time" }, yaxis: { title: "Concentration", type: log ? "log" : "linear" }, showlegend: grouped || ids.length <= 12, legend: legendTitle }
     };
   }
 
@@ -224,7 +271,8 @@
       await withFigure(spec, function (host) {
         return window.Plotly.downloadImage(host, {
           format: format, width: 1000, height: 600, scale: format === "png" ? 2 : 1,
-          filename: "opnca-" + (kind === "box" ? "box-" + els.figMetric.value : "profiles") + "-" + stamp()
+          filename: "opnca-" + (kind === "box" ? "box-" + els.figMetric.value : "profiles") +
+            (selectedView().columns.length ? "-by-" + selectedView().slug : "") + "-" + stamp()
         });
       });
       window.opncaSetStatus("Figure downloaded.");
@@ -279,6 +327,9 @@
       status.textContent = "Saving...";
       var body = await runFigures(els.figFormat.value);
       body.config_id = results.configId;
+      // The view the figures follow; the server writes every declared view's summary and
+      // marks this one as the selected view in the record.
+      body.grouping_view = selectedView().id;
       body.overwrite = document.getElementById("ex-save-overwrite").checked;
       var saved = await api.postJson("/api/v1/export/save", body);
       status.textContent = "Saved " + saved.files.length + " files and artifacts.json to the run folder.";
@@ -324,12 +375,24 @@
       "write.csv(wide, \"opnca-parameters.csv\", row.names = FALSE)"
     );
     if (cols.length) {
+      var view = rec.grouping.views.filter(function (v) { return v.id === rec.grouping.selected_view; })[0];
+      var by = function (v) {
+        return v.columns.length === 0 ? "character(0)" : v.columns.length === 1 ? '"' + v.columns[0] + '"' :
+          "c(" + v.columns.map(function (c) { return '"' + c + '"'; }).join(", ") + ")";
+      };
       lines.push(
         "",
-        "# Summary statistics by " + cols.join(" x ") + ", every estimand",
-        "groups <- as.data.frame(summary(fit))",
-        "write.csv(groups, \"opnca-summary.csv\", row.names = FALSE, na = \"\")"
+        "# Summary statistics by " + view.label + " (the selected view), every estimand. The parameters",
+        "# above are calculated once; each view is summary(fit, by = <columns>) on the same fit.",
+        "groups <- as.data.frame(summary(fit, by = " + by(view) + "))",
+        "write.csv(groups, \"opnca-summary-by-" + view.slug + ".csv\", row.names = FALSE, na = \"\")"
       );
+      var others = rec.grouping.views.filter(function (v) { return v.status === "ok" && v.id !== view.id; });
+      others.forEach(function (v) {
+        lines.push(
+          "write.csv(as.data.frame(summary(fit, by = " + by(v) + ")), \"opnca-summary-by-" + v.slug + ".csv\", row.names = FALSE, na = \"\")"
+        );
+      });
     }
     return lines.join("\n") + "\n";
   }
@@ -387,6 +450,7 @@
         nominal_time: config.nominal_time || null, infusion_duration: config.infusion_duration || null,
         lloq: config.lloq || null, blq: config.blq || null, missing: config.missing || null,
         tau: config.tau_column || null,
+        // The union of columns opnca() grouped by; not a requested combination.
         group_by: [].concat(results.groupBy || [])
       },
       settings: {
@@ -402,7 +466,8 @@
           return { id: r.id, time: r.time, concentration: r.concentration, source: r.source };
         })
       },
-      results: { n_profiles: state.profiles.length, n_metrics: state.metrics.length, n_groups: countGroups() }
+      results: { n_profiles: state.profiles.length, n_metrics: state.metrics.length, n_groups: countGroups() },
+      grouping: groupingRecord()
     };
     var code = window.opncaExclusionCode && exclusions.rows && exclusions.rows.length
       ? window.opncaExclusionCode(mapping, exclusions) : "";
@@ -410,12 +475,36 @@
     return rec;
   }
 
-  // Distinct tuples of grouping values (a missing value is a group of its own).
+  // The groups of the selected view (a missing value is a group of its own), or null for None.
   function countGroups() {
-    if (!state.groupCols.length) { return null; }
-    var seen = {};
-    state.profiles.forEach(function (id) { seen[JSON.stringify(state.groupOf[id] || [])] = true; });
-    return Object.keys(seen).length;
+    var view = selectedView();
+    if (!view.columns.length) { return null; }
+    return view.n_groups !== undefined ? view.n_groups : groupOrder(view).length;
+  }
+
+  // The grouping declaration of the run: available columns, explicit combinations, every view
+  // and whether it was usable, and the default and selected views. Mirrors the server's
+  // analysis-record.json block.
+  function groupingRecord() {
+    var results = state.results;
+    var declared = (results.config && results.config.grouping) || {};
+    var views = results.views || [];
+    return {
+      schema_version: results.groupingSchemaVersion || 1,
+      available_columns: [].concat(declared.columns || []),
+      union: [].concat(results.groupBy || []),
+      combinations: views.filter(function (v) { return v.kind === "combination"; }).map(function (v) {
+        return { id: v.id, label: v.label, columns: v.columns };
+      }),
+      views: views.map(function (v) {
+        var out = { id: v.id, label: v.label, kind: v.kind, columns: v.columns, status: v.status, slug: v.slug };
+        if (v.reason) { out.reason = v.reason; }
+        if (v.n_groups !== undefined) { out.n_groups = v.n_groups; }
+        return out;
+      }),
+      default_view: results.defaultView || "none",
+      selected_view: selectedView().id
+    };
   }
 
   function fact(term, value) {
@@ -441,7 +530,9 @@
     fact("Data fingerprint", record.data.md5 || "unavailable");
     fact("Profiles", record.results.n_profiles + " profiles, " + record.results.n_metrics + " parameters");
     if (record.mapping.group_by.length) {
-      fact("Grouping", record.mapping.group_by.join(" × ") + " (" + record.results.n_groups + " groups)");
+      var gv = record.grouping.views.filter(function (v) { return v.id === record.grouping.selected_view; })[0];
+      fact("Grouping", (gv ? gv.label : "None") + (record.results.n_groups ? " (" + record.results.n_groups + " groups)" : "") +
+        "; calculated by " + record.mapping.group_by.join(", "));
     }
     fact("Engine / BLQ", (record.settings.engine || "?") + " / " + (record.settings.blq_method || "?"));
     fact("Terminal rules", describeRules(record.terminal_rules));
@@ -511,8 +602,6 @@
       prepare(results);
       els.wideInfo.textContent = state.profiles.length + " profiles × " + state.metrics.length + " parameters";
       els.longInfo.textContent = state.observed.length + " rows";
-      els.summaryInfo.textContent = state.metrics.length + " parameters" +
-        (state.groupCols.length ? " by " + state.groupCols.join(" × ") + ", every estimand" : "");
       els.figMetric.innerHTML = "";
       state.metrics.forEach(function (m) {
         var option = document.createElement("option");
@@ -521,6 +610,9 @@
         els.figMetric.appendChild(option);
       });
     }
+    var shown = selectedView();
+    els.summaryInfo.textContent = state.metrics.length + " parameters" +
+      (shown.columns.length ? " by " + shown.label : " over all profiles") + ", every estimand";
     renderStale();
     var saveBox = document.getElementById("ex-save-box");
     saveBox.hidden = !(window.opncaConfig && window.opncaConfig.export_enabled);
@@ -542,7 +634,8 @@
     download("opnca-parameters-long-" + stamp() + ".csv", longCsv());
   });
   document.getElementById("ex-summary").addEventListener("click", function () {
-    download("opnca-summary-" + stamp() + ".csv", summaryCsv());
+    var view = selectedView();
+    download("opnca-summary-by-" + view.slug + "-" + stamp() + ".csv", summaryCsv());
   });
   document.getElementById("ex-fig-go").addEventListener("click", downloadFigure);
   document.getElementById("ex-save").addEventListener("click", saveRun);
@@ -559,6 +652,8 @@
   });
 
   document.addEventListener("opnca:results", render);
+  // Another grouping view was picked on Results: the summary and figures follow it.
+  document.addEventListener("opnca:groupview", function () { if (state.results) { render(); } });
   document.addEventListener("opnca:advancedresults", render);
   document.addEventListener("opnca:dataversion", function () { if (state.results) { renderStale(); } });
   document.addEventListener("opnca:view", function (event) {

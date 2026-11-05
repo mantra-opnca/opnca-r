@@ -2,7 +2,7 @@
 % Please edit documentation in R/opnca.R
 \name{benchmark_opnca}
 \alias{benchmark_opnca}
-\title{Same-language tensor-vs-reference timing comparison (spec section 13.6, section 12.3)}
+\title{Same-language tensor-vs-reference timing comparison}
 \usage{
 benchmark_opnca(
   engines = c("tensor", "reference"),
@@ -20,17 +20,18 @@ benchmark_opnca(
 \item{reference_terminal}{Character vector: any of \code{"refit"}, \code{"rolling"} - only
 used when \code{"reference"} is in \code{engines}.}
 
-\item{threads}{Present for interface parity with spec section 13.6; neither engine spawns
-worker threads this phase, so any value is accepted trivially (matches
-\verb{opnca-cli benchmark}'s own documented behavior).}
+\item{threads}{Accepted but not used: both engines run on one thread, so any value
+has the same effect (as for \verb{opnca-cli benchmark}). A single thread keeps the
+comparison between the engines like for like.}
 
 \item{profiles, samples}{Integer vectors of batch sizes to benchmark.}
 
 \item{iterations}{Timed iterations per condition (default 10, plus 3 warmup).}
 
-\item{include_pknca}{Present for interface parity with spec section 13.6; PKNCA timing is
-never included (spec section 12.7: PKNCA is a correctness comparator, never a speed
-baseline) - passing \code{TRUE} is an error, not a silently ignored flag.}
+\item{include_pknca}{Must be \code{FALSE}. PKNCA is a scientific correctness comparator,
+never a speed baseline, because a timing comparison with an R package would mix
+the language runtime with the algorithm; passing \code{TRUE} is an error, not a
+silently ignored flag.}
 }
 \description{
 A lightweight, explicit-control wall-clock harness - the same approach as
