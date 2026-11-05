@@ -1,0 +1,119 @@
+---
+title: "Installing opnca"
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(eval = FALSE, collapse = TRUE, comment = "#>")
+```
+
+opnca is an R package whose calculations run in compiled Rust code. Each GitHub release therefore carries
+several files, and the right one depends on whether the machine has a Rust toolchain. A prebuilt binary
+needs none of it, the `-vendored` source package needs a toolchain but no network, and the plain source
+package needs both.
+
+## Which file to download
+
+| You have | Download | Needs |
+|---|---|---|
+| macOS on Apple silicon | `opnca_<version>_R<minor>_macos-arm64.tgz` | R and the R packages opnca imports |
+| macOS on Intel | `opnca_<version>_R<minor>_macos-x86_64.tgz` | the same |
+| Windows (64-bit) | `opnca_<version>_R<minor>_windows-x86_64.zip` | the same |
+| Linux, or an R version with no binary | `opnca_<version>-vendored.tar.gz` | a Rust toolchain and C/C++ tools, no network |
+| A machine that can reach crates.io | `opnca_<version>.tar.gz` | a Rust toolchain and C/C++ tools |
+
+The binaries are built for the current R release minor (for example `R4.6`) and are not interchangeable
+across minors, because R compiled code links against the R it was built with. Check which one you have
+with `R.version$minor`. Only that minor is published at present; an older R needs the vendored source
+package. Linux has no binary, since Linux distributions differ too much for one build to be dependable.
+
+Every release also carries `SHA256SUMS` and `manifest.json`, which list each file above (and the
+third-party crate inventory and `BUILD-INFO.txt` files) with its checksum. The manifest records, for each
+binary, the platform, architecture, R minor, `rustc` version and the hash of the `Cargo.lock` it was built
+from.
+
+## Install a binary
+
+Install the packages opnca imports first, then the downloaded file. No `type` argument is needed, and
+nothing is compiled.
+
+```{r}
+install.packages("R6")
+install.packages("opnca_0.2.5_R4.6_macos-arm64.tgz", repos = NULL)   # use the file you downloaded
+library(opnca)
+```
+
+To check a download against the manifest, run this in the folder that holds the files:
+
+```{r}
+# macOS or Linux
+shasum -a 256 -c SHA256SUMS --ignore-missing
+
+# any platform, from R
+tools::sha256sum("opnca_0.2.5_R4.6_macos-arm64.tgz")
+```
+
+The second command prints a hash to compare with the line for that file in `SHA256SUMS`.
+
+## Install the vendored source package
+
+The `-vendored` package contains the exact Rust crate sources it needs (`src/rust/vendor.tar.xz`). It
+builds with `cargo build --locked --offline`, whatever `NOT_CRAN` is set to, so it never contacts crates.io.
+If a crate is missing from the archive, or the archive cannot be read, the install stops with the Cargo or
+`xz` error instead of falling back to the network.
+
+```{r}
+install.packages("R6")   # or install it from your internal repository
+install.packages("opnca_0.2.5-vendored.tar.gz", repos = NULL, type = "source")
+```
+
+From a shell, `R CMD INSTALL opnca_0.2.5-vendored.tar.gz` does the same. The package bundles Rust crate
+sources and nothing else. It does not include R packages, the Rust toolchain or the C/C++ tools, which must
+already be present:
+
+- R 4.2 or later, and the R packages listed under `Imports` in `DESCRIPTION` (an internal or offline
+  repository can supply them);
+- `cargo` and `rustc` at the version named in `SystemRequirements` of `DESCRIPTION`;
+- `xz`, which unpacks the vendored archive;
+- a C compiler, linker and `make` (Xcode command line tools on macOS, `build-essential` or the equivalent on
+  Linux, Rtools on Windows).
+
+## Build from source
+
+Use `remotes::install_github("mantra-opnca/opnca-r")` or the plain `opnca_<version>.tar.gz` when the machine
+can reach crates.io. Cargo then downloads the crates during installation.
+
+On Windows, R links compiled code with the MinGW toolchain in Rtools, so the crate must be built for the
+GNU target, which is also what the project's own checks use:
+
+1. Install the Rtools release that matches your R version.
+2. Install Rust with `rustup`, then add the target: `rustup target add x86_64-pc-windows-gnu`.
+3. Start R from a session where Rtools is on `PATH` (`Sys.which("gcc")` should find it) and install as above.
+
+On macOS, run `xcode-select --install` once for the Command Line Tools, and install Rust with `rustup`. On
+Linux, install a C compiler, `make`, `xz` and Rust.
+
+## For maintainers
+
+`tools/build_release_packages.sh` builds both source packages from separate clean copies of the tracked
+files, so a vendored archive or a build directory cannot leak from one package into the other. It runs
+`cargo vendor --locked` (it stops if `Cargo.lock` would change), checks that every registry crate in
+`Cargo.lock` is in the nested archive, and checks that neither package contains `target`, `.cargo`, object
+files or an unpacked `vendor/` directory. It also writes `THIRD-PARTY-CRATES.tsv` (name, version, license
+and source of each crate), which is the starting point for a license review before a release. The vendored
+archive is large mainly because Cargo needs the development dependencies listed in `Cargo.lock` to resolve
+the workspace, even though they are not compiled.
+
+The release workflow (`.github/workflows/release.yaml`) runs these stages, and publishes nothing unless all
+of them pass:
+
+1. build both source packages;
+2. build each binary from the vendored package, which also exercises the offline path;
+3. install each binary with Cargo, `rustc` (and on Windows the MinGW compiler) removed from `PATH`, then run
+   `library(opnca)` and an `opnca()` call on `theoph_sample.csv`;
+4. install the vendored package on Linux with the network cut and an empty Cargo home, with and without
+   `NOT_CRAN=true`, and confirm that a deliberately removed crate fails without a download attempt;
+5. write and verify `SHA256SUMS` and `manifest.json`, then create or refresh the release with every asset.
+
+The same checks can be run by hand: `.github/scripts/test-vendored-offline.sh <vendored tarball>` for step 4,
+and `Rscript .github/scripts/smoke-test-binary.R <binary> <scratch library>` for step 3. A manual run of the
+workflow with `dry_run` and `build_assets` both set builds and verifies everything without publishing.

@@ -25,13 +25,32 @@ if (!is_not_cran) {
   message("Building for CRAN.")
 }
 
-# we set cran flags only if NOT_CRAN is empty and if
-# the vendored crates are present.
-.cran_flags <- ifelse(
-  !is_not_cran && vendor_exists,
-  "-j 2 --offline",
+# A vendored source package (src/rust/vendor.tar.xz present) always builds
+# locked and offline, whatever NOT_CRAN or DEBUG say: it must never reach for
+# the network, and a missing crate must fail rather than fall back to
+# crates.io. Without the archive (a development or GitHub install) Cargo is
+# left free to download.
+if (vendor_exists) {
+  # a corrupt or truncated archive would otherwise surface much later as a
+  # confusing Cargo error, or be skipped by Makevars
+  listing <- suppressWarnings(
+    system2("tar", c("-tJf", "src/rust/vendor.tar.xz"), stdout = FALSE, stderr = FALSE)
+  )
+  if (!identical(listing, 0L)) {
+    stop(
+      "`src/rust/vendor.tar.xz` exists but cannot be read (is `xz` installed, ",
+      "and is the archive complete?). Refusing to fall back to the network.",
+      call. = FALSE
+    )
+  }
+  message("Vendored Rust sources found: building with --locked --offline.")
+}
+
+.cran_flags <- if (vendor_exists) {
+  paste(c(if (!is_not_cran) "-j 2", "--locked", "--offline"), collapse = " ")
+} else {
   ""
-)
+}
 
 # when DEBUG env var is present we use `--debug` build
 .profile <- ifelse(is_debug, "", "--release")
