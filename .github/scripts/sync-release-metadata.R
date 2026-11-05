@@ -70,7 +70,21 @@ trim_blank <- function(x) {
 
 top_is_dev <- identical(trimws(news[heading_idx[1]]), dev_heading)
 
-if (action == "new") {
+# A release run promotes the "(development version)" heading and pushes that
+# commit before it builds, checks and publishes anything. If a later stage
+# fails, main keeps the promoted heading but no tag exists yet, so the next run
+# is still action = "new" with nothing left to promote. That run must resume
+# from the target section (folding in any new development entries, exactly as
+# a same-version refresh does) instead of insisting on a development heading.
+target_present <- any(trimws(news[heading_idx]) == target_heading)
+if (action == "new" && target_present) {
+  cat(sprintf(
+    "NEWS.md already has a '%s' section but no %s tag exists: resuming an unfinished release.\n",
+    target_heading, sprintf("v%s", target)
+  ))
+}
+
+if (action == "new" && !target_present) {
   if (!top_is_dev) {
     die(
       "Expected NEWS.md's first heading to be '%s' to promote to %s, found '%s'.",
