@@ -320,6 +320,7 @@ dependencies = [
  "opnca-tensor-engine",
  "opnca-types",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

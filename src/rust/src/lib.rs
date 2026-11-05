@@ -5092,6 +5092,54 @@ fn rust_group_summary(
     List::from_names_and_values(&names, cols)
 }
 
+/// SHA-256 of a file's bytes, as lowercase hex, for the app's run export (opnca-r#26):
+/// `artifacts.json` and the analysis record name each file by its hash. Done here
+/// because base R only gained `tools::sha256sum()` in R 4.5.
+/// @noRd
+#[extendr]
+fn rust_sha256_file(path: &str) -> extendr_api::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)
+        .map_err(|e| extendr_api::Error::Other(format!("cannot open {path}: {e}")))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 65536];
+    loop {
+        let n = file
+            .read(&mut buffer)
+            .map_err(|e| extendr_api::Error::Other(format!("cannot read {path}: {e}")))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+    }
+    Ok(hex_lower(&hasher.finalize()))
+}
+
+/// SHA-256 of a UTF-8 string, as lowercase hex (the app's result identifier).
+/// @noRd
+#[extendr]
+fn rust_sha256_text(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex_lower(&Sha256::digest(text.as_bytes()))
+}
+
+/// Flush a file or directory to stable storage (fsync), so a run export's files and
+/// renames are durable before the completion marker is written. Returns FALSE if the
+/// platform cannot sync that path (a directory on Windows), TRUE otherwise.
+/// @noRd
+#[extendr]
+fn rust_sync_path(path: &str) -> bool {
+    match std::fs::File::open(path) {
+        Ok(file) => file.sync_all().is_ok(),
+        Err(_) => false,
+    }
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// `opnca_serve()`'s SIGTERM hook. Base R cannot trap SIGTERM (it ends the process
 /// at once), so `action = "install"` sets a handler that only records the signal,
 /// `"pending"` reports whether one arrived (the server loop polls this once per cycle
@@ -5181,4 +5229,7 @@ extendr_module! {
     fn rust_profile_groups;
     fn rust_group_summary;
     fn rust_serve_sigterm;
+    fn rust_sha256_file;
+    fn rust_sha256_text;
+    fn rust_sync_path;
 }

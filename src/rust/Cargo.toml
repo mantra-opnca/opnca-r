@@ -61,6 +61,7 @@ opnca-io = { path = "./crates/opnca-io" }
 opnca-ml = { path = "./crates/opnca-ml" }
 ndarray = "0.15"
 serde_json = "1"
+sha2 = "0.10"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

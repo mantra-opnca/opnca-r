@@ -507,6 +507,13 @@
           <button type="button" id="ex-record">Download record (JSON)</button>
           <button type="button" id="ex-script" class="ghost">Download script (.R)</button>
         </div>
+        <div class="ex-save" id="ex-save-box" hidden>
+          <h4>Save to run folder</h4>
+          <p class="muted small">Writes this run to the folder the session was started with: <code>analysis.R</code>, <code>analysis-record.json</code>, the tables and figures under <code>results/</code>, and <code>artifacts.json</code> with each file's SHA-256. The files are written all at once or not at all, and a saved run is not replaced unless you ask.</p>
+          <label class="inline-check"><input type="checkbox" id="ex-save-overwrite" /> Replace a run already saved in this folder</label>
+          <button type="button" id="ex-save">Save to run folder</button>
+          <p class="muted small" id="ex-save-status" aria-live="polite"></p>
+        </div>
         <div id="ex-code"></div>
       </div>
     </div>

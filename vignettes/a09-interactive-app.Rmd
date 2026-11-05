@@ -156,7 +156,8 @@ The options do the following:
   still works, because exclusions are part of the analysis.
 - `max_upload_bytes` sets the largest request body, 5 MiB by default.
 - `base_path` and `allowed_hosts` work as they do for `opnca_app()`.
-- `output_dir` names the directory that generated code is relative to.
+- `output_dir` names the run folder: generated code reads the input by its
+  path relative to it, and the Export view can save the run into it (below).
 - `persist_mapping = FALSE` stops the browser from remembering the column
   mapping or applying a remembered one, so the preset (or the guesses) is the
   only source. `storage_namespace` (for example a run id) instead keeps this
@@ -173,6 +174,37 @@ or dark theme is shared by every session on the origin, which is harmless.
 The input is recorded as a `file` source: the app knows the file's base name,
 its path relative to `output_dir` (or only its base name when it is outside
 that directory) and its MD5. No absolute path reaches the browser.
+
+### Saving a run to its folder
+
+A session started with `output_dir` shows **Save to run folder** on the Export
+view. The server writes the run itself, from the last analysis it holds, so
+the files describe exactly what was calculated; the browser sends only the
+figures, which exist only there. One save writes:
+
+- `analysis.R`, which reads the input by its relative path, recreates any
+  exclusions made in the app, repeats the `opnca()` call and writes the tables
+  to `replay/`;
+- `analysis-record.json`: the settings, every mapped role and BLQ rule, the
+  exclusions, the input's SHA-256 and relative path, the launch context, the
+  package and R versions and the time of the save;
+- `results/opnca-parameters-wide.csv`, `results/opnca-parameters-long.csv`,
+  `results/opnca-summary.csv` and `results/figures/`;
+- `artifacts.json`, listing every file with its media type, size and SHA-256;
+- `COMPLETE`, written last.
+
+Running `Rscript analysis.R` from the run folder reproduces the tables in
+`results/` under `replay/`, without touching the saved run. The files are
+written to a hidden staging folder first, checked against their hashes, and
+then moved into place, with `results/` moved in one step and `COMPLETE` last.
+A save that fails or is interrupted therefore leaves no `COMPLETE` marker. A
+folder that already holds a saved run is not written again unless
+**Replace a run already saved in this folder** is ticked. A save is refused
+when the analysis on screen is no longer the latest one (for example after an
+exclusion), when the input file has changed since the session started, and
+when the loaded dataset is not the session's own file. Figures are limited to
+eight, each a PNG or an SVG of at most 2 MiB. Without `output_dir` the route
+does not exist.
 
 ## Tabs
 

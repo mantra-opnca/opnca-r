@@ -50,10 +50,12 @@ app's guesses.}
 \item{base_path, allowed_hosts}{As in \code{\link[=opnca_app]{opnca_app()}}: the path a reverse
 proxy exposes the app under, and extra \code{Host} header values to accept.}
 
-\item{output_dir}{Optional directory the app may write a finished run into
-(see the Export view's \emph{Save to run folder}). It must already exist. The
-input's path in generated code is given relative to it when the input is
-inside it.}
+\item{output_dir}{Optional run folder. It must already exist. The input's
+path in generated code is given relative to it when the input is inside
+it, and the Export view's \emph{Save to run folder} writes the run into it:
+\code{analysis.R}, \code{analysis-record.json}, \verb{results/} (tables and figures),
+\code{artifacts.json} (each file's SHA-256) and, last, \code{COMPLETE}. See
+\code{vignette("a09-interactive-app")}.}
 
 \item{lock_dataset}{If \code{TRUE}, the dataset cannot be replaced: the upload
 and demo routes answer 403 and the app shows no upload or demo controls.

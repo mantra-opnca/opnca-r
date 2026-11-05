@@ -283,7 +283,7 @@
       var data = await window.opncaApi.postJson("/api/v1/analysis/calculate", config);
       window.opncaResults = {
         rows: data.results || [], summary: data.summary || [], groupBy: [].concat(data.group_by || []),
-        config: config, code: output.textContent, call: lastCall, ranAt: new Date(),
+        config: config, configId: data.config_id || null, code: output.textContent, call: lastCall, ranAt: new Date(),
         dataVersion: window.opncaDataVersion, dataset: window.opncaDataset
       };
       document.dispatchEvent(new CustomEvent("opnca:results", { detail: window.opncaResults }));

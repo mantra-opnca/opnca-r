@@ -227,10 +227,12 @@
 #' @param port Port to bind to, or `0L` (default) to pick a free one.
 #' @param base_path,allowed_hosts As in [opnca_app()]: the path a reverse
 #'   proxy exposes the app under, and extra `Host` header values to accept.
-#' @param output_dir Optional directory the app may write a finished run into
-#'   (see the Export view's *Save to run folder*). It must already exist. The
-#'   input's path in generated code is given relative to it when the input is
-#'   inside it.
+#' @param output_dir Optional run folder. It must already exist. The input's
+#'   path in generated code is given relative to it when the input is inside
+#'   it, and the Export view's *Save to run folder* writes the run into it:
+#'   `analysis.R`, `analysis-record.json`, `results/` (tables and figures),
+#'   `artifacts.json` (each file's SHA-256) and, last, `COMPLETE`. See
+#'   `vignette("a09-interactive-app")`.
 #' @param lock_dataset If `TRUE`, the dataset cannot be replaced: the upload
 #'   and demo routes answer 403 and the app shows no upload or demo controls.
 #'   Excluding observations still works.

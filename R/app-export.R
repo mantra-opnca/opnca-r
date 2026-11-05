@@ -1,0 +1,528 @@
+# Server-side run export (opnca-r#26). When opnca_serve() was given an
+# output_dir, POST /api/v1/export/save writes one complete, replayable run
+# into it: analysis.R, analysis-record.json, the result tables, the figures
+# the browser rendered, and artifacts.json with every file's SHA-256. Every
+# number comes from the last /analysis/calculate result held on the server;
+# the browser contributes only the figures, which exist only there.
+#
+# The write is staged: everything goes to output_dir/.staging-<random>/, is
+# synced and checked against its hashes, and is then moved into place with
+# results/ renamed in one step and the COMPLETE marker renamed last. A run
+# folder therefore either has a COMPLETE marker and the full file set, or no
+# marker and (from this save) no results/ directory.
+
+.opnca_app_export_figure_max_bytes <- function() 2 * 1024 * 1024
+.opnca_app_export_figure_max_count <- function() 8L
+
+.opnca_app_sha256_file <- function(path) rust_sha256_file(path)
+.opnca_app_sha256_text <- function(text) rust_sha256_text(enc2utf8(text))
+
+# The result tables, written by the server and by the generated analysis.R
+# alike (the script carries this function's source), so a replay produces the
+# same files. Observed-only values; the wide table has one row per profile
+# and one column per metric, named with its unit.
+.opnca_app_export_tables <- function(fit, metrics = character(), group_by = character()) {
+  res <- as.data.frame(fit)
+  res <- res[res$estimand == "observed_only", , drop = FALSE]
+  key_cols <- c("profile_id", group_by)
+  long <- res[, c(key_cols, "metric", "value", "unit", "status"), drop = FALSE]
+  rownames(long) <- NULL
+  profiles <- unique(res$profile_id)
+  wide <- res[match(profiles, res$profile_id), key_cols, drop = FALSE]
+  present <- unique(res$metric)
+  for (m in c(intersect(metrics, present), setdiff(present, metrics))) {
+    rows <- res[res$metric == m, , drop = FALSE]
+    unit <- rows$unit[!is.na(rows$unit) & nzchar(rows$unit)][1]
+    name <- if (is.na(unit)) m else paste0(m, " (", unit, ")")
+    wide[[name]] <- rows$value[match(profiles, rows$profile_id)]
+  }
+  rownames(wide) <- NULL
+  groups <- summary(fit)
+  class(groups) <- "data.frame"
+  list(wide = wide, long = long, summary = groups)
+}
+
+.opnca_app_export_csv_text <- function(df) {
+  con <- textConnection("out", "w", local = TRUE)
+  on.exit(close(con))
+  utils::write.csv(df, con, row.names = FALSE, na = "")
+  paste0(paste(textConnectionValue(con), collapse = "\n"), "\n")
+}
+
+# ---- Generated analysis.R ---------------------------------------------------
+
+.opnca_app_r_string <- function(x) {
+  paste0('"', gsub('(["\\\\])', "\\\\\\1", x), '"')
+}
+
+.opnca_app_r_number <- function(x) {
+  as.character(as.double(x))
+}
+
+.opnca_app_r_strings <- function(x) {
+  paste0("c(", paste(vapply(x, .opnca_app_r_string, ""), collapse = ", "), ")")
+}
+
+# The opnca() call for a held calculate request. It mirrors the Analyze
+# view's code (inst/www/codegen.js), argument for argument, so the saved
+# script and the code the user saw agree.
+.opnca_app_render_call <- function(config, data_name = "df", has_exclusions = FALSE) {
+  arg <- function(name, value) paste0(name, " = ", value)
+  lines <- data_name
+  for (role in c("id", "time", "concentration", "dose", "route")) {
+    value <- config[[role]]
+    if (is.character(value) && length(value) == 1L && nzchar(value)) lines <- c(lines, arg(role, .opnca_app_r_string(value)))
+  }
+  for (role in c("nominal_time", "infusion_duration", "lloq", "blq", "missing")) {
+    value <- config[[role]]
+    if (is.character(value) && length(value) == 1L && nzchar(value)) lines <- c(lines, arg(role, .opnca_app_r_string(value)))
+  }
+  excluded <- config[["excluded"]]
+  if (is.character(excluded) && length(excluded) == 1L && nzchar(excluded) &&
+      (!identical(excluded, .opnca_app_exclusion_column_name()) || has_exclusions)) {
+    lines <- c(lines, arg("excluded", .opnca_app_r_string(excluded)))
+  }
+  tau_column <- config[["tau_column"]]
+  tau <- suppressWarnings(as.numeric(config[["tau"]] %||% NA))
+  if (is.character(tau_column) && length(tau_column) == 1L && nzchar(tau_column)) {
+    lines <- c(lines, arg("tau", .opnca_app_r_string(tau_column)))
+  } else if (length(tau) == 1L && is.finite(tau) && tau > 0) {
+    lines <- c(lines, arg("tau", .opnca_app_r_number(tau)))
+  }
+  if (nzchar(config[["blq"]] %||% "") || nzchar(config[["lloq"]] %||% "")) {
+    defaults <- formals(opnca)[c("blq_predose", "blq_postdose", "blq_terminal")]
+    for (rule in names(defaults)) {
+      lines <- c(lines, arg(rule, .opnca_app_r_string(config[[rule]] %||% defaults[[rule]])))
+    }
+  }
+  metrics <- as.character(unlist(config[["metrics"]]))
+  if (length(metrics) == 0L) metrics <- .opnca_app_calculate_default_metrics()
+  lines <- c(lines, arg("metrics", .opnca_app_r_strings(metrics)))
+  group_by <- .opnca_app_group_by(config[["group_by"]])
+  if (length(group_by)) lines <- c(lines, arg("group_by", .opnca_app_r_strings(group_by)))
+  engine <- config[["engine"]] %||% "tensor"
+  if (!identical(engine, "tensor")) lines <- c(lines, arg("engine", .opnca_app_r_string(engine)))
+  blq_method <- config[["blq_method"]] %||% "conventional"
+  if (!identical(blq_method, "conventional")) {
+    lines <- c(lines, arg("model", paste0("blq_model(", .opnca_app_r_string(blq_method), ")")))
+  }
+  terminal <- .opnca_app_render_terminal(config[["terminal"]])
+  if (!is.null(terminal)) lines <- c(lines, arg("terminal", terminal))
+  c("fit <- opnca(", paste0("  ", lines, c(rep(",", length(lines) - 1L), "")), ")")
+}
+
+.opnca_app_render_terminal <- function(terminal) {
+  terminal <- terminal %||% list()
+  defaults <- .opnca_app_terminal_rule_defaults()
+  parts <- character()
+  value <- function(key) terminal[[key]] %||% defaults[[key]]
+  if (!identical(as.integer(value("min_points")), defaults$min_points)) {
+    parts <- c(parts, paste0("min_points = ", as.integer(value("min_points")), "L"))
+  }
+  if (!isTRUE(all.equal(as.double(value("adjusted_r2_tolerance")), defaults$adjusted_r2_tolerance))) {
+    parts <- c(parts, paste0("adjusted_r2_tolerance = ", .opnca_app_r_number(value("adjusted_r2_tolerance"))))
+  }
+  for (flag in c("exclude_tmax", "require_positive_lambda")) {
+    if (!identical(isTRUE(value(flag)), defaults[[flag]])) parts <- c(parts, paste0(flag, " = ", toupper(isTRUE(value(flag)))))
+  }
+  for (key in c("min_adjusted_r2", "min_half_life_span", "max_auc_extrapolated_pct")) {
+    v <- terminal[[key]]
+    if (!is.null(v) && !(is.character(v) && !nzchar(v))) parts <- c(parts, paste0(key, " = ", .opnca_app_r_number(v)))
+  }
+  if (!identical(value("compatibility"), defaults$compatibility)) {
+    parts <- c(parts, paste0("compatibility = ", .opnca_app_r_string(value("compatibility"))))
+  }
+  if (length(parts) == 0L) NULL else paste0("terminal_rules(", paste(parts, collapse = ", "), ")")
+}
+
+# The lines that read a file-backed session's input (as opncaRCode.loadLines()
+# writes them for the same source).
+.opnca_app_render_load_lines <- function(source) {
+  path <- .opnca_app_r_string(source$relpath)
+  top <- sub("/.*$", "/", source$relpath)
+  where <- if (grepl("/", source$relpath, fixed = TRUE)) top else source$relpath
+  read <- if (identical(source$format, "rds")) {
+    paste0("df <- readRDS(", path, ")")
+  } else {
+    paste0("df <- read.csv(", path, ", stringsAsFactors = FALSE)")
+  }
+  c(
+    paste0("# Run from the folder that holds ", where, ": this reads the file the app analysed"),
+    read,
+    "# Stop if that file has changed since",
+    paste0("stopifnot(unname(tools::md5sum(", path, ")) == ", .opnca_app_r_string(source$md5), ")")
+  )
+}
+
+# Recreate the app's own OPNCA_EXCLUDED column, which the input file does not
+# have, from the excluded (subject, time) pairs.
+.opnca_app_render_exclusion_code <- function(data, config) {
+  col <- .opnca_app_exclusion_column_name()
+  if (!identical(config[["excluded"]], col) || is.null(data[[col]])) {
+    return(character())
+  }
+  flagged <- as.logical(data[[col]]) %in% TRUE
+  if (!any(flagged)) {
+    return(character())
+  }
+  by_col <- .opnca_app_exclusion_source_column_name()
+  ids <- as.character(data[[config$id]])[flagged]
+  times <- as.double(data[[config$time]])[flagged]
+  reasons <- if (is.null(data[[by_col]])) rep("unspecified", sum(flagged)) else as.character(data[[by_col]])[flagged]
+  reasons[is.na(reasons) | !nzchar(reasons)] <- "unspecified"
+  c(
+    paste0("# Observations excluded in the app (", sum(flagged), ")"),
+    "excluded_points <- data.frame(",
+    paste0("  id     = ", .opnca_app_r_strings(ids), ","),
+    # as.character(), as paste() below writes the data's own times.
+    paste0("  time   = c(", paste(as.character(times), collapse = ", "), "),"),
+    paste0("  reason = ", .opnca_app_r_strings(reasons)),
+    ")",
+    paste0("df[[\"", col, "\"]] <- paste(df[[", .opnca_app_r_string(config$id), "]], df[[",
+           .opnca_app_r_string(config$time), "]]) %in%"),
+    "  paste(excluded_points$id, excluded_points$time)"
+  )
+}
+
+.opnca_app_render_script <- function(held, source, data, saved_at) {
+  exclusion <- .opnca_app_render_exclusion_code(data, held$config)
+  group_by <- .opnca_app_group_by(held$config[["group_by"]])
+  tables_fn <- paste(deparse(.opnca_app_export_tables), collapse = "\n")
+  c(
+    "# opnca analysis script, saved by the app's \"Save to run folder\"",
+    paste0("# opnca ", as.character(utils::packageVersion("opnca")), ", saved ", saved_at),
+    "# Run it with this folder as the working directory, e.g. Rscript analysis.R",
+    "",
+    "library(opnca)",
+    "",
+    .opnca_app_render_load_lines(source),
+    if (length(exclusion)) c("", exclusion),
+    "",
+    .opnca_app_render_call(held$config, "df", has_exclusions = length(exclusion) > 0L),
+    "",
+    "# The tables, built exactly as the app saved them in results/. They are",
+    "# written to replay/ so a replay never overwrites the saved run.",
+    paste0("export_tables <- ", tables_fn),
+    paste0("tables <- export_tables(fit, metrics = ", .opnca_app_r_strings(held$metrics), ", group_by = ",
+           if (length(group_by)) .opnca_app_r_strings(group_by) else "character()", ")"),
+    "dir.create(\"replay\", showWarnings = FALSE)",
+    "write.csv(tables$wide, file.path(\"replay\", \"opnca-parameters-wide.csv\"), row.names = FALSE, na = \"\")",
+    "write.csv(tables$long, file.path(\"replay\", \"opnca-parameters-long.csv\"), row.names = FALSE, na = \"\")",
+    "write.csv(tables$summary, file.path(\"replay\", \"opnca-summary.csv\"), row.names = FALSE, na = \"\")"
+  )
+}
+
+# ---- The held result --------------------------------------------------------
+
+# Called by the calculate route when exporting is enabled: keep what the save
+# needs, and an id the browser echoes back so a save can tell that the result
+# it holds is the one on screen.
+.opnca_app_hold_result <- function(dataset_env, body, fit, metrics) {
+  data_md5 <- .opnca_app_fingerprint(dataset_env$data)$md5
+  id_source <- jsonlite::toJSON(
+    list(config = body, load_id = dataset_env$load_id %||% 0L, data_md5 = data_md5),
+    auto_unbox = TRUE, null = "null", digits = NA
+  )
+  held <- list(
+    config_id = .opnca_app_sha256_text(as.character(id_source)),
+    config = body,
+    fit = fit,
+    metrics = metrics,
+    load_id = dataset_env$load_id %||% 0L,
+    data_md5 = data_md5,
+    ran_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  )
+  dataset_env$last_result <- held
+  held$config_id
+}
+
+# ---- Figures ----------------------------------------------------------------
+
+# Figures arrive as parallel arrays (figure_names, figure_formats,
+# figure_data as base64), not an array of objects: plumber2's JSON parser
+# turns an array of objects into a data frame. Names come from a fixed
+# pattern, never a path; each is checked by content and size.
+.opnca_app_validate_figures <- function(body) {
+  names <- as.character(unlist(body$figure_names %||% list()))
+  formats <- as.character(unlist(body$figure_formats %||% list()))
+  data <- as.character(unlist(body$figure_data %||% list()))
+  if (length(names) != length(formats) || length(names) != length(data)) {
+    stop("figure_names, figure_formats and figure_data must have the same length.", call. = FALSE)
+  }
+  if (length(names) > .opnca_app_export_figure_max_count()) {
+    stop("At most ", .opnca_app_export_figure_max_count(), " figures can be saved.", call. = FALSE)
+  }
+  if (anyDuplicated(names)) {
+    stop("Figure names must be unique.", call. = FALSE)
+  }
+  out <- list()
+  for (i in seq_along(names)) {
+    if (!grepl("^[a-z0-9][a-z0-9_-]{0,63}$", names[i])) {
+      stop("Invalid figure name '", names[i], "'.", call. = FALSE)
+    }
+    if (!(formats[i] %in% c("png", "svg"))) {
+      stop("Figure '", names[i], "' must be png or svg.", call. = FALSE)
+    }
+    if (nchar(data[i]) > ceiling(.opnca_app_export_figure_max_bytes() * 4 / 3) + 4L) {
+      stop("Figure '", names[i], "' is larger than the size limit.", call. = FALSE)
+    }
+    bytes <- tryCatch(jsonlite::base64_dec(data[i]), error = function(e) raw())
+    if (length(bytes) == 0L || length(bytes) > .opnca_app_export_figure_max_bytes()) {
+      stop("Figure '", names[i], "' is empty or larger than the size limit.", call. = FALSE)
+    }
+    if (identical(formats[i], "png")) {
+      if (length(bytes) < 8L || !identical(bytes[1:8], as.raw(c(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)))) {
+        stop("Figure '", names[i], "' is not a PNG image.", call. = FALSE)
+      }
+    } else {
+      text <- tryCatch(rawToChar(bytes), error = function(e) "")
+      head <- sub("^\ufeff", "", text)
+      if (!grepl("^\\s*(<\\?xml[^>]*>\\s*)?(<!--.*?-->\\s*)*(<!DOCTYPE[^>]*>\\s*)?<svg[\\s>]", head, perl = TRUE)) {
+        stop("Figure '", names[i], "' is not an SVG image.", call. = FALSE)
+      }
+      if (grepl("<script|javascript:|<foreignObject", text, ignore.case = TRUE)) {
+        stop("Figure '", names[i], "' contains active content.", call. = FALSE)
+      }
+    }
+    out[[length(out) + 1L]] <- list(name = names[i], format = formats[i], bytes = bytes)
+  }
+  out
+}
+
+# ---- Record and artifact index ---------------------------------------------
+
+.opnca_app_export_record <- function(held, dataset_env, config, saved_at, figures, input_sha256) {
+  data <- dataset_env$data
+  source <- dataset_env$source
+  body <- held$config
+  res <- as.data.frame(held$fit)
+  role <- function(name) {
+    v <- body[[name]]
+    if (is.character(v) && length(v) == 1L && nzchar(v)) v else NULL
+  }
+  group_by <- .opnca_app_group_by(body[["group_by"]])
+  counts <- .opnca_app_exclusion_counts(data)
+  col <- .opnca_app_exclusion_column_name()
+  flagged <- if (is.null(data[[col]])) logical(nrow(data)) else as.logical(data[[col]]) %in% TRUE
+  by_col <- .opnca_app_exclusion_source_column_name()
+  rules <- formals(opnca)[c("blq_predose", "blq_postdose", "blq_terminal")]
+  blq_rules <- lapply(names(rules), function(r) body[[r]] %||% rules[[r]])
+  names(blq_rules) <- names(rules)
+  tau <- suppressWarnings(as.numeric(body[["tau"]] %||% NA))
+  list(
+    opnca_version = as.character(utils::packageVersion("opnca")),
+    r_version = R.version.string,
+    run_at = held$ran_at,
+    saved_at = saved_at,
+    data = list(
+      label = dataset_env$source_label,
+      file = source$file,
+      path = source$relpath,
+      format = source$format,
+      sha256 = input_sha256,
+      file_md5 = source$md5,
+      n_rows = nrow(data),
+      n_columns = ncol(data),
+      md5 = held$data_md5
+    ),
+    context = source$context,
+    mapping = list(
+      id = role("id"), time = role("time"), concentration = role("concentration"), dose = role("dose"),
+      route = role("route"), excluded = role("excluded"), nominal_time = role("nominal_time"),
+      infusion_duration = role("infusion_duration"), lloq = role("lloq"), blq = role("blq"),
+      missing = role("missing"), tau = role("tau_column"), group_by = I(group_by)
+    ),
+    settings = list(
+      engine = body[["engine"]] %||% "tensor",
+      blq_method = body[["blq_method"]] %||% "conventional",
+      metrics = I(held$metrics),
+      tau = if (is.null(role("tau_column")) && length(tau) == 1L && is.finite(tau)) tau else NULL,
+      blq_rules = blq_rules
+    ),
+    terminal_rules = body[["terminal"]],
+    exclusions = list(
+      count = counts$excluded_count,
+      by_source = counts$by_source,
+      observations = data.frame(
+        id = as.character(data[[body[["id"]]]])[flagged],
+        time = as.double(data[[body[["time"]]]])[flagged],
+        source = if (is.null(data[[by_col]])) rep("unspecified", sum(flagged)) else as.character(data[[by_col]])[flagged],
+        stringsAsFactors = FALSE
+      )
+    ),
+    results = list(
+      n_profiles = length(unique(res$profile_id)),
+      n_metrics = length(unique(res$metric)),
+      n_groups = if (length(group_by)) nrow(unique(res[, group_by, drop = FALSE])) else NULL,
+      plan_hash = unique(res$plan_hash)[1],
+      input_hash = unique(res$input_hash)[1]
+    ),
+    script = "analysis.R",
+    figures = I(vapply(figures, function(f) paste0("results/figures/", f$name, ".", f$format), ""))
+  )
+}
+
+.opnca_app_media_type <- function(path) {
+  switch(tolower(tools::file_ext(path)),
+    r = "text/x-r", json = "application/json", csv = "text/csv", png = "image/png",
+    svg = "image/svg+xml", "application/octet-stream"
+  )
+}
+
+# ---- Atomic commit ----------------------------------------------------------
+
+.opnca_app_export_top_files <- function() c("analysis.R", "analysis-record.json", "artifacts.json")
+
+.opnca_app_is_symlink <- function(path) {
+  file.exists(path) && nzchar(Sys.readlink(path))
+}
+
+# Write `files` (a named list: relative path -> raw vector) into `root` as
+# one run. `before_commit` (tests) runs after staging, before anything moves.
+.opnca_app_commit_run <- function(root, files, overwrite = FALSE, before_commit = NULL) {
+  complete <- file.path(root, "COMPLETE")
+  results <- file.path(root, "results")
+  targets <- c(file.path(root, c(.opnca_app_export_top_files(), "COMPLETE")), results)
+  if (any(vapply(targets, .opnca_app_is_symlink, logical(1)))) {
+    stop(structure(class = c("opnca_export_error", "error", "condition"), list(
+      message = "The run folder holds a symbolic link where the export writes; nothing was saved.",
+      code = "UNSAFE_PATH", status = 409L, call = NULL
+    )))
+  }
+  if (!isTRUE(overwrite) && (file.exists(complete) || dir.exists(results))) {
+    stop(structure(class = c("opnca_export_error", "error", "condition"), list(
+      message = if (file.exists(complete)) {
+        "This run folder already holds a saved run. Saved runs are kept as they are unless you choose to replace them."
+      } else {
+        "This run folder already has a results/ folder from an unfinished save. Choose to replace it to save again."
+      },
+      code = "ALREADY_SAVED", status = 409L, call = NULL
+    )))
+  }
+  # Left behind by a save that was killed: never part of a run.
+  unlink(list.files(root, pattern = "^\\.staging-", all.files = TRUE, full.names = TRUE), recursive = TRUE)
+
+  staging <- file.path(root, paste0(".staging-", paste(sample(c(0:9, letters[1:6]), 16, TRUE), collapse = "")))
+  dir.create(staging)
+  committed <- FALSE
+  on.exit(if (!committed) unlink(staging, recursive = TRUE), add = TRUE)
+
+  for (rel in names(files)) {
+    path <- file.path(staging, rel)
+    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+    writeBin(files[[rel]], path)
+    rust_sync_path(path)
+  }
+  artifacts <- lapply(names(files), function(rel) {
+    path <- file.path(staging, rel)
+    list(path = rel, media_type = .opnca_app_media_type(rel), bytes = file.size(path), sha256 = .opnca_app_sha256_file(path))
+  })
+  index <- jsonlite::toJSON(list(artifacts = artifacts), auto_unbox = TRUE, pretty = TRUE, null = "null")
+  writeLines(as.character(index), file.path(staging, "artifacts.json"), useBytes = TRUE)
+  rust_sync_path(file.path(staging, "artifacts.json"))
+
+  # Check what is staged against what was meant to be written.
+  staged <- sort(list.files(staging, recursive = TRUE, all.files = TRUE))
+  if (!identical(staged, sort(c(names(files), "artifacts.json")))) {
+    stop("The staged run does not hold the expected files.", call. = FALSE)
+  }
+  for (a in artifacts) {
+    if (!identical(.opnca_app_sha256_file(file.path(staging, a$path)), a$sha256)) {
+      stop("A staged file does not match its hash: ", a$path, call. = FALSE)
+    }
+  }
+  if (is.function(before_commit)) before_commit(staging)
+
+  if (isTRUE(overwrite)) {
+    unlink(complete)
+    unlink(file.path(root, .opnca_app_export_top_files()))
+    unlink(results, recursive = TRUE)
+  }
+  for (f in .opnca_app_export_top_files()) {
+    if (!file.rename(file.path(staging, f), file.path(root, f))) stop("Could not move ", f, " into place.", call. = FALSE)
+  }
+  if (!file.rename(file.path(staging, "results"), results)) {
+    stop("Could not move results/ into place.", call. = FALSE)
+  }
+  marker <- jsonlite::toJSON(list(
+    saved_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+    artifacts_sha256 = .opnca_app_sha256_file(file.path(root, "artifacts.json"))
+  ), auto_unbox = TRUE)
+  writeLines(as.character(marker), file.path(staging, "COMPLETE"))
+  rust_sync_path(file.path(staging, "COMPLETE"))
+  rust_sync_path(root)
+  if (!file.rename(file.path(staging, "COMPLETE"), complete)) stop("Could not write the COMPLETE marker.", call. = FALSE)
+  rust_sync_path(root)
+  committed <- TRUE
+  unlink(staging, recursive = TRUE)
+  invisible(artifacts)
+}
+
+# ---- Route ------------------------------------------------------------------
+
+.opnca_route_export_save <- function(request, response, body, port, dataset_env) {
+  .opnca_route_validate_host(request, port)
+  fail <- function(status, code, message) {
+    response$status <- status
+    .opnca_error_envelope(code, message)
+  }
+  config <- dataset_env$config
+  body <- body %||% list()
+  held <- dataset_env$last_result
+  source <- dataset_env$source
+  if (is.null(source) || !identical(source$kind, "file")) {
+    return(fail(409L, "NOT_FILE_DATASET", "Only the dataset this session was started with can be saved to the run folder."))
+  }
+  if (is.null(held)) {
+    return(fail(409L, "NO_RESULT", "Run the analysis before saving it."))
+  }
+  current_md5 <- .opnca_app_fingerprint(dataset_env$data)$md5
+  if (!identical(body$config_id, held$config_id) || !identical(held$load_id, dataset_env$load_id %||% 0L) ||
+      !identical(held$data_md5, current_md5)) {
+    return(fail(409L, "STALE_RESULT", "The results on screen are not the latest analysis of this data. Run the analysis again, then save."))
+  }
+  if (!identical(unname(tools::md5sum(config$data_path)), source$md5)) {
+    return(fail(409L, "INPUT_CHANGED", "The input file has changed since the session started; it no longer matches the analysis."))
+  }
+  figures <- tryCatch(.opnca_app_validate_figures(body), error = function(e) e)
+  if (inherits(figures, "error")) {
+    return(fail(400L, "INVALID_FIGURE", conditionMessage(figures)))
+  }
+
+  saved_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  group_by <- .opnca_app_group_by(held$config[["group_by"]])
+  tables <- .opnca_app_export_tables(held$fit, held$metrics, group_by)
+  input_sha256 <- .opnca_app_sha256_file(config$data_path)
+  record <- .opnca_app_export_record(held, dataset_env, config, saved_at, figures, input_sha256)
+  script <- .opnca_app_render_script(held, source, dataset_env$data, saved_at)
+  text <- function(x) charToRaw(enc2utf8(x))
+  files <- list(
+    "analysis.R" = text(paste0(paste(script, collapse = "\n"), "\n")),
+    "analysis-record.json" = text(paste0(as.character(jsonlite::toJSON(
+      record, auto_unbox = TRUE, pretty = TRUE, null = "null", na = "null", digits = NA
+    )), "\n")),
+    "results/opnca-parameters-wide.csv" = text(.opnca_app_export_csv_text(tables$wide)),
+    "results/opnca-parameters-long.csv" = text(.opnca_app_export_csv_text(tables$long)),
+    "results/opnca-summary.csv" = text(.opnca_app_export_csv_text(tables$summary))
+  )
+  for (f in figures) {
+    files[[paste0("results/figures/", f$name, ".", f$format)]] <- f$bytes
+  }
+
+  result <- tryCatch(
+    .opnca_app_commit_run(config$output_dir, files, overwrite = isTRUE(body$overwrite)),
+    opnca_export_error = function(e) e,
+    error = function(e) e
+  )
+  if (inherits(result, "opnca_export_error")) {
+    return(fail(result$status, result$code, conditionMessage(result)))
+  }
+  if (inherits(result, "error")) {
+    return(fail(500L, "EXPORT_FAILED", paste("The run could not be saved:", conditionMessage(result))))
+  }
+  .opnca_ok_envelope(list(
+    saved = TRUE,
+    files = I(vapply(result, function(a) a$path, "")),
+    artifacts = "artifacts.json"
+  ))
+}

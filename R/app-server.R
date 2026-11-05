@@ -307,14 +307,14 @@
 # Dosing interval: `tau_column` names a column; otherwise `tau` is blank (none),
 # a number, or text naming a column (kept for older clients).
 .opnca_app_tau_arg <- function(data, body) {
-  tau_column <- body$tau_column
+  tau_column <- body[["tau_column"]]
   if (is.character(tau_column) && length(tau_column) == 1L && nzchar(tau_column)) {
     if (!(tau_column %in% names(data))) {
       stop(paste0("Column(s) not found in the loaded dataset: ", tau_column), call. = FALSE)
     }
     return(tau_column)
   }
-  tau <- body$tau
+  tau <- body[["tau"]]
   if (is.character(tau)) {
     tau <- if (!nzchar(trimws(tau))) NULL else if (tau %in% names(data)) tau else suppressWarnings(as.numeric(tau))
   }
@@ -367,7 +367,9 @@
   list(
     results = results,
     summary = as.data.frame(structure(summary(fit), class = "data.frame")),
-    group_by = group_by
+    group_by = group_by,
+    fit = fit,
+    metrics = metrics
   )
 }
 
@@ -1282,10 +1284,16 @@
     return(.opnca_error_envelope("CALCULATION_FAILED", conditionMessage(result)))
   }
 
+  # A session that can save runs keeps this result for the save
+  # (opnca-r#26); the id lets a save check it is the result on screen.
+  config_id <- if (is.null(dataset_env$config$output_dir)) NULL else {
+    .opnca_app_hold_result(dataset_env, body %||% list(), result$fit, result$metrics)
+  }
   .opnca_ok_envelope(list(
     results = result$results,
     summary = result$summary,
-    group_by = I(result$group_by)
+    group_by = I(result$group_by),
+    config_id = config_id
   ))
 }
 
@@ -1491,7 +1499,8 @@
     max_upload_bytes = .opnca_app_max_upload_bytes(config),
     preset_mapping = config$preset_mapping,
     persist_mapping = !identical(config$persist_mapping, FALSE),
-    storage_namespace = config$storage_namespace
+    storage_namespace = config$storage_namespace,
+    export_enabled = !is.null(config$output_dir)
   )
 }
 
@@ -1616,6 +1625,11 @@
   # code-server) delivers requests - and, when a base path is set, also
   # under it, so the session URL including the base path works directly
   # and through a proxy that forwards the full path.
+  if (!is.null(config$output_dir)) {
+    routes <- c(routes, list(list("post", "api/v1/export/save", function(request, response, body) {
+      .opnca_route_export_save(request, response, body, port, dataset_env)
+    })))
+  }
   if (!is.null(config$shutdown_token)) {
     routes <- c(routes, list(list("post", "api/v1/shutdown", function(request, response) {
       .opnca_route_shutdown(request, response, port, config)

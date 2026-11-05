@@ -1,0 +1,98 @@
+// "Save to run folder": the server writes a complete run (opnca-r#26).
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const crypto = require("crypto");
+const { test, expect } = require("@playwright/test");
+const { startServe, stopServe } = require("../helpers/opnca-serve");
+const { startApp, stopApp } = require("../helpers/opnca-app");
+
+test.describe.configure({ mode: "serial" });
+
+const runDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "opnca-save-")));
+let server;
+
+test.beforeAll(async () => {
+  server = await startServe({
+    prelude: [
+      "run <- " + JSON.stringify(runDir),
+      'dir.create(file.path(run, "input"))',
+      'file.copy(system.file("extdata", "grouped_sample.csv", package = "opnca"), file.path(run, "input", "analysis.csv"))'
+    ].join("\n"),
+    args: 'data_path = file.path(run, "input", "analysis.csv"), output_dir = run, lock_dataset = TRUE, ' +
+      'mapping = list(group_by = c("COHORT", "ARM"))'
+  });
+});
+test.afterAll(async () => { await stopServe(server); });
+
+const nav = (page, view) => page.locator('.tab-button[data-tab="' + view + '"]').click();
+const sha256 = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+
+async function run(page) {
+  await page.goto(server.url);
+  await expect(page.locator("#dataset-label")).toHaveText(/analysis\.csv/);
+  await nav(page, "codegen");
+  await page.locator('[data-preset="standard"]').click();
+  await expect(page.locator("#codegen-preview")).toBeEnabled();
+  await page.locator("#codegen-preview").click();
+  await expect(page.locator("#rs-params tbody tr").first()).toBeVisible({ timeout: 30000 });
+  await nav(page, "export");
+}
+
+test("saving writes the run folder, and the saved call is the one the app showed", async ({ page }) => {
+  await run(page);
+  await expect(page.locator("#ex-save-box")).toBeVisible();
+  await page.locator("#ex-save").click();
+  await expect(page.locator("#ex-save-status")).toContainText("Saved", { timeout: 60000 });
+
+  for (const f of ["COMPLETE", "analysis.R", "analysis-record.json", "artifacts.json", "results/opnca-parameters-wide.csv",
+    "results/figures/profiles-linear.png", "results/figures/profiles-log.png"]) {
+    expect(fs.existsSync(path.join(runDir, f)), f).toBe(true);
+  }
+  const artifacts = JSON.parse(fs.readFileSync(path.join(runDir, "artifacts.json"), "utf8")).artifacts;
+  expect(artifacts.some((a) => a.path.startsWith("results/figures/boxplot-"))).toBe(true);
+  for (const a of artifacts) {
+    expect(sha256(path.join(runDir, a.path)), a.path).toBe(a.sha256);
+  }
+
+  // The two code generators agree: the browser's opnca() call is the one in analysis.R.
+  const browserCall = await page.evaluate(() => window.opncaResults.call);
+  const script = fs.readFileSync(path.join(runDir, "analysis.R"), "utf8");
+  const start = script.indexOf("fit <- opnca(");
+  const serverCall = script.slice(start, script.indexOf("\n)\n", start) + 2);
+  expect(serverCall).toBe(browserCall);
+
+  // A second save is refused unless asked to replace the run.
+  await page.locator("#ex-save").click();
+  await expect(page.locator("#ex-save-status")).toContainText("already holds a saved run");
+  await page.locator("#ex-save-overwrite").check();
+  await page.locator("#ex-save").click();
+  await expect(page.locator("#ex-save-status")).toContainText("Saved");
+});
+
+test("a result made stale by an exclusion is not saved", async ({ page }) => {
+  await run(page);
+  await page.evaluate(async () => {
+    await window.opncaApi.postJson("/api/v1/dataset/exclude", { id: "USUBJID", time: "ACTUAL_TIME", point_ids: ["S03"], point_times: [1], source: "manual" });
+  });
+  await page.locator("#ex-save-overwrite").check();
+  await page.locator("#ex-save").click();
+  await expect(page.locator("#ex-save-status")).toContainText("Run the analysis again");
+});
+
+test("an ordinary opnca_app() session has no Save to run folder", async ({ page }) => {
+  const app = await startApp();
+  try {
+    await page.goto(app.url);
+    await nav(page, "codegen");
+    await page.locator("#codegen-preview").click();
+    await expect(page.locator("#rs-params tbody tr").first()).toBeVisible({ timeout: 30000 });
+    await nav(page, "export");
+    await expect(page.locator("#ex-record")).toBeVisible();
+    await expect(page.locator("#ex-save-box")).toBeHidden();
+    const status = await page.evaluate(async () => (await fetch(window.opncaApi.url("/api/v1/export/save"), { method: "POST", body: "{}" })).status);
+    expect(status).toBe(404);
+  } finally {
+    stopApp(app.process);
+  }
+});
