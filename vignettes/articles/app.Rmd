@@ -57,8 +57,13 @@ previous one. Once a dataset is loaded, the view provides:
   not), and an unmapped or unrecognised route is a data-check error that blocks
   the analysis. Columns are guessed from common names
   (`USUBJID`, `ACTUAL_TIME`, `CONC`, `DOSE`, ...). Any change is remembered in
-  the browser and applied to every other view, so the data only need to be
-  mapped once.
+  the browser for that dataset and applied to every other view, so the data
+  only need to be mapped once. A collapsed *More columns* group maps the
+  optional roles `opnca()` also accepts: nominal time, LLOQ, a BLQ flag, a
+  missing flag, infusion duration and the dosing interval as a column. These
+  are adopted automatically only when exactly one conventional name (such as
+  `LLOQ` or `BLQ`) is present and no other role uses it. Once a BLQ or LLOQ
+  column is mapped, the Analyze view shows the three BLQ rules.
 * Optional grouping columns: any number of the dataset's other columns (for
   example `COHORT`, `ARM` and `DOSE`), ticked in the order the results should be
   grouped. They are profile metadata, not part of the subject ID, and they never
@@ -66,6 +71,8 @@ previous one. Once a dataset is loaded, the view provides:
   error, since it usually means the subject ID does not separate the profiles,
   and a profile whose value is blank or `NA` is a check and is shown as its own
   *(missing)* group.
+
+  ![Two grouping columns, `COHORT` and `ARM`, ticked on the Data view of the bundled grouped example. The line under the chips states the order the results are grouped in.](img/data-view-grouping.png)
 
 * A preview of the first rows, sortable by column, so that a swapped time and
   concentration column or a stray header row is evident immediately.
@@ -221,6 +228,8 @@ statistics. These are the same statistics as `opnca calculate --group-summary`
 and the MCP server's grouped summaries. Missing grouping values appear as
 *(missing)*. The generated `opnca()` call carries `group_by` and ends with
 `summary(fit)`, and the exports keep the grouping columns after `profile_id`.
+
+![The Summary tab for the grouped example: one row per parameter and `COHORT` × `ARM` group, with the number of profiles, the number that contributed a value and the number without one beside the statistics.](img/results-group-by-columns.png)
 
 Without grouping columns, the selector offers dose when the dataset has more
 than one dose level: the parameter table gains a Dose column, the summary gets

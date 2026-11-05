@@ -55,6 +55,8 @@ const SHOTS = [
   { name: "outliers-result", scheme: "light", width: 1280, height: 1200, prepare: (p) => prepareAdvanced(p, "outliers", "run") },
   { name: "outliers-review", scheme: "light", width: 1280, height: 1200, prepare: (p) => prepareAdvanced(p, "outliers", "review") },
   { name: "outliers-applied", scheme: "light", width: 1280, height: 1200, prepare: (p) => prepareAdvanced(p, "outliers", "applied") },
+  { name: "data-view-grouping", scheme: "light", width: 1280, height: 1100, prepare: (p) => prepareGrouped(p, "data") },
+  { name: "results-group-by-columns", scheme: "light", width: 1280, height: 900, prepare: (p) => prepareGrouped(p, "summary") },
   { name: "dose-proportionality-setup", scheme: "light", width: 1280, height: 900, prepare: (p) => prepareDoseProportionality(p, "setup") },
   { name: "dose-proportionality-result", scheme: "light", width: 1280, height: 1900, prepare: (p) => prepareDoseProportionality(p, "run") },
   { name: "fim-idle", scheme: "light", width: 1280, height: 640, prepare: (p) => prepareAdvanced(p, "fim", "idle") },
@@ -132,6 +134,27 @@ async function loadMultiDose(page) {
   await page.locator('[data-preset="standard"]').click();
   await page.locator("#codegen-preview").click();
   await page.waitForSelector("#rs-params tbody tr");
+}
+
+// The grouped example (twelve profiles with COHORT, ARM and DOSE columns),
+// uploaded as a user's own file, with COHORT and ARM ticked as grouping
+// columns on the Data view; "summary" goes on to the grouped Summary tab.
+async function prepareGrouped(page, pane) {
+  await page.locator("#upload-input").setInputFiles(path.join(__dirname, "..", "..", "inst", "extdata", "grouped_sample.csv"));
+  await page.waitForFunction(() => document.getElementById("dataset-label").textContent.includes("uploaded file"));
+  await page.waitForFunction(() => /Subjects\s*\d+/.test(document.getElementById("data-stats").textContent));
+  await page.locator('[data-group-col="COHORT"]').check();
+  await page.locator('[data-group-col="ARM"]').check();
+  await page.waitForFunction(() => /COHORT .* ARM/.test(document.getElementById("group-by-order").textContent));
+  await page.waitForTimeout(600);
+  if (pane === "data") { return; }
+  await page.locator('.tab-button[data-tab="codegen"]').click();
+  await page.locator('[data-preset="standard"]').click();
+  await page.locator("#codegen-preview").click();
+  await page.waitForSelector("#rs-params tbody tr");
+  await page.locator("#rs-tab-summary").click();
+  await page.waitForSelector("#rs-summary tbody tr");
+  await page.waitForTimeout(500);
 }
 
 // The dose-proportionality demo is a metric table, so it opens its own view.
