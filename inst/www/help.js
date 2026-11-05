@@ -67,6 +67,15 @@
       ],
       tips: ["Excluded observations are dropped before fitting and shown as crosses.", "Models outside the best ten are fitted when you first tick them."]
     },
+    "dose-proportionality": {
+      title: "Dose proportionality",
+      steps: [
+        "Load a table with one row per subject and dose and an exposure value (the demo dose_proportionality_sample.csv is one), choose the three columns, and assess.",
+        "The strict and liberal decisions answer different questions and are both shown, each with its criterion and limits: read the one you need, and do not take one for the other.",
+        "A good log-log fit and dose proportionality are separate: the model adequacy card says whether a straight line describes the data, the decision cards whether the slope is close enough to 1."
+      ],
+      tips: ["The model needs positive doses and exposures.", "Several observations from one subject are not independent; the SE method on the power model card says how that was handled."]
+    },
     outliers: {
       title: "Outliers",
       steps: [

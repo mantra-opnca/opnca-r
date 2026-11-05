@@ -2194,3 +2194,25 @@ pre.code {
 .ex-save[hidden] {
   display: none;
 }
+
+/* Dose-proportionality view (opnca-r#31). */
+.dp-decisions {
+  align-items: stretch;
+}
+
+.dp-decision.dp-pass {
+  border-left: 4px solid var(--ok);
+}
+
+.dp-decision.dp-fail {
+  border-left: 4px solid var(--warn, var(--danger));
+}
+
+.dp-decision h4 {
+  margin: 0 0 var(--space-1);
+}
+
+.dp-verdict {
+  font-weight: 600;
+  margin: var(--space-2) 0;
+}

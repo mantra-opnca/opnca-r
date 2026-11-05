@@ -603,7 +603,7 @@
     }
   }
 
-  async function loadDemo(name, button) {
+  async function loadDemo(name, button, view) {
     window.opncaSetStatus("Loading " + name + "...");
     window.opncaSetBusy(button, true);
     var ticket = ++loadSeq;
@@ -612,6 +612,8 @@
       if (ticket !== loadSeq) { return; }
       renderPayload(payload);
       window.opncaSetStatus("Loaded " + name + ".");
+      // A demo that is not a concentration-time dataset has its own view.
+      if (view) { window.opncaShowView(view); }
     } catch (err) {
       window.opncaSetStatus("Could not load demo dataset: " + err.message, true);
     } finally {
@@ -629,7 +631,7 @@
         button.setAttribute("data-demo", row.name);
         button.appendChild(el("span", "demo-title", row.label));
         button.appendChild(el("span", "muted small", row.name));
-        button.addEventListener("click", function () { loadDemo(row.name, button); });
+        button.addEventListener("click", function () { loadDemo(row.name, button, row.view); });
         els.demoCards.appendChild(button);
       });
     } catch (err) {

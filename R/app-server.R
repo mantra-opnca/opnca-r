@@ -22,19 +22,28 @@
   list(ok = FALSE, data = NULL, error = list(code = code, message = message))
 }
 
-# Demo datasets bundled for the app - only genuinely concentration-time
-# "profile" shaped CSVs from inst/extdata are offered here; the other
-# bundled fixtures (bioequivalence, C-QTc, dose-proportionality, metabolite,
-# sampling-design priors) are shaped for analyses this app's v1 doesn't
-# cover (see the vignette's "what's not here yet" section).
+# Demo datasets bundled for the app: the concentration-time "profile" CSVs
+# from inst/extdata, and the dose-proportionality metric table, which has its
+# own view (see .opnca_app_demo_view()). The other bundled fixtures
+# (bioequivalence, C-QTc, metabolite, sampling-design priors) are shaped for
+# analyses the app does not cover yet (the vignette's "Features not available
+# in the app" lists them).
 .opnca_app_demo_datasets <- function() {
   list(
     "theoph_sample.csv" = "Theophylline (oral, single dose)",
     "theoph_full.csv" = "Theophylline (oral, all subjects)",
     "cohort_sample.csv" = "Synthetic cohort (mixed profiles)",
     "ascending_dose_sample.csv" = "Synthetic ascending-dose study (10-200 mg, 5 cohorts)",
-    "multidose_sample.csv" = "Synthetic multiple-dose regimen (Day 1 and steady state, tau = 12 h)"
+    "multidose_sample.csv" = "Synthetic multiple-dose regimen (Day 1 and steady state, tau = 12 h)",
+    "dose_proportionality_sample.csv" = "Dose-proportionality table (exposure by dose, 5-100 mg)"
   )
+}
+
+# The view a demo is for, when it is not a concentration-time dataset: it is
+# opened after loading, because the Analyze and Profiles views do not apply to it.
+.opnca_app_demo_view <- function(file) {
+  views <- list("dose_proportionality_sample.csv" = "dose-proportionality")
+  views[[file]] %||% ""
 }
 
 # Dosing interval (same unit as the time column) that goes with a demo file, so
@@ -953,6 +962,7 @@
   demos <- .opnca_app_demo_datasets()
   .opnca_ok_envelope(list(datasets = data.frame(
     name = names(demos), label = unlist(demos, use.names = FALSE),
+    view = vapply(names(demos), .opnca_app_demo_view, "", USE.NAMES = FALSE),
     stringsAsFactors = FALSE
   )))
 }
@@ -1581,6 +1591,9 @@
     }),
     list("post", "api/v1/analysis/outliers", function(request, response, body) {
       .opnca_route_analysis_outliers(request, response, body, port, dataset_env)
+    }),
+    list("post", "api/v1/analysis/dose-proportionality", function(request, response, body) {
+      .opnca_route_analysis_dose_proportionality(request, response, body, port, dataset_env)
     }),
     list("post", "api/v1/jobs", function(request, response, body) {
       .opnca_route_job_start(request, response, body, port, dataset_env, job_env)

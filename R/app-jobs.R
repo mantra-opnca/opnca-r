@@ -9,7 +9,24 @@
 # time (the loaded dataset is a single shared object). The synchronous
 # /api/v1/analysis/{fim,outliers} routes remain for scripted use.
 
-.opnca_job_kinds <- c(fim = "fim", outliers = "outliers")
+# The analyses the worker can run (opnca-r#31): the label the job banner
+# shows, how a request becomes a call to an exported function (`prepare`
+# returns `fn_name`, `args` and an optional `post`), and whether the app runs
+# it in the background. This is orchestration only: the worker always calls
+# an exported opnca function by name, and cancelling is killing the worker.
+# An analysis cheap enough to answer at once (dose proportionality) has its
+# own synchronous route instead of an entry here.
+.opnca_job_registry <- function() {
+  list(
+    fim = list(label = "Running FIM analysis", prepare = .opnca_prepare_fim, background = TRUE),
+    outliers = list(label = "Screening for outliers", prepare = .opnca_prepare_outliers, background = TRUE)
+  )
+}
+
+.opnca_job_kinds <- function() {
+  registry <- .opnca_job_registry()
+  names(registry)[vapply(registry, function(d) isTRUE(d$background), logical(1))]
+}
 
 .opnca_new_job_env <- function() {
   env <- new.env(parent = emptyenv())
@@ -59,7 +76,7 @@
 }
 
 .opnca_job_progress_label <- function(job) {
-  if (identical(job$kind, "fim")) "Running FIM analysis" else "Screening for outliers"
+  .opnca_job_registry()[[job$kind]]$label %||% "Running the analysis"
 }
 
 .opnca_job_remove_files <- function(job) {
@@ -131,9 +148,12 @@
 .opnca_route_job_start <- function(request, response, body, port, dataset_env, job_env) {
   .opnca_route_validate_host(request, port)
   kind <- (body %||% list())$kind
-  if (!is.character(kind) || length(kind) != 1L || !kind %in% .opnca_job_kinds) {
+  kinds <- .opnca_job_kinds()
+  if (!is.character(kind) || length(kind) != 1L || !kind %in% kinds) {
     response$status <- 400L
-    return(.opnca_error_envelope("UNKNOWN_JOB_KIND", "kind must be \"fim\" or \"outliers\"."))
+    return(.opnca_error_envelope(
+      "UNKNOWN_JOB_KIND", paste0("kind must be one of ", paste0("\"", kinds, "\"", collapse = ", "), ".")
+    ))
   }
 
   if (!is.null(job_env$active)) {
@@ -148,11 +168,7 @@
   }
 
   params <- (body %||% list())$params %||% list()
-  prep <- if (identical(kind, "fim")) {
-    .opnca_prepare_fim(params, dataset_env)
-  } else {
-    .opnca_prepare_outliers(params, dataset_env)
-  }
+  prep <- .opnca_job_registry()[[kind]]$prepare(params, dataset_env)
   if (isTRUE(prep$failed)) {
     response$status <- prep$status
     return(prep$envelope)

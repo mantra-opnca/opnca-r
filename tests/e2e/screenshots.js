@@ -55,6 +55,8 @@ const SHOTS = [
   { name: "outliers-result", scheme: "light", width: 1280, height: 1200, prepare: (p) => prepareAdvanced(p, "outliers", "run") },
   { name: "outliers-review", scheme: "light", width: 1280, height: 1200, prepare: (p) => prepareAdvanced(p, "outliers", "review") },
   { name: "outliers-applied", scheme: "light", width: 1280, height: 1200, prepare: (p) => prepareAdvanced(p, "outliers", "applied") },
+  { name: "dose-proportionality-setup", scheme: "light", width: 1280, height: 900, prepare: (p) => prepareDoseProportionality(p, "setup") },
+  { name: "dose-proportionality-result", scheme: "light", width: 1280, height: 1900, prepare: (p) => prepareDoseProportionality(p, "run") },
   { name: "fim-idle", scheme: "light", width: 1280, height: 640, prepare: (p) => prepareAdvanced(p, "fim", "idle") },
   { name: "fim-profile-compare", scheme: "light", width: 1280, height: 1500, prepare: (p) => prepareFimProfile(p, "compare") },
   { name: "morphometry-excluded", scheme: "light", width: 1280, height: 1000, prepare: (p) => prepareAdvanced(p, "morphometry", "excluded") },
@@ -130,6 +132,22 @@ async function loadMultiDose(page) {
   await page.locator('[data-preset="standard"]').click();
   await page.locator("#codegen-preview").click();
   await page.waitForSelector("#rs-params tbody tr");
+}
+
+// The dose-proportionality demo is a metric table, so it opens its own view.
+async function prepareDoseProportionality(page, state) {
+  await page.locator('[data-demo="dose_proportionality_sample.csv"]').click();
+  await page.waitForSelector("#panel-dose-proportionality:not([hidden])");
+  await page.waitForTimeout(500);
+  if (state === "setup") {
+    await page.locator("#panel-dose-proportionality details.tool-settings").first().evaluate((d) => { d.open = true; });
+    await page.locator("#panel-dose-proportionality details.an-group").evaluateAll((all) => all.forEach((d) => { d.open = true; }));
+    await page.waitForTimeout(300);
+    return;
+  }
+  await page.locator("#dp-run").click();
+  await page.waitForSelector("#dp-result:not([hidden]) #dp-chart-elasticity .main-svg", { timeout: 60000 });
+  await page.waitForTimeout(800);
 }
 
 async function prepareMultiDose(page, pane) {
@@ -373,6 +391,9 @@ async function prepareResultsCode(page) {
       await page.waitForSelector("#preview-card:not([hidden])");
       await shot.prepare(page);
       await page.evaluate(() => window.scrollTo(0, 0));
+      // Park the pointer in the corner so no card shows a hover state.
+      await page.mouse.move(1, 1);
+      await page.waitForTimeout(150);
       await page.screenshot({ path: path.join(OUT, shot.name + ".png"), fullPage: true });
       await context.close();
       console.log("wrote", shot.name + ".png");

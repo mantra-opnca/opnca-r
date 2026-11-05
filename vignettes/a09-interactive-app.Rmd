@@ -290,6 +290,26 @@ tabs then selects that column automatically, so a screening result can change
 what those tabs compute next and not only be read on its own. "Clear all
 applied exclusions" undoes it.
 
+**Dose proportionality**: runs [opnca_dose_proportionality()] on a table with
+one exposure value per subject and dose (`POST
+/api/v1/analysis/dose-proportionality`, synchronously, because the fit is
+closed-form). It has its own subject, dose and exposure pickers, because the
+table is not a concentration-time dataset, and the demo
+`dose_proportionality_sample.csv` opens it. The strict and liberal Hummel
+decisions are shown side by side, each with its criterion and limits, because
+they answer different questions; the power model, the exposure ratio across the
+dose range and the model-adequacy (lack-of-fit and curvature) results follow,
+with the observations and fitted line on log-log axes, the dose-normalised
+exposure by dose and the local slope by dose interval. The dashed slope-1 line
+is a reference, and the fitted line is drawn from the returned intercept and
+slope. A value the package returns as `NaN` is shown as not available with the
+reason, not as zero, and the model needs positive doses and exposures (a
+non-positive, missing or non-numeric value is refused with the reason).
+Several observations from one subject are not independent, and the SE method
+on the power model card says how they were handled. Exclusions made elsewhere
+in the app do not apply to this table. The three tables are published to the
+Export view.
+
 ## Long-running analyses
 
 FIM and outlier screening run in a separate worker process, so the app stays
@@ -301,7 +321,14 @@ because the engine does not report how far along it is.
 
 ## Features not available in the app
 
-Bioequivalence and optimal sampling-design visualization are not available in
-the app, and `opnca_bioequivalence()` and `opnca_sampling_design()` are
-available from the console only. The NCA tab's "Preview results" covers
-`opnca()` itself and not these other entry points.
+The app is a local convenience over exported functions, not a different
+analysis engine: each view calls the function it names and displays what it
+returns. Bioequivalence ([opnca_bioequivalence()]), concentration-QTc
+([opnca_cqt()]), metabolite and unbound PK ([opnca_metabolite()]) and optimal
+sampling design ([opnca_sampling_design()]) have no view yet and are available
+from the console only (planned in
+[#33](https://github.com/mantra-opnca/opnca-r/issues/33),
+[#34](https://github.com/mantra-opnca/opnca-r/issues/34),
+[#35](https://github.com/mantra-opnca/opnca-r/issues/35) and
+[#36](https://github.com/mantra-opnca/opnca-r/issues/36)). The Analyze view's
+"Run analysis" covers `opnca()` itself and not these other entry points.
