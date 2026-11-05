@@ -62,6 +62,9 @@ opnca-ml = { path = "./crates/opnca-ml" }
 ndarray = "0.15"
 serde_json = "1"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [profile.release]
 lto = true
 codegen-units = 1

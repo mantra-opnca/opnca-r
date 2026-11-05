@@ -108,6 +108,12 @@ test_that(".opnca_app_pid_looks_like_app_server matches on command line content"
   )
   expect_true(.opnca_app_pid_looks_like_app_server(123))
 
+  for (cmd in c("R --no-echo -e opnca::opnca_serve(data_path='a.csv')",
+                "R --no-echo --file=/lib/R/library/opnca/scripts/serve.R --args --data-path a.csv")) {
+    testthat::local_mocked_bindings(run = function(...) list(stdout = cmd), .package = "processx")
+    expect_true(.opnca_app_pid_looks_like_app_server(123), info = cmd)
+  }
+
   testthat::local_mocked_bindings(
     run = function(...) list(stdout = "some-unrelated-process"),
     .package = "processx"

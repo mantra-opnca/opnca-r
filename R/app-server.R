@@ -51,13 +51,20 @@
   make.names(tools::file_path_sans_ext(file))
 }
 
-.opnca_app_source_info <- function(kind, file = NULL) {
-  list(
-    kind = kind,
-    file = file,
-    r_name = if (is.null(file)) "df" else .opnca_app_demo_r_name(file),
-    package = "opnca",
-    tau = if (identical(kind, "demo")) .opnca_app_demo_tau(file) else NULL
+# `kind` is "demo", "upload", "provided" (a data frame given to opnca_app())
+# or "file" (opnca_serve()). A "file" source also carries `relpath` (where
+# generated code reads it, never absolute), `format` ("csv" or "rds"), the
+# file's `md5` and the launch `context`.
+.opnca_app_source_info <- function(kind, file = NULL, ...) {
+  c(
+    list(
+      kind = kind,
+      file = file,
+      r_name = if (identical(kind, "demo") && !is.null(file)) .opnca_app_demo_r_name(file) else "df",
+      package = "opnca",
+      tau = if (identical(kind, "demo")) .opnca_app_demo_tau(file) else NULL
+    ),
+    list(...)
   )
 }
 
@@ -84,10 +91,19 @@
   utils::read.csv(path, stringsAsFactors = FALSE)
 }
 
-.opnca_app_max_upload_bytes <- function() 5 * 1024 * 1024
+.opnca_app_max_upload_bytes <- function(config = list()) config$max_upload_bytes %||% (5 * 1024 * 1024)
 
 .opnca_app_read_uploaded_csv <- function(text) {
   utils::read.csv(text = text, stringsAsFactors = FALSE)
+}
+
+# A session started with lock_dataset = TRUE keeps its dataset (opnca-r#25).
+.opnca_app_dataset_locked <- function(dataset_env, response) {
+  if (!isTRUE(dataset_env$config$lock_dataset)) {
+    return(NULL)
+  }
+  response$status <- 403L
+  .opnca_error_envelope("DATASET_LOCKED", "This session's dataset is fixed; it cannot be replaced.")
 }
 
 .opnca_app_dataset_summary <- function(dataset_env) {
@@ -825,7 +841,9 @@
   .opnca_ok_envelope(c(
     list(
       package_version = as.character(utils::packageVersion("opnca")),
-      config = .opnca_app_public_config(dataset_env$config %||% list())
+      config = .opnca_app_public_config(dataset_env$config %||% list()),
+      source = dataset_env$source,
+      context = dataset_env$source$context
     ),
     .opnca_app_dataset_summary(dataset_env)
   ))
@@ -842,6 +860,10 @@
 
 .opnca_route_datasets_demo_load <- function(request, response, name, port, dataset_env) {
   .opnca_route_validate_host(request, port)
+  locked <- .opnca_app_dataset_locked(dataset_env, response)
+  if (!is.null(locked)) {
+    return(locked)
+  }
 
   data <- .opnca_app_load_demo_dataset(name)
   if (is.null(data)) {
@@ -856,6 +878,10 @@
 
 .opnca_route_datasets_upload <- function(request, response, body, port, dataset_env) {
   .opnca_route_validate_host(request, port)
+  locked <- .opnca_app_dataset_locked(dataset_env, response)
+  if (!is.null(locked)) {
+    return(locked)
+  }
 
   # A missing Content-Length header (get_header() returns NULL) makes
   # as.numeric() produce a zero-length vector, not NA - guard with
@@ -863,7 +889,7 @@
   # evaluating false. Best-effort: an unknown/unparseable length just
   # skips this check rather than blocking the upload.
   content_length <- suppressWarnings(as.numeric(request$get_header("Content-Length")))
-  if (length(content_length) == 1 && !is.na(content_length) && content_length > .opnca_app_max_upload_bytes()) {
+  if (length(content_length) == 1 && !is.na(content_length) && content_length > .opnca_app_max_upload_bytes(dataset_env$config)) {
     response$status <- 413L
     return(.opnca_error_envelope("UPLOAD_TOO_LARGE", "Uploaded file exceeds the size limit."))
   }
@@ -1354,7 +1380,12 @@
 # The browser-visible part of a session's launch configuration, sent in
 # /api/v1/meta. Never carries a filesystem path.
 .opnca_app_public_config <- function(config) {
-  list(base_path = config$base_path %||% "/")
+  list(
+    base_path = config$base_path %||% "/",
+    lock_dataset = isTRUE(config$lock_dataset),
+    max_upload_bytes = .opnca_app_max_upload_bytes(config),
+    preset_mapping = config$preset_mapping
+  )
 }
 
 # Copy the static frontend for a session that runs under a base path and
@@ -1478,7 +1509,13 @@
   # code-server) delivers requests - and, when a base path is set, also
   # under it, so the session URL including the base path works directly
   # and through a proxy that forwards the full path.
-  api <- plumber2::api(host = "127.0.0.1")
+  if (!is.null(config$shutdown_token)) {
+    routes <- c(routes, list(list("post", "api/v1/shutdown", function(request, response) {
+      .opnca_route_shutdown(request, response, port, config)
+    })))
+  }
+
+  api <- plumber2::api(host = "127.0.0.1", max_request_size = config$max_upload_bytes)
   for (prefix in unique(c("/", base_path))) {
     api <- plumber2::api_statics(api, at = prefix, path = www_dir, fallthrough = TRUE, except = "api")
     for (route in routes) {

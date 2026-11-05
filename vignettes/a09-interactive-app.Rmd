@@ -109,6 +109,59 @@ session$url()
 #> "http://127.0.0.1:53123/apps/opnca/"
 ```
 
+## Running under a supervisor
+
+`opnca_app()` suits an R session: it copies a data frame to a temporary file
+and runs the server in a background process. A program that manages the app
+for someone (a launcher, a workflow tool, a test harness) needs something
+else: one process it starts and stops, a dataset named by its file, and a way
+to know when the server is ready. `opnca_serve()` provides that. It runs in the
+calling process until it is stopped:
+
+```sh
+Rscript -e 'opnca::opnca_serve(data_path = "input/analysis.csv", port = 0)'
+```
+
+The same settings are accepted as command-line options by a script that ships
+with the package, so the supervisor does not have to write R code into a
+string:
+
+```sh
+SERVE="$(Rscript -e 'cat(system.file("scripts", "serve.R", package = "opnca"))')"
+Rscript "$SERVE" --data-path input/analysis.csv --output-dir . --port 0 \
+  --mapping mapping.json --context analyte=parent --context run_id=r-0042 \
+  --lock-dataset
+```
+
+Once the server listens, it writes one line to standard output, for example
+`OPNCA_READY {"url":"http://127.0.0.1:53123/","host":"127.0.0.1","port":53123,"pid":4711}`,
+and `GET <url>api/v1/health` answers from then on. SIGINT or SIGTERM (macOS,
+Linux) and CTRL_C or CTRL_BREAK (Windows) stop it in an orderly way, with exit
+status 0. On Windows, `TerminateProcess` ends the process at once instead; the
+port is still released. With `--shutdown-token-env NAME` (or the
+`shutdown_token` argument), `POST <url>api/v1/shutdown` with the header
+`X-Opnca-Shutdown-Token` set to that token also stops it. The token is read
+from an environment variable so that it never appears in the process list.
+
+The options do the following:
+
+- `label` and `context` name the dataset in the app's header and in the
+  analysis record.
+- `mapping` (a named list, or a JSON file) gives the column mapping. The Data
+  view opens with it, ahead of any mapping remembered in the browser and of
+  the app's guesses; a role it leaves out is guessed. Every column it names
+  must exist in the data, or the launch fails.
+- `lock_dataset = TRUE` keeps the dataset: the upload and demo routes answer
+  403 and the page shows no upload or demo controls. Excluding observations
+  still works, because exclusions are part of the analysis.
+- `max_upload_bytes` sets the largest request body, 5 MiB by default.
+- `base_path` and `allowed_hosts` work as they do for `opnca_app()`.
+- `output_dir` names the directory that generated code is relative to.
+
+The input is recorded as a `file` source: the app knows the file's base name,
+its path relative to `output_dir` (or only its base name when it is outside
+that directory) and its MD5. No absolute path reaches the browser.
+
 ## Tabs
 
 **Data**: load a demo or upload a CSV, check it against the recognised

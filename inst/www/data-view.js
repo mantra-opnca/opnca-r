@@ -39,6 +39,13 @@
   var REQUIRED = ["id", "time", "concentration", "route"];
   var currentSchema = null;
   var mapping = {};
+  // The session's launch settings from /api/v1/meta (opnca_serve(): preset
+  // mapping, locked dataset, upload limit).
+  var config = {};
+  // Choices made on the Data view for the dataset now loaded. They outlive a
+  // schema refresh (an exclusion edit keeps the load id), so a preset or a
+  // remembered mapping never undoes them.
+  var sessionChoice = { loadId: null, mapping: null };
 
   function guess(role, columns) {
     var upper = columns.map(function (c) { return c.toUpperCase(); });
@@ -60,28 +67,52 @@
     }
   }
 
-  function resolveMapping(columns) {
-    var saved = loadSavedMapping();
+  // The launcher's preset mapping applies to the file it launched with, not
+  // to a dataset uploaded later in the same session.
+  function presetFor(schema) {
+    var preset = config.preset_mapping;
+    return preset && schema.source && schema.source.kind === "file" ? preset : null;
+  }
+
+  // Each role comes from, in order: the synthetic OPNCA_EXCLUDED column (the
+  // app's own exclusions, always adopted), a choice made in this session, the
+  // launcher's preset, a mapping remembered in this browser, and a guess from
+  // the column names. A preset replaces the remembered mapping entirely.
+  function resolveMapping(schema) {
+    var columns = schema.columns;
+    var own = sessionChoice.loadId === schema.load_id ? sessionChoice.mapping : null;
+    var preset = presetFor(schema);
+    var saved = preset ? {} : loadSavedMapping();
+    function usable(role, pick) {
+      return typeof pick === "string" && (pick === "" ? REQUIRED.indexOf(role) === -1 : columns.indexOf(pick) !== -1);
+    }
     var out = {};
     Object.keys(GUESSES).forEach(function (role) {
-      var pick = saved[role];
       var guessed = guess(role, columns);
-      if (role === "excluded" && guessed) {
-        // The synthetic OPNCA_EXCLUDED column (written by Outliers) is always adopted.
-        out[role] = guessed;
-      } else if (typeof pick === "string" && (pick === "" ? REQUIRED.indexOf(role) === -1 : columns.indexOf(pick) !== -1)) {
+      if (role === "excluded" && columns.indexOf("OPNCA_EXCLUDED") !== -1) {
+        out[role] = "OPNCA_EXCLUDED";
+      } else if (own && usable(role, own[role])) {
+        out[role] = own[role];
+      } else if (preset && usable(role, preset[role])) {
+        out[role] = preset[role];
+      } else if (usable(role, saved[role])) {
         // A remembered choice, including an explicit "(none)" for optional roles.
-        out[role] = pick;
+        out[role] = saved[role];
       } else {
         out[role] = guessed;
       }
     });
-    // Grouping columns are never guessed: only a remembered choice that still
-    // names columns of this dataset.
-    out.group_by = [].concat(Array.isArray(saved.group_by) ? saved.group_by : []).filter(function (c) {
+    // Grouping columns are never guessed: only a choice that still names
+    // columns of this dataset.
+    var groups = own ? own.group_by : preset && preset.group_by !== undefined ? preset.group_by : saved.group_by;
+    out.group_by = asArray(groups).filter(function (c) {
       return columns.indexOf(c) !== -1;
     });
     return out;
+  }
+
+  function rememberChoice() {
+    sessionChoice = { loadId: currentSchema.load_id, mapping: window.opncaMapping() };
   }
 
   // The identity, time and concentration columns cannot be grouping columns.
@@ -160,6 +191,7 @@
       picked.push(col);
     }
     mapping.group_by = picked;
+    rememberChoice();
     window.opncaStorage.set("opnca.mapping", JSON.stringify(mapping));
     lastQc = null;
     renderGroupBy(currentSchema);
@@ -176,6 +208,7 @@
     }
     mapping[role] = select.value;
     renderGroupBy(currentSchema);
+    rememberChoice();
     window.opncaStorage.set("opnca.mapping", JSON.stringify(mapping));
     lastQc = null;
     renderStats();
@@ -203,6 +236,16 @@
 
   var lastPayload = null;
   var lastQc = null;
+
+  // The launch context of a file-backed session (analyte, run id, ...).
+  function contextText(source) {
+    var context = source && source.context;
+    if (!context || typeof context !== "object") {
+      return "";
+    }
+    return Object.keys(context).filter(function (k) { return context[k] !== null && context[k] !== ""; })
+      .map(function (k) { return " \u00b7 " + k + ": " + context[k]; }).join("");
+  }
 
   function renderStats() {
     if (!lastPayload) {
@@ -264,9 +307,9 @@
     currentSchema.source_label = payload.source_label;
     currentSchema.source = payload.source;
     currentSchema.load_id = payload.load_id;
-    mapping = resolveMapping(currentSchema.columns);
+    mapping = resolveMapping(currentSchema);
     var rows = payload.schema.n_rows;
-    els.label.textContent = payload.source_label + " (" + rows + " rows)";
+    els.label.textContent = payload.source_label + " (" + rows + " rows)" + contextText(payload.source);
     els.chip.classList.add("loaded");
 
     var standard = payload.report && payload.report.standard_detected;
@@ -398,6 +441,7 @@
       if (meta.package_version) {
         els.version.textContent = "v" + meta.package_version;
       }
+      applyConfig(meta.config || {});
       if (!meta.loaded) {
         els.label.textContent = "No dataset loaded.";
         return;
@@ -410,6 +454,20 @@
     }
   }
   window.opncaRefreshSchema = refreshSchema;
+
+  function applyConfig(next) {
+    config = next;
+    window.opncaConfig = next;
+    var loadOptions = document.getElementById("load-options");
+    if (loadOptions) {
+      loadOptions.hidden = !!next.lock_dataset;
+    }
+    var limit = document.getElementById("upload-limit");
+    if (limit && next.max_upload_bytes) {
+      var mb = next.max_upload_bytes / (1024 * 1024);
+      limit.textContent = (mb >= 1 ? +mb.toFixed(1) + "\u00a0MB" : Math.round(next.max_upload_bytes / 1024) + "\u00a0KB");
+    }
+  }
 
   async function loadDemo(name, button) {
     window.opncaSetStatus("Loading " + name + "...");
@@ -481,6 +539,11 @@
     uploadFile(event.dataTransfer.files[0]);
   });
 
-  loadDemoList();
-  refreshSchema();
+  // The launch settings decide whether demos are offered at all, so read them
+  // (through the first schema load) before listing them.
+  refreshSchema().then(function () {
+    if (!config.lock_dataset) {
+      loadDemoList();
+    }
+  });
 })();

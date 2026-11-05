@@ -116,9 +116,10 @@ reference:
       - print.opnca_format_report
 
   - title: "Interactive app"
-    desc: "A local plumber2 + vanilla-JS app for browsing profiles, generating opnca() code, and visualizing morphometry/FIM results."
+    desc: "A local plumber2 + vanilla-JS app for browsing profiles, generating opnca() code, and visualizing morphometry/FIM results. opnca_serve() runs it from a file, in the foreground, for a program that supervises it."
     contents:
       - opnca_app
+      - opnca_serve
       - stop_opnca_app
       - OpncaAppSession
 

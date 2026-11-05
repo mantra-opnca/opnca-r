@@ -5092,6 +5092,76 @@ fn rust_group_summary(
     List::from_names_and_values(&names, cols)
 }
 
+/// `opnca_serve()`'s SIGTERM hook. Base R cannot trap SIGTERM (it ends the process
+/// at once), so `action = "install"` sets a handler that only records the signal,
+/// `"pending"` reports whether one arrived (the server loop polls this once per cycle
+/// and then stops in an orderly way), and `"restore"` puts the previous handler back.
+/// Returns FALSE where there is no SIGTERM (Windows) or the call fails.
+/// @noRd
+#[extendr]
+fn rust_serve_sigterm(action: &str) -> bool {
+    serve_signals::call(action)
+}
+
+#[cfg(unix)]
+mod serve_signals {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+
+    static PENDING: AtomicBool = AtomicBool::new(false);
+    static PREVIOUS: Mutex<Option<libc::sigaction>> = Mutex::new(None);
+
+    extern "C" fn on_sigterm(_signal: libc::c_int) {
+        PENDING.store(true, Ordering::SeqCst);
+    }
+
+    pub fn call(action: &str) -> bool {
+        match action {
+            "install" => install(),
+            "pending" => PENDING.load(Ordering::SeqCst),
+            "restore" => restore(),
+            _ => false,
+        }
+    }
+
+    fn install() -> bool {
+        PENDING.store(false, Ordering::SeqCst);
+        // SAFETY: a zeroed sigaction is a valid starting value; the handler only
+        // stores to an atomic, which is async-signal-safe.
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = on_sigterm as extern "C" fn(libc::c_int) as libc::sighandler_t;
+            libc::sigemptyset(&mut action.sa_mask);
+            let mut previous: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(libc::SIGTERM, &action, &mut previous) != 0 {
+                return false;
+            }
+            if let Ok(mut slot) = PREVIOUS.lock() {
+                if slot.is_none() {
+                    *slot = Some(previous);
+                }
+            }
+        }
+        true
+    }
+
+    fn restore() -> bool {
+        let previous = PREVIOUS.lock().ok().and_then(|mut slot| slot.take());
+        match previous {
+            // SAFETY: restores the action saved by install().
+            Some(previous) => unsafe { libc::sigaction(libc::SIGTERM, &previous, std::ptr::null_mut()) == 0 },
+            None => false,
+        }
+    }
+}
+
+#[cfg(not(unix))]
+mod serve_signals {
+    pub fn call(_action: &str) -> bool {
+        false
+    }
+}
+
 extendr_module! {
     mod opnca;
     fn rust_calculate;
@@ -5110,4 +5180,5 @@ extendr_module! {
     fn rust_composite_key;
     fn rust_profile_groups;
     fn rust_group_summary;
+    fn rust_serve_sigterm;
 }

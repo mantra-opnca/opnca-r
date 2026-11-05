@@ -266,6 +266,19 @@
     return lines.join("\n") + "\n";
   }
 
+  function sourceRecord(source) {
+    if (!source || !source.kind) {
+      return null;
+    }
+    var out = { kind: source.kind };
+    ["file", "relpath", "format", "md5"].forEach(function (k) {
+      if (source[k] !== undefined && source[k] !== null) {
+        out[k] = source[k];
+      }
+    });
+    return out;
+  }
+
   async function buildRecord() {
     var results = state.results;
     var config = results.config || {};
@@ -273,9 +286,10 @@
     var fingerprint = {};
     var exclusions = { excluded_count: 0, by_source: {}, rows: [] };
     var version = "";
+    var meta = {};
     try {
       fingerprint = await api.getJson("/api/v1/dataset/fingerprint");
-      var meta = await api.getJson("/api/v1/meta");
+      meta = await api.getJson("/api/v1/meta");
       version = meta.package_version || "";
       if (mapping.id && mapping.time && mapping.concentration) {
         exclusions = await api.getJson("/api/v1/dataset/exclusions?" + new URLSearchParams({
@@ -295,6 +309,10 @@
         n_columns: fingerprint.n_columns === undefined ? null : fingerprint.n_columns,
         md5: fingerprint.md5 || null
       },
+      // A file-backed session (opnca_serve()) names its input file and the
+      // launch context it was given; neither carries an absolute path.
+      source: sourceRecord(meta.source),
+      context: meta.context || null,
       mapping: {
         id: config.id || null, time: config.time || null, concentration: config.concentration || null,
         dose: config.dose || null, route: config.route || null, excluded: config.excluded || null,

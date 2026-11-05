@@ -309,6 +309,7 @@ name = "opnca"
 version = "0.2.0"
 dependencies = [
  "extendr-api",
+ "libc",
  "ndarray 0.15.6",
  "opnca-backend-ndarray",
  "opnca-io",
