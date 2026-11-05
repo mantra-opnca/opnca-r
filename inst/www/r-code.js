@@ -60,10 +60,15 @@ window.opncaRCode = (function () {
   }
 
   // The line(s) that put that data in scope: read the example straight from
-  // the installed package, or note that df is the reader's own data frame.
+  // the installed package, read the file a file-backed session (opnca_serve())
+  // was started with by its relative path, or note that df is the reader's
+  // own data frame.
   function loadLines(dataset) {
     var ds = dataset || window.opncaDataset;
     var source = ds && ds.source;
+    if (source && source.kind === "file" && source.relpath) {
+      return fileLoadLines(source);
+    }
     if (source && source.kind === "demo" && source.file) {
       return [
         "# Example data bundled with the package",
@@ -75,6 +80,26 @@ window.opncaRCode = (function () {
       "# df stands for your own data frame, e.g. read from a CSV file (replace the path)",
       "df <- read.csv(\"your_data.csv\")"
     ];
+  }
+
+  // A file-backed dataset (opnca-r#27): read with the reader the app used
+  // (read.csv(stringsAsFactors = FALSE), or readRDS()), from the path relative
+  // to the run folder, and stop if the file is not the one the app analysed.
+  function fileLoadLines(source) {
+    var path = quote(source.relpath);
+    var slash = source.relpath.lastIndexOf("/");
+    var where = slash === -1
+      ? "the folder that holds " + source.relpath
+      : "the folder that holds " + source.relpath.slice(0, source.relpath.indexOf("/")) + "/";
+    var read = source.format === "rds"
+      ? "df <- readRDS(" + path + ")"
+      : "df <- read.csv(" + path + ", stringsAsFactors = FALSE)";
+    var lines = ["# Run from " + where + ": this reads the file the app analysed", read];
+    if (source.md5) {
+      lines.push("# Stop if that file has changed since");
+      lines.push("stopifnot(unname(tools::md5sum(" + path + ")) == " + quote(source.md5) + ")");
+    }
+    return lines;
   }
 
   // Put generated code in a <pre>, including - when `column` is the app's own
