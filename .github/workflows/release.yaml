@@ -166,7 +166,9 @@ jobs:
     name: binary (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     strategy:
-      fail-fast: true
+      # A failure on one platform must not hide the result on the others: a
+      # single run should show every platform's problems.
+      fail-fast: false
       # One asset per R minor and architecture. Supported matrix: the current R
       # release minor (documented in vignettes/articles/install.Rmd). Add the
       # previous minor here when a consumer needs it.
@@ -180,6 +182,10 @@ jobs:
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -206,9 +212,10 @@ jobs:
           native() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
 
           VER="${{ needs.prepare.outputs.version }}"
-          SRC="$(native "$PWD/src-pkgs/${{ needs.prepare.outputs.vendored_tarball }}")"
-          # shellcheck disable=SC2016  # R code, deliberately not expanded by the shell
-          RMINOR="$(Rscript -e 'cat(R.version$major, sub("\\..*", "", R.version$minor), sep = ".")')"
+          # tar must get a relative path: GNU tar on Windows reads "C:/..." as host:file
+          SRC_REL="src-pkgs/${{ needs.prepare.outputs.vendored_tarball }}"
+          SRC="$(native "$PWD/$SRC_REL")"
+          RMINOR="$(Rscript .github/scripts/r-info.R minor)"
           BASE="opnca_${VER}_R${RMINOR}_${{ matrix.name }}"
           ASSET="${BASE}.${{ matrix.ext }}"
           mkdir -p out logs lib
@@ -227,7 +234,8 @@ jobs:
             echo "the vendored build touched the network" >&2; exit 1
           fi
 
-          LOCKSHA="$(tar -xzOf "$SRC" opnca/src/rust/Cargo.lock > logs/Cargo.lock && Rscript -e 'cat(unname(tools::sha256sum("logs/Cargo.lock")))')"
+          tar -xzOf "$SRC_REL" opnca/src/rust/Cargo.lock > logs/Cargo.lock
+          LOCKSHA="$(Rscript .github/scripts/r-info.R sha256 logs/Cargo.lock)"
           {
             echo "asset: ${ASSET}"
             echo "package: opnca"
@@ -235,7 +243,7 @@ jobs:
             echo "platform: ${{ matrix.platform }}"
             echo "arch: ${{ matrix.arch }}"
             echo "r_minor: ${RMINOR}"
-            echo "r_version: $(Rscript -e 'cat(as.character(getRversion()))')"
+            echo "r_version: $(Rscript .github/scripts/r-info.R version)"
             echo "rustc: $(rustc --version)"
             echo "cargo: $(cargo --version)"
             echo "target: ${{ matrix.target }}"
@@ -256,18 +264,20 @@ jobs:
           path: out/*
           if-no-files-found: error
 
+      # the logs matter most when the build fails
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: build-logs-${{ matrix.name }}
           path: logs/*
-          if-no-files-found: error
+          if-no-files-found: ignore
 
   verify-binaries:
     needs: [prepare, binaries]
     name: verify binary (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - {name: macos-arm64,    os: blacksmith-6vcpu-macos-15}

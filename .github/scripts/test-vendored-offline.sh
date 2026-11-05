@@ -26,11 +26,30 @@ mkdir -p "${LOGS}"
 die() { echo "FAIL: $*" >&2; exit 1; }
 
 # ---- network cutter ----------------------------------------------------------
+# sudo resets the environment (and replaces PATH with its secure_path), so
+# anything the install needs must be handed across explicitly: the R library
+# holding the package's R dependencies (R_LIBS_USER), the Rust toolchain
+# (PATH, RUSTUP_HOME) and the like. An allowlist is used instead of `sudo -E`
+# because -E depends on the sudoers policy of the runner. NOT_CRAN is
+# deliberately absent: install_once sets or clears it per case.
+PASSTHROUGH_VARS=(PATH HOME USER LOGNAME LANG LC_ALL TZ TMPDIR R_LIBS R_LIBS_USER R_LIBS_SITE \
+                  R_HOME RUSTUP_HOME CARGO_NET_OFFLINE)
+passthrough_env() {   # prints NAME=value for each variable that is set
+  local v
+  for v in "${PASSTHROUGH_VARS[@]}"; do
+    [ -n "${!v:-}" ] && printf '%s\n' "${v}=${!v}"
+  done
+  return 0
+}
+
 cut_network() {   # cut_network <cmd...>
+  local envargs=()
+  while IFS= read -r line; do envargs+=("${line}"); done < <(passthrough_env)
   case "$(uname -s)" in
     Linux)
       if command -v unshare >/dev/null && sudo -n true 2>/dev/null; then
-        sudo unshare -n -- sudo -n -u "$(id -un)" -E env "PATH=${PATH}" "HOME=${HOME}" "$@"
+        # a new network namespace as root, then back to the calling user
+        sudo -n unshare -n -- sudo -n -u "$(id -un)" env "${envargs[@]}" "$@"
         return
       fi ;;
     Darwin)
