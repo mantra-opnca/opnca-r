@@ -1,4 +1,4 @@
-# opnca (development version)
+# opnca 0.2.7
 
 ## Launcher security (#40)
 
