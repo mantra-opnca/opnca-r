@@ -286,6 +286,58 @@ test_that("opnca_serve() stops in an orderly way on SIGTERM", {
   expect_false(.opnca_app_port_is_open("127.0.0.1", server$info$port))
 })
 
+# These run on every platform, Windows included, where the signal tests above are
+# skipped: the token route and killing the process are how a supervisor stops a
+# server there (opnca-r#43).
+test_that("opnca_serve(shutdown_token =) stops through the token route on every platform", {
+  token <- "0123456789abcdef-token"
+  server <- start_serve(serve_call(data_path = cohort_csv(), port = 0L, shutdown_token = token))
+  url <- server$info$url
+  call <- function(...) {
+    httr2::request(paste0(url, "api/v1/shutdown")) |> httr2::req_method("POST") |>
+      httr2::req_headers(...) |> httr2::req_error(is_error = function(x) FALSE) |> httr2::req_perform()
+  }
+  expect_identical(httr2::resp_status(call()), 403L)
+  expect_identical(httr2::resp_status(call(`X-Opnca-Shutdown-Token` = "wrong-token-0123456789")), 403L)
+  expect_true(health(url)$ok)
+  expect_identical(httr2::resp_status(call(`X-Opnca-Shutdown-Token` = token)), 202L)
+  expect_identical(wait_exit(server$process), 0L)
+  expect_false(.opnca_app_port_is_open("127.0.0.1", server$info$port))
+})
+
+test_that("killing the server through processx releases its port (the whole process tree on Windows)", {
+  server <- start_serve(serve_call(data_path = cohort_csv(), port = 0L))
+  expect_true(health(server$info$url)$ok)
+  expect_true(.opnca_app_port_is_open("127.0.0.1", server$info$port))
+  server$process$kill()
+  server$process$wait(15000)
+  expect_false(server$process$is_alive())
+  deadline <- Sys.time() + 10
+  while (.opnca_app_port_is_open("127.0.0.1", server$info$port) && Sys.time() < deadline) {
+    Sys.sleep(0.2)
+  }
+  expect_false(.opnca_app_port_is_open("127.0.0.1", server$info$port))
+})
+
+# On Windows `Rscript.exe` is only a launcher and the R process that holds the port is
+# its descendant, so ending the process a supervisor started does not end the server
+# (measured, not assumed: see "Readiness and stopping" in ?opnca_serve). The pid of the
+# ready line is the R process, and terminating it is the documented way to stop the
+# server without the token route.
+test_that("terminating the pid in the ready line stops the server, on Windows as well", {
+  server <- start_serve(serve_call(data_path = cohort_csv(), port = 0L))
+  expect_true(health(server$info$url)$ok)
+  expect_true(.opnca_app_port_is_open("127.0.0.1", server$info$port))
+  tools::pskill(server$info$pid) # TerminateProcess on Windows, SIGTERM elsewhere
+  deadline <- Sys.time() + 15
+  while (.opnca_app_port_is_open("127.0.0.1", server$info$port) && Sys.time() < deadline) {
+    Sys.sleep(0.2)
+  }
+  expect_false(.opnca_app_port_is_open("127.0.0.1", server$info$port))
+  server$process$wait(15000)
+  expect_false(server$process$is_alive())
+})
+
 test_that("serve.R takes the settings as options and stops through the token route", {
   script <- system.file("scripts", "serve.R", package = "opnca")
   skip_if(!nzchar(script), "serve.R is not installed")

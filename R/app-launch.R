@@ -291,16 +291,26 @@
 #' Once the server is listening it writes one line to standard output:
 #' `OPNCA_READY {"url": ..., "host": ..., "port": ..., "pid": ...}`. After that,
 #' `GET <url>api/v1/health` answers `{"ok": true, ...}` and can be used as a
-#' probe. The process is a single process holding the port.
+#' probe. On macOS and Linux the `pid` is the process `Rscript` started.
 #'
-#' The server stops in an orderly way, and `opnca_serve()` returns `0`
-#' (so `Rscript` exits with status 0), on SIGINT or SIGTERM on macOS and
-#' Linux, and on CTRL_C or CTRL_BREAK on Windows. Windows has no SIGTERM; a
-#' `TerminateProcess` call (what most process libraries do to "kill" a
-#' process there) ends it at once without the orderly stop, which still
-#' releases the port. When `shutdown_token` is given, `POST <url>api/v1/shutdown`
-#' with the header `X-Opnca-Shutdown-Token: <token>` also stops it, on every
-#' platform.
+#' On macOS and Linux the server stops in an orderly way, and `opnca_serve()`
+#' returns `0` (so `Rscript` exits with status 0), on SIGINT or SIGTERM. When
+#' `shutdown_token` is given, `POST <url>api/v1/shutdown` with the header
+#' `X-Opnca-Shutdown-Token: <token>` also stops it in an orderly way, and it
+#' is the stop to use on Windows.
+#'
+#' Windows differs, and was measured with R 4.4 and `Rscript.exe`:
+#' * `Rscript.exe` is only a launcher. The R process that holds the port is
+#'   its descendant and has a different process id, which is the `pid` of the
+#'   ready line. Terminating `Rscript.exe` alone (what `TerminateProcess` on
+#'   the id of the process you started does) leaves the server running. To end
+#'   it without the token route, terminate the `pid` of the ready line, or the
+#'   whole process tree. That ends it at once, with no orderly stop, and
+#'   releases the port.
+#' * There is no SIGTERM. A console CTRL_BREAK event ended the process, but R
+#'   does not handle it: the exit status was 3221225786 (0xC000013A,
+#'   `STATUS_CONTROL_C_EXIT`) and not 0. A console CTRL_C event did not stop
+#'   the server in the tests made. Do not rely on either.
 #'
 #' @section Requests from other sites:
 #' A web page open in another tab can make the browser send a request to the
@@ -536,8 +546,9 @@ opnca_serve <- function(data_path,
   paste("OPNCA_READY", jsonlite::toJSON(info, auto_unbox = TRUE))
 }
 
-# Run the API until SIGINT/SIGTERM (or CTRL_C/CTRL_BREAK on Windows) or the
-# token-protected shutdown route asks it to stop. fiery checks for a stop at
+# Run the API until SIGINT/SIGTERM or the token-protected shutdown route asks
+# it to stop (see the "Readiness and stopping" section of ?opnca_serve for what
+# does and does not work on Windows). fiery checks for a stop at
 # the end of every service cycle, so the server always closes its socket
 # through its own on.exit() before this returns.
 .opnca_serve_run <- function(api, host, port, config, control) {

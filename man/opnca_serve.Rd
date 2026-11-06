@@ -148,16 +148,28 @@ too.
 Once the server is listening it writes one line to standard output:
 \verb{OPNCA_READY \{"url": ..., "host": ..., "port": ..., "pid": ...\}}. After that,
 \verb{GET <url>api/v1/health} answers \verb{\{"ok": true, ...\}} and can be used as a
-probe. The process is a single process holding the port.
+probe. On macOS and Linux the \code{pid} is the process \code{Rscript} started.
 
-The server stops in an orderly way, and \code{opnca_serve()} returns \code{0}
-(so \code{Rscript} exits with status 0), on SIGINT or SIGTERM on macOS and
-Linux, and on CTRL_C or CTRL_BREAK on Windows. Windows has no SIGTERM; a
-\code{TerminateProcess} call (what most process libraries do to "kill" a
-process there) ends it at once without the orderly stop, which still
-releases the port. When \code{shutdown_token} is given, \verb{POST <url>api/v1/shutdown}
-with the header \verb{X-Opnca-Shutdown-Token: <token>} also stops it, on every
-platform.
+On macOS and Linux the server stops in an orderly way, and \code{opnca_serve()}
+returns \code{0} (so \code{Rscript} exits with status 0), on SIGINT or SIGTERM. When
+\code{shutdown_token} is given, \verb{POST <url>api/v1/shutdown} with the header
+\verb{X-Opnca-Shutdown-Token: <token>} also stops it in an orderly way, and it
+is the stop to use on Windows.
+
+Windows differs, and was measured with R 4.4 and \code{Rscript.exe}:
+\itemize{
+\item \code{Rscript.exe} is only a launcher. The R process that holds the port is
+its descendant and has a different process id, which is the \code{pid} of the
+ready line. Terminating \code{Rscript.exe} alone (what \code{TerminateProcess} on
+the id of the process you started does) leaves the server running. To end
+it without the token route, terminate the \code{pid} of the ready line, or the
+whole process tree. That ends it at once, with no orderly stop, and
+releases the port.
+\item There is no SIGTERM. A console CTRL_BREAK event ended the process, but R
+does not handle it: the exit status was 3221225786 (0xC000013A,
+\code{STATUS_CONTROL_C_EXIT}) and not 0. A console CTRL_C event did not stop
+the server in the tests made. Do not rely on either.
+}
 }
 
 \section{Requests from other sites}{

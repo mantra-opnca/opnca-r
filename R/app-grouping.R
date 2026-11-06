@@ -315,7 +315,7 @@
     if (length(group_by) > 0L) {
       kind <- if (length(group_by) == 1L) "column" else "combination"
       views <- c(list(list(
-        id = "legacy", label = paste(group_by, collapse = " × "), kind = kind, columns = group_by
+        id = "legacy", label = paste(group_by, collapse = " \u00d7 "), kind = kind, columns = group_by
       )), views)
     }
     parsed <- list(extras = group_by, views = views, default = views[[1L]]$id)
@@ -411,7 +411,7 @@
       labels <- rep("(all profiles)", length(ids))
     } else {
       ids <- as.character(groups$profile_id)
-      labels <- do.call(paste, c(lapply(v$columns, function(col) .opnca_app_group_label(groups[[col]])), sep = " × "))
+      labels <- do.call(paste, c(lapply(v$columns, function(col) .opnca_app_group_label(groups[[col]])), sep = " \u00d7 "))
     }
     profile_groups[[v$id]] <- as.list(stats::setNames(labels, ids))
   }

@@ -235,7 +235,10 @@
   extra <- setdiff(c("request", "response"), inner)
   fm <- c(fm, stats::setNames(rep(list(quote(expr = )), length(extra)), extra))
   guarded <- function() {
-    blocked <- .opnca_guard_route(request, response, config, public)
+    # `request` and `response` are formals added below when the handler lacks
+    # them, so read them from the frame instead of naming them as variables.
+    frame <- mget(c("request", "response"))
+    blocked <- .opnca_guard_route(frame$request, frame$response, config, public)
     if (!is.null(blocked)) {
       return(blocked)
     }

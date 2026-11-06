@@ -138,13 +138,23 @@ Rscript "$SERVE" --data-path input/analysis.csv --output-dir . --port 0 \
 
 Once the server listens, it writes one line to standard output, for example
 `OPNCA_READY {"url":"http://127.0.0.1:53123/","host":"127.0.0.1","port":53123,"pid":4711}`,
-and `GET <url>api/v1/health` answers from then on. SIGINT or SIGTERM (macOS,
-Linux) and CTRL_C or CTRL_BREAK (Windows) stop it in an orderly way, with exit
-status 0. On Windows, `TerminateProcess` ends the process at once instead; the
-port is still released. With `--shutdown-token-env NAME` (or the
-`shutdown_token` argument), `POST <url>api/v1/shutdown` with the header
-`X-Opnca-Shutdown-Token` set to that token also stops it. The token is read
-from an environment variable so that it never appears in the process list.
+and `GET <url>api/v1/health` answers from then on. On macOS and Linux, SIGINT or
+SIGTERM stops it in an orderly way, with exit status 0. With
+`--shutdown-token-env NAME` (or the `shutdown_token` argument),
+`POST <url>api/v1/shutdown` with the header `X-Opnca-Shutdown-Token` set to
+that token also stops it in an orderly way; the token is read from an
+environment variable so that it never appears in the process list. The token
+route is the stop to use on Windows, where the other ways differ (measured with
+R 4.4):
+
+- `Rscript.exe` is only a launcher. The R process that holds the port is its
+  descendant and has a different process id, the `pid` of the ready line.
+  Terminating the process you started leaves the server running; terminate the
+  `pid` of the ready line (or the whole process tree) instead. That ends the
+  server at once, without an orderly stop, and releases the port.
+- A console CTRL_BREAK event ended the process, but R does not handle it: the
+  exit status was 3221225786 (`STATUS_CONTROL_C_EXIT`), not 0. A console CTRL_C
+  event did not stop the server in the tests made. Do not rely on either.
 
 The options do the following:
 
