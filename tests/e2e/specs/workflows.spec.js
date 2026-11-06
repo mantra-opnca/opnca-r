@@ -1143,15 +1143,23 @@ test("fim profile mode: Compare models explains the ranking, filters and groups 
   await expect(insight).toContainText("BIC");
   await expect(page.locator(".fim-compare-table tbody tr").first().locator("td").nth(3)).toHaveText("0");
 
-  // At most four models can be marked; the fifth is refused with a message.
-  const boxes = page.locator(".fim-compare-table tbody input[type=checkbox]");
-  for (let i = 0; i < 4; i++) { await boxes.nth(i).check(); }
+  // At most four models can be marked; the fifth is refused with a message. The models are marked
+  // by name, not by row position: where the engine ranks the badly identified candidates (an
+  // enterohepatic or saturable structure can fit a single profile almost perfectly) moves with
+  // the starting values it is given, and this test is about the overlay, not about that ranking.
+  if (await showAll.count()) { await showAll.click(); }
+  const markByName = (name) => page.getByRole("checkbox", { name: "Compare " + name, exact: true }).check();
+  await markByName("2-Comp Oral / zero-order");
+  await markByName("2-Comp Oral / first-order / MM elimination");
+  await markByName("2-Comp Oral / saturable absorption");
+  // The fourth is the best-ranked row not yet marked, whichever structure that is.
+  await page.locator(".fim-compare-table tbody input[type=checkbox]:not(:checked)").first().check();
   await expect(page.locator(".fim-selected .selected-chip")).toHaveCount(4);
-  await boxes.nth(4).check();
+  await page.locator(".fim-compare-table tbody input[type=checkbox]:not(:checked)").first().check();
   await expect(page.locator("#status")).toContainText("up to 4 models");
   await expect(page.locator(".fim-selected .selected-chip")).toHaveCount(4);
-  // The marked models are drawn on the main plot: rank 3 comes with the top-k the engine returned,
-  // ranks 57 and 28 are fitted on demand (exact structure selection).
+  // The marked models are drawn on the main plot: the ones within the top-k the engine returned come
+  // with it, the others are fitted on demand (exact structure selection).
   const legend = (name) => page.locator("#fim-chart .legendtext", { hasText: name });
   await expect(legend("2-Comp Oral / zero-order")).toBeVisible({ timeout: 30000 });
   await expect(legend("2-Comp Oral / first-order / MM elimination")).toBeVisible({ timeout: 30000 });
@@ -1258,7 +1266,13 @@ test("help: the drawer explains the current view, follows navigation, and stays 
 
   // Typing a question mark in a field is just typing.
   await nav(page, "data");
+  // Navigation is asynchronous (it goes through the URL hash) and ends by moving focus to the view's
+  // heading. Focus the field only after that, or the view switch takes the focus back, and the "?" is
+  // typed with the document, not the field, as its target.
+  await expect(page.locator("#panel-data")).toBeVisible();
+  await expect(page.locator("#panel-data h2")).toBeFocused();
   await page.locator('[data-mapping-role="id"]').focus();
+  await expect(page.locator('[data-mapping-role="id"]')).toBeFocused();
   await page.keyboard.press("?");
   await expect(dialog).toBeHidden();
   await healthy(page, monitor, "help closed");
