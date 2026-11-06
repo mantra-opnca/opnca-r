@@ -15,6 +15,7 @@ opnca_serve(
   allowed_hosts = NULL,
   output_dir = NULL,
   allow_overwrite = TRUE,
+  require_blq_rules = FALSE,
   lock_dataset = FALSE,
   max_upload_bytes = 5 * 1024^2,
   shutdown_token = NULL,
@@ -45,7 +46,9 @@ combination of them all, the default view), \code{grouping} (a list with
 and two or more \code{columns}; and \code{default_view}: \code{"none"}, \code{"dose"},
 \code{"route"}, an additional column or a combination label; set it instead of
 \code{group_by}), \code{tau} (a positive number or a column name) and
-\code{blq_predose}, \code{blq_postdose}, \code{blq_terminal} (as in \code{\link[=opnca]{opnca()}}). Every
+\code{blq_method} (\code{"conventional"} or \code{"censored_lognormal"}, as in
+\code{\link[=blq_model]{blq_model()}}) and \code{blq_predose}, \code{blq_postdose}, \code{blq_terminal} (as in
+\code{\link[=opnca]{opnca()}}). Every
 column must exist in the data. The Data view opens with this mapping, and
 it takes priority over a mapping remembered in the browser and over the
 app's guesses.}
@@ -72,6 +75,17 @@ unticked save is. After a successful save the Export view stays in a
 saved state for that run; changing anything means starting a new run.
 Meant for a launcher whose publications pin a run's file hashes.
 Default \code{TRUE}.}
+
+\item{require_blq_rules}{If \code{TRUE}, the session never picks a BLQ rule for
+the user: the three rule selects (\code{blq_predose}, \code{blq_postdose},
+\code{blq_terminal}) start empty unless the preset \code{mapping} supplies them,
+Calculate stays disabled until all three are set, and
+\verb{POST api/v1/analysis/calculate} (and the profile viewer's terminal fit)
+answers 400 \code{BLQ_RULES_REQUIRED} until they are. The generated code always
+states all three. \code{\link[=opnca]{opnca()}}'s own defaults are unchanged. Default \code{FALSE}.
+Only the page fills the rules in from the preset \code{mapping}: an API client
+that calls \verb{POST api/v1/analysis/calculate} without them gets the 400
+even when the preset names them, so it must send the rules it wants.}
 
 \item{lock_dataset}{If \code{TRUE}, the dataset cannot be replaced: the upload
 and demo routes answer 403 and the app shows no upload or demo controls.

@@ -288,6 +288,34 @@
 # The optional observation roles and BLQ rules an analysis request may carry
 # (opnca-r#29), as opnca() arguments. A role that is absent or "" is left out;
 # the BLQ rules default to opnca()'s own defaults.
+# The BLQ rules a session that requires an explicit choice (`require_blq_rules`
+# of opnca_serve()) has not been given, in the order of opnca()'s arguments.
+# Always empty for a session without the requirement. A rule counts as given
+# only when the request names one of the real rules: "" is not a choice.
+.opnca_app_unset_blq_rules <- function(config, body) {
+  if (!isTRUE(config$require_blq_rules)) {
+    return(character())
+  }
+  rules <- c("blq_predose", "blq_postdose", "blq_terminal")
+  given <- vapply(rules, function(rule) {
+    value <- body[[rule]]
+    is.character(value) && length(value) == 1L && !is.na(value) && value %in% .opnca_app_blq_rules()
+  }, logical(1))
+  rules[!given]
+}
+
+# The 400 answer for a request that lacks them, or NULL.
+.opnca_app_blq_rules_required <- function(response, dataset_env, body) {
+  unset <- .opnca_app_unset_blq_rules(dataset_env$config, body)
+  if (length(unset) == 0L) {
+    return(NULL)
+  }
+  response$status <- 400L
+  .opnca_error_envelope("BLQ_RULES_REQUIRED", paste0(
+    "This session needs the BLQ rules chosen explicitly. Not set: ", paste(unset, collapse = ", "), "."
+  ))
+}
+
 .opnca_app_observation_args <- function(data, body) {
   roles <- c("nominal_time", "infusion_duration", "lloq", "blq", "missing")
   cols <- list()
@@ -808,11 +836,24 @@
     if (is.null(col)) next
     raw <- data[[col]]
     flag <- if (is.character(raw) || is.factor(raw)) as.logical(as.character(raw)) else as.logical(raw)
-    bad <- is.na(flag) & !is.na(raw) & nzchar(trimws(as.character(raw)))
+    text <- trimws(as.character(raw))
+    # opnca() reads these columns with as.logical() and needs TRUE or FALSE in
+    # every row: a blank or NA is as unusable as "Y". Nothing is converted for
+    # the user (an ADaM "Y"/"" flag is not guessed to mean TRUE/FALSE).
+    blank <- is.na(raw) | !nzchar(text)
+    other <- is.na(flag) & !blank
+    bad <- other | blank
     if (any(bad)) {
+      seen <- if (any(other)) {
+        paste0("e.g. '", as.character(raw[which(other)[1]]), "'", if (any(blank)) paste0("; ", sum(blank), " blank or missing") else "")
+      } else {
+        "all blank or missing"
+      }
       add("error", paste0(role, "_not_logical"), paste0(
-        "The ", toupper(role), " column '", col, "' must hold TRUE/FALSE (or 1/0); ", sum(bad),
-        " value(s) are neither (e.g. '", as.character(raw[which(bad)[1]]), "')."
+        "The ", toupper(role), " column '", col, "' must hold TRUE/FALSE (or 1/0) in every row; ", sum(bad),
+        " value(s) are neither (", seen, "). ",
+        "opnca() does not convert other values: make a logical column first, for example ",
+        "df$", col, " <- df$", col, " == \"Y\", and map that column."
       ), ids[bad])
     }
   }
@@ -1309,6 +1350,10 @@
     response$status <- 404L
     return(missing_dataset)
   }
+  required <- .opnca_app_blq_rules_required(response, dataset_env, body)
+  if (!is.null(required)) {
+    return(required)
+  }
 
   result <- tryCatch(.opnca_app_run_calculate_full(dataset_env$data, body), error = function(e) e)
   if (inherits(result, "opnca_grouping_error")) {
@@ -1347,6 +1392,10 @@
   if (!is.null(missing_dataset)) {
     response$status <- 404L
     return(missing_dataset)
+  }
+  required <- .opnca_app_blq_rules_required(response, dataset_env, body)
+  if (!is.null(required)) {
+    return(required)
   }
 
   result <- tryCatch(.opnca_app_terminal_fit(dataset_env$data, body), error = function(e) e)
@@ -1545,7 +1594,8 @@
     persist_mapping = !identical(config$persist_mapping, FALSE),
     storage_namespace = config$storage_namespace,
     export_enabled = !is.null(config$output_dir),
-    allow_overwrite = !identical(config$allow_overwrite, FALSE)
+    allow_overwrite = !identical(config$allow_overwrite, FALSE),
+    require_blq_rules = isTRUE(config$require_blq_rules)
   )
 }
 

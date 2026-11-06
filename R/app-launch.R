@@ -17,8 +17,14 @@
   c("exclude", "zero", "half-lloq", "lloq-over-sqrt2")
 }
 
+# The values of `blq_model(method = )`.
+.opnca_app_blq_methods <- function() {
+  c("conventional", "censored_lognormal")
+}
+
 .opnca_app_mapping_roles <- function() {
-  c(.opnca_app_column_roles(), "group_by", "grouping", "tau", "blq_predose", "blq_postdose", "blq_terminal")
+  c(.opnca_app_column_roles(), "group_by", "grouping", "tau", "blq_method",
+    "blq_predose", "blq_postdose", "blq_terminal")
 }
 
 # A preset `grouping` (opnca-r#37): additional grouping `columns`, explicit
@@ -162,6 +168,14 @@
       } else {
         stop("`mapping$tau` must be a positive number or the name of a column in the data.", call. = FALSE)
       }
+    } else if (identical(role, "blq_method")) {
+      if (!is.character(value) || length(value) != 1L || !(value %in% .opnca_app_blq_methods())) {
+        stop(
+          "`mapping$blq_method` must be one of ", paste0('"', .opnca_app_blq_methods(), '"', collapse = ", "), ".",
+          call. = FALSE
+        )
+      }
+      out$blq_method <- value
     } else {
       if (!is.character(value) || length(value) != 1L || !(value %in% .opnca_app_blq_rules())) {
         stop(
@@ -325,7 +339,9 @@
 #'   and two or more `columns`; and `default_view`: `"none"`, `"dose"`,
 #'   `"route"`, an additional column or a combination label; set it instead of
 #'   `group_by`), `tau` (a positive number or a column name) and
-#'   `blq_predose`, `blq_postdose`, `blq_terminal` (as in [opnca()]). Every
+#'   `blq_method` (`"conventional"` or `"censored_lognormal"`, as in
+#'   [blq_model()]) and `blq_predose`, `blq_postdose`, `blq_terminal` (as in
+#'   [opnca()]). Every
 #'   column must exist in the data. The Data view opens with this mapping, and
 #'   it takes priority over a mapping remembered in the browser and over the
 #'   app's guesses.
@@ -347,6 +363,16 @@
 #'   saved state for that run; changing anything means starting a new run.
 #'   Meant for a launcher whose publications pin a run's file hashes.
 #'   Default `TRUE`.
+#' @param require_blq_rules If `TRUE`, the session never picks a BLQ rule for
+#'   the user: the three rule selects (`blq_predose`, `blq_postdose`,
+#'   `blq_terminal`) start empty unless the preset `mapping` supplies them,
+#'   Calculate stays disabled until all three are set, and
+#'   `POST api/v1/analysis/calculate` (and the profile viewer's terminal fit)
+#'   answers 400 `BLQ_RULES_REQUIRED` until they are. The generated code always
+#'   states all three. [opnca()]'s own defaults are unchanged. Default `FALSE`.
+#'   Only the page fills the rules in from the preset `mapping`: an API client
+#'   that calls `POST api/v1/analysis/calculate` without them gets the 400
+#'   even when the preset names them, so it must send the rules it wants.
 #' @param lock_dataset If `TRUE`, the dataset cannot be replaced: the upload
 #'   and demo routes answer 403 and the app shows no upload or demo controls.
 #'   Excluding observations still works.
@@ -395,6 +421,7 @@ opnca_serve <- function(data_path,
                         allowed_hosts = NULL,
                         output_dir = NULL,
                         allow_overwrite = TRUE,
+                        require_blq_rules = FALSE,
                         lock_dataset = FALSE,
                         max_upload_bytes = 5 * 1024^2,
                         shutdown_token = NULL,
@@ -406,7 +433,7 @@ opnca_serve <- function(data_path,
   session <- .opnca_serve_prepare(
     data_path = data_path, label = label, context = context, mapping = mapping, port = port,
     base_path = base_path, allowed_hosts = allowed_hosts, output_dir = output_dir,
-    allow_overwrite = allow_overwrite, lock_dataset = lock_dataset, max_upload_bytes = max_upload_bytes,
+    allow_overwrite = allow_overwrite, require_blq_rules = require_blq_rules, lock_dataset = lock_dataset, max_upload_bytes = max_upload_bytes,
     shutdown_token = shutdown_token, api_token = api_token, persist_mapping = persist_mapping,
     storage_namespace = storage_namespace
   )
@@ -421,11 +448,12 @@ opnca_serve <- function(data_path,
 # server.
 .opnca_serve_prepare <- function(data_path, label = NULL, context = NULL, mapping = NULL, port = 0L,
                                  base_path = NULL, allowed_hosts = NULL, output_dir = NULL,
-                                 allow_overwrite = TRUE, lock_dataset = FALSE, max_upload_bytes = 5 * 1024^2,
+                                 allow_overwrite = TRUE, require_blq_rules = FALSE, lock_dataset = FALSE, max_upload_bytes = 5 * 1024^2,
                                  shutdown_token = NULL, api_token = NULL, persist_mapping = TRUE,
                                  storage_namespace = NULL) {
   lock_dataset <- .opnca_app_check_flag(lock_dataset, "lock_dataset")
   allow_overwrite <- .opnca_app_check_flag(allow_overwrite, "allow_overwrite")
+  require_blq_rules <- .opnca_app_check_flag(require_blq_rules, "require_blq_rules")
   persist_mapping <- .opnca_app_check_flag(persist_mapping, "persist_mapping")
   if (!is.null(storage_namespace) &&
       (!is.character(storage_namespace) || length(storage_namespace) != 1L ||
@@ -472,6 +500,7 @@ opnca_serve <- function(data_path,
     preset_mapping = preset,
     output_dir = output_dir,
     allow_overwrite = allow_overwrite,
+    require_blq_rules = require_blq_rules,
     data_path = normalizePath(data_path, winslash = "/", mustWork = TRUE),
     shutdown_token = shutdown_token,
     api_token = api_token,

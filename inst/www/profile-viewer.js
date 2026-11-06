@@ -183,6 +183,12 @@
     return !!(m.dose && m.route);
   }
 
+  // A launcher can require the BLQ rules to be chosen on Analyze (opnca-r#42); until they
+  // are, no terminal fit is requested (the server would answer BLQ_RULES_REQUIRED).
+  function blqRulesReady() {
+    return !window.opncaBlqRulesReady || window.opncaBlqRulesReady();
+  }
+
   function terminalMode() {
     return window.opncaIntent ? window.opncaIntent.terminalMode() : "on";
   }
@@ -191,7 +197,7 @@
   // wanted by the analysis and estimable from the data (and the columns the
   // engine needs are mapped).
   function showTerminal() {
-    return terminalMode() === "on" && canFit();
+    return terminalMode() === "on" && canFit() && blqRulesReady();
   }
 
   async function loadRaw() {
@@ -367,7 +373,7 @@
     els.rulesCard.hidden = !on;
     els.lineToggle.hidden = !on;
     els.candidatesWrap.hidden = !on;
-    els.termNote.hidden = mode === "on" && canFit() ? true : false;
+    els.termNote.hidden = mode === "on" && canFit() && blqRulesReady() ? true : false;
     if (mode === "not-requested") {
       els.termNoteText.textContent = "No terminal phase is being estimated: none of the selected parameters " +
         "(for example half-life, AUCinf, clearance) depends on it. The regression, its rules and per-profile half-lives are hidden.";
@@ -379,6 +385,9 @@
       els.termNoteAction.hidden = true;
     } else if (!canFit()) {
       els.termNoteText.textContent = "Map the dose and route columns on the Data view to see terminal phases.";
+      els.termNoteAction.hidden = true;
+    } else if (!blqRulesReady()) {
+      els.termNoteText.textContent = "Choose the three BLQ rules on the Analyze view to see terminal phases.";
       els.termNoteAction.hidden = true;
     }
     els.hint.textContent = state.selected === null
@@ -945,7 +954,10 @@
       return;
     }
     var isRule = event.target.name.indexOf("terminal_") === 0;
-    var isEngine = event.target.name === "engine" || event.target.name === "blq_method";
+    // The BLQ rules change which observations the fit sees, and in a session that requires
+    // them the terminal fit only starts once all three are chosen (opnca-r#42).
+    var isEngine = event.target.name === "engine" || event.target.name === "blq_method" ||
+      event.target.name.indexOf("blq_") === 0;
     if (!isRule && !isEngine) {
       return;
     }

@@ -63,8 +63,47 @@
     };
   }
 
+  // A launcher can require the three BLQ rules to be chosen, not defaulted
+  // (opnca_serve(require_blq_rules = TRUE), opnca-r#42).
+  var BLQ_RULES = ["blq_predose", "blq_postdose", "blq_terminal"];
+  function requireBlqRules() {
+    return !!(window.opncaConfig && window.opncaConfig.require_blq_rules);
+  }
+  function unsetBlqRules() {
+    if (!requireBlqRules()) {
+      return [];
+    }
+    return BLQ_RULES.filter(function (rule) { return !(form.elements[rule] && form.elements[rule].value); });
+  }
+  window.opncaBlqRulesReady = function () { return unsetBlqRules().length === 0; };
+
+  // In a session that requires the rules, each select starts on "choose..." and the
+  // launcher's preset, when it has one, fills it. Idempotent.
+  function applyRequireMode(preset) {
+    if (!requireBlqRules()) {
+      return;
+    }
+    // The fieldset is shown whether or not a BLQ or LLOQ column is mapped, so say why.
+    var why = document.getElementById("an-blq-rules-why");
+    if (why) {
+      why.textContent = "(this session needs you to choose them; none is assumed)";
+    }
+    BLQ_RULES.forEach(function (rule) {
+      var select = form.elements[rule];
+      if (!select) { return; }
+      if (!select.querySelector('option[value=""]')) {
+        var choose = document.createElement("option");
+        choose.value = "";
+        choose.textContent = "choose\u2026";
+        select.insertBefore(choose, select.firstChild);
+      }
+      select.value = preset && preset[rule] ? preset[rule] : "";
+    });
+  }
+
   function buildConfig() {
     var formData = new FormData(form);
+    var required = requireBlqRules();
     var config = {
       id: formData.get("id"),
       time: formData.get("time"),
@@ -77,9 +116,10 @@
       tau_column: (window.opncaMapping ? window.opncaMapping().tau : "") || "",
       engine: formData.get("engine"),
       blq_method: formData.get("blq_method"),
-      blq_predose: formData.get("blq_predose") || "zero",
-      blq_postdose: formData.get("blq_postdose") || "exclude",
-      blq_terminal: formData.get("blq_terminal") || "exclude",
+      // Never defaulted in a session that requires an explicit choice.
+      blq_predose: formData.get("blq_predose") || (required ? "" : "zero"),
+      blq_postdose: formData.get("blq_postdose") || (required ? "" : "exclude"),
+      blq_terminal: formData.get("blq_terminal") || (required ? "" : "exclude"),
       metrics: selectedMetrics(formData),
       terminal: terminalOptions(formData),
       // Grouping is declared on the Data view (shared mapping). `grouping` is the request:
@@ -95,7 +135,7 @@
 
   // The BLQ rules matter only when the data say which observations are BLQ.
   function blqRulesApply(config) {
-    return !!(config.blq || config.lloq);
+    return requireBlqRules() || !!(config.blq || config.lloq);
   }
 
   var blqFieldset = document.getElementById("an-blq-rules");
@@ -189,7 +229,7 @@
       if (blqRulesApply(config)) {
         // Stated even at their defaults, so the rules used are explicit.
         ["blq_predose", "blq_postdose", "blq_terminal"].forEach(function (rule) {
-          argLines.push(rule + " = " + R.quote(config[rule]));
+          if (config[rule]) argLines.push(rule + " = " + R.quote(config[rule]));
         });
       }
       if (config.metrics.length > 0) {
@@ -259,9 +299,12 @@
   // meaningless or failing results for data flagged as unusable.
   function applyQcGate(qc) {
     var blocked = !!(qc && qc.blocking);
-    previewButton.disabled = blocked;
-    blockedBanner.hidden = !blocked;
-    blockedBanner.textContent = blocked ? "Fix the data first: " + qc.reason : "";
+    var unset = unsetBlqRules();
+    previewButton.disabled = blocked || unset.length > 0;
+    blockedBanner.hidden = !blocked && unset.length === 0;
+    blockedBanner.textContent = blocked
+      ? "Fix the data first: " + qc.reason
+      : (unset.length > 0 ? "Choose the BLQ rules first: " + unset.join(", ") + " not set." : "");
   }
   document.addEventListener("opnca:qc", function (event) { applyQcGate(event.detail); });
   if (window.opncaQc) {
@@ -284,7 +327,10 @@
   }
   document.addEventListener("opnca:intent", applyIntent);
 
-  form.addEventListener("input", render);
+  form.addEventListener("input", function () {
+    render();
+    applyQcGate(window.opncaQc);
+  });
   document.addEventListener("opnca:mapping", render);
   // A different default or view definition changes the generated summary lines.
   document.addEventListener("opnca:grouping", render);
@@ -298,7 +344,11 @@
       form.elements.tau.value = ds.source && ds.source.tau ? ds.source.tau : "";
       // A launcher's preset may fix a constant tau and the BLQ rules too.
       var preset = ds.source && ds.source.kind === "file" && window.opncaConfig ? window.opncaConfig.preset_mapping : null;
+      applyRequireMode(preset);
       if (preset) {
+        if (preset.blq_method && form.elements.blq_method) {
+          form.elements.blq_method.value = preset.blq_method;
+        }
         if (typeof preset.tau === "number") {
           form.elements.tau.value = preset.tau;
         }
@@ -308,6 +358,7 @@
           }
         });
       }
+      applyQcGate(window.opncaQc);
     }
     render();
   });

@@ -21,6 +21,8 @@ usage <- function() {
     "  --allowed-host HOST     extra Host header value to accept (repeatable)\n",
     "  --output-dir DIR        directory a finished run may be saved into\n",
     "  --no-overwrite          a run saved to --output-dir is never replaced\n",
+    "  --require-blq-rules     the three BLQ rules must be chosen (or preset);\n",
+    "                          none is picked for the user\n",
     "  --lock-dataset          refuse uploads and demo datasets\n",
     "  --no-persist-mapping    do not remember the column mapping in the browser\n",
     "  --storage-namespace NS  keep the remembered mapping apart (e.g. a run id)\n",
@@ -41,7 +43,7 @@ fail <- function(...) {
   quit(status = 2L, save = "no")
 }
 
-flags <- c("lock-dataset", "no-persist-mapping", "no-overwrite", "help")
+flags <- c("lock-dataset", "no-persist-mapping", "no-overwrite", "require-blq-rules", "help")
 repeatable <- c("context", "allowed-host")
 known <- c(
   "data-path", "label", "context", "mapping", "host", "port", "base-path", "allowed-host",
@@ -121,6 +123,7 @@ serve_args <- list(
   allowed_hosts = args[["allowed-host"]],
   output_dir = args[["output-dir"]],
   allow_overwrite = !isTRUE(args[["no-overwrite"]]),
+  require_blq_rules = isTRUE(args[["require-blq-rules"]]),
   lock_dataset = isTRUE(args[["lock-dataset"]]),
   shutdown_token = token,
   api_token = api_token,

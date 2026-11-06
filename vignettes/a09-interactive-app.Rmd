@@ -163,6 +163,8 @@ The options do the following:
   (below).
 - `output_dir` names the run folder: generated code reads the input by its
   path relative to it, and the Export view can save the run into it (below).
+- `require_blq_rules = TRUE` (`--require-blq-rules`) means the session never
+  picks a BLQ rule for the user (below).
 - `allow_overwrite = FALSE` (`--no-overwrite`) makes a saved run immutable:
   once `COMPLETE` exists in `output_dir` the session cannot replace it (below).
 - `persist_mapping = FALSE` stops the browser from remembering the column
@@ -177,6 +179,43 @@ when one is given), so a mapping confirmed for one dataset is never applied to
 another. The Data view says when a remembered mapping, or the launcher's
 preset, filled a role, and **Forget it** removes the remembered one. The light
 or dark theme is shared by every session on the origin, which is harmless.
+
+### Choices the app never makes for the user
+
+`opnca()` has defaults for the three BLQ rules (`blq_predose = "zero"`,
+`blq_postdose = "exclude"`, `blq_terminal = "exclude"`), and the Analyze view
+shows them. A launcher that must not let a value that changes the science come
+from a default can start the session with `require_blq_rules = TRUE`
+(`--require-blq-rules`):
+
+- the three selects start on "choose..." unless the preset `mapping` supplies
+  them, and they are shown whether or not a BLQ or LLOQ column is mapped;
+- **Run analysis** stays disabled until all three are set, and
+  `POST api/v1/analysis/calculate` (like the profile viewer's terminal fit)
+  answers 400 `BLQ_RULES_REQUIRED` without them;
+- the generated code and the analysis record always state all three.
+
+Only the page fills the rules in from the preset. A program that calls the API
+directly gets the 400 when it sends no rules, even though the preset names
+them, and must send `blq_predose`, `blq_postdose` and `blq_terminal` itself.
+
+`opnca()`'s own defaults are unchanged. The preset `mapping` also takes
+`blq_method` (`"conventional"` or `"censored_lognormal"`), which the Analyze
+view opens with and the analysis record keeps under `settings`.
+
+Two guesses were removed because they changed the science silently. A column
+named `NTIM` or `NRRLT` is a nominal time, so it is no longer guessed as the
+actual time (the app guesses `ACTUAL_TIME`, `TIME` or `ARRLT`); `NTIM` and
+`NRRLT` are offered as the nominal time, for reference only. The Data view
+also says which roles it guessed from column names ("Guessed from column
+names (check them)"), next to the roles set by the launcher or remembered in
+the browser, and a guess is never stored as a remembered choice.
+
+A BLQ or missing flag column must hold `TRUE`/`FALSE` or `1`/`0` in every row.
+An ADaM `BLQFL` of `"Y"` and `""` is not converted: the data check names the
+column and the fix (``df$BLQFL <- df$BLQFL == "Y"``, then map the new column),
+and a blank or `NA` in a flag column is an error, because `opnca()` stops on it
+too.
 
 ### Requests from other sites, and a launcher token
 

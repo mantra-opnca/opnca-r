@@ -10,6 +10,17 @@
 
 * `opnca_serve()` gains `allow_overwrite` (default `TRUE`; `serve.R` gains `--no-overwrite`). With `FALSE`, a run saved to `output_dir` (its `COMPLETE` file exists) cannot be replaced by the session: `api/v1/meta` `config` carries `allow_overwrite`, the Export view does not render **Replace a run already saved in this folder**, a request with `overwrite: true` gets 409 `ALREADY_SAVED` ("This run is already saved; start a new run to change it.") and the saved files are not touched, and after a successful save the Export view keeps **Save to run folder** disabled for that run. An unfinished `results/` folder is refused the same way. Default behavior is unchanged.
 
+## Launcher sessions choose nothing for the user (#42)
+
+* `opnca_serve()` gains `require_blq_rules` (`serve.R`: `--require-blq-rules`). When set, the three BLQ rule selects on the Analyze view start on "choose..." unless the preset `mapping` supplies them (and are shown even when no BLQ or LLOQ column is mapped), **Run analysis** stays disabled until all three are set, `POST api/v1/analysis/calculate` and the profile viewer's terminal fit answer 400 `BLQ_RULES_REQUIRED` until then, and the generated code and `analysis-record.json` always state all three. `opnca()`'s defaults are unchanged and so is a session without the option. Only the page fills the rules in from the preset: an API client that sends no rules gets the 400 even when the preset names them, so it must send the rules it wants.
+* The preset `mapping` accepts `blq_method` (`"conventional"` or `"censored_lognormal"`, the values of `blq_model()`). The Analyze view opens with it, and it reaches the calculation, the generated code and `settings` of the analysis record.
+* **Fix:** the Data view no longer guesses `NTIM` or `NRRLT` as the actual time. They are nominal times, so a dataset without `ACTUAL_TIME`, `TIME` or `ARRLT` used to run on scheduled times without saying so; it now leaves the time role to be chosen. `NTIM` (already) and `NRRLT` are guessed as the nominal time.
+* The Data view labels roles that were guessed from column names ("Guessed from column names (check them)"), beside the launcher's and remembered ones. Only roles the user chose are remembered in the browser, so a guess is no longer shown as "remembered" on the next load.
+
+## Data check for BLQ and missing flag columns (#42)
+
+* **Changed, for every session** (`opnca_app()` as well as `opnca_serve()`): the data check for a mapped BLQ or missing flag column now treats a blank or `NA` value as an error, as `opnca()` does (it stops with "state masks require TRUE or FALSE"), where it used to pass them and let the analysis fail later. A column like `c(TRUE, NA, FALSE)` or an ADaM `BLQFL` of `"Y"` and `""` is therefore blocked at the Data view. The message names the column and the fix (a logical or 0/1 column is required; for `"Y"`/`""`, `df$BLQFL <- df$BLQFL == "Y"`, then map the new column). No other value is converted.
+
 # opnca 0.2.6
 
 ## Documentation (#16)
