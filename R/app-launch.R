@@ -17,8 +17,14 @@
   c("exclude", "zero", "half-lloq", "lloq-over-sqrt2")
 }
 
+# The values of `blq_model(method = )`.
+.opnca_app_blq_methods <- function() {
+  c("conventional", "censored_lognormal")
+}
+
 .opnca_app_mapping_roles <- function() {
-  c(.opnca_app_column_roles(), "group_by", "grouping", "tau", "blq_predose", "blq_postdose", "blq_terminal")
+  c(.opnca_app_column_roles(), "group_by", "grouping", "tau", "blq_method",
+    "blq_predose", "blq_postdose", "blq_terminal")
 }
 
 # A preset `grouping` (opnca-r#37): additional grouping `columns`, explicit
@@ -162,6 +168,14 @@
       } else {
         stop("`mapping$tau` must be a positive number or the name of a column in the data.", call. = FALSE)
       }
+    } else if (identical(role, "blq_method")) {
+      if (!is.character(value) || length(value) != 1L || !(value %in% .opnca_app_blq_methods())) {
+        stop(
+          "`mapping$blq_method` must be one of ", paste0('"', .opnca_app_blq_methods(), '"', collapse = ", "), ".",
+          call. = FALSE
+        )
+      }
+      out$blq_method <- value
     } else {
       if (!is.character(value) || length(value) != 1L || !(value %in% .opnca_app_blq_rules())) {
         stop(
@@ -277,16 +291,45 @@
 #' Once the server is listening it writes one line to standard output:
 #' `OPNCA_READY {"url": ..., "host": ..., "port": ..., "pid": ...}`. After that,
 #' `GET <url>api/v1/health` answers `{"ok": true, ...}` and can be used as a
-#' probe. The process is a single process holding the port.
+#' probe. On macOS and Linux the `pid` is the process `Rscript` started.
 #'
-#' The server stops in an orderly way, and `opnca_serve()` returns `0`
-#' (so `Rscript` exits with status 0), on SIGINT or SIGTERM on macOS and
-#' Linux, and on CTRL_C or CTRL_BREAK on Windows. Windows has no SIGTERM; a
-#' `TerminateProcess` call (what most process libraries do to "kill" a
-#' process there) ends it at once without the orderly stop, which still
-#' releases the port. When `shutdown_token` is given, `POST <url>api/v1/shutdown`
-#' with the header `X-Opnca-Shutdown-Token: <token>` also stops it, on every
-#' platform.
+#' On macOS and Linux the server stops in an orderly way, and `opnca_serve()`
+#' returns `0` (so `Rscript` exits with status 0), on SIGINT or SIGTERM. When
+#' `shutdown_token` is given, `POST <url>api/v1/shutdown` with the header
+#' `X-Opnca-Shutdown-Token: <token>` also stops it in an orderly way, and it
+#' is the stop to use on Windows.
+#'
+#' Windows differs, and was measured with R 4.4 and `Rscript.exe`:
+#' * `Rscript.exe` is only a launcher. The R process that holds the port is
+#'   its descendant and has a different process id, which is the `pid` of the
+#'   ready line. Terminating `Rscript.exe` alone (what `TerminateProcess` on
+#'   the id of the process you started does) leaves the server running. To end
+#'   it without the token route, terminate the `pid` of the ready line, or the
+#'   whole process tree. That ends it at once, with no orderly stop, and
+#'   releases the port.
+#' * There is no SIGTERM. A console CTRL_BREAK event ended the process, but R
+#'   does not handle it: the exit status was 3221225786 (0xC000013A,
+#'   `STATUS_CONTROL_C_EXIT`) and not 0. A console CTRL_C event did not stop
+#'   the server in the tests made. Do not rely on either.
+#'
+#' @section Requests from other sites:
+#' A web page open in another tab can make the browser send a request to the
+#' loopback port (a form POST, or `fetch(mode = "no-cors")`) that carries a
+#' correct `Host` header and needs no CORS preflight. The server therefore
+#' answers 403 (`"code": "FORBIDDEN"`) to any request that is not a `GET`,
+#' `HEAD` or `OPTIONS` and that the browser labelled `Sec-Fetch-Site:
+#' cross-site`, whether or not a token is set. The Viewer pane and same-origin
+#' proxies send `same-origin` or `none`, so ordinary use is not affected.
+#'
+#' A launcher that proxies the session cannot protect the port alone, because
+#' the browser can still reach it directly. Give it an `api_token` (or
+#' `--api-token-env` with `serve.R`, which keeps the secret out of the command
+#' line), and have the proxy add `X-Opnca-Api-Token: <token>` to every request
+#' it forwards. Every `api/v1/*` route except `GET api/v1/health` (so the
+#' readiness probe works) then refuses a request without it, including
+#' `POST api/v1/shutdown`. `allowed_hosts`, when given, is the whole list:
+#' proxy variables in the environment (`RSTUDIO_PROXY_PATH`, `VSCODE_PROXY_URI`)
+#' do not widen it.
 #'
 #' @param data_path Path of the dataset: a CSV file (read with
 #'   `read.csv(stringsAsFactors = FALSE)`, as the app reads an uploaded file)
@@ -306,7 +349,9 @@
 #'   and two or more `columns`; and `default_view`: `"none"`, `"dose"`,
 #'   `"route"`, an additional column or a combination label; set it instead of
 #'   `group_by`), `tau` (a positive number or a column name) and
-#'   `blq_predose`, `blq_postdose`, `blq_terminal` (as in [opnca()]). Every
+#'   `blq_method` (`"conventional"` or `"censored_lognormal"`, as in
+#'   [blq_model()]) and `blq_predose`, `blq_postdose`, `blq_terminal` (as in
+#'   [opnca()]). Every
 #'   column must exist in the data. The Data view opens with this mapping, and
 #'   it takes priority over a mapping remembered in the browser and over the
 #'   app's guesses.
@@ -320,6 +365,24 @@
 #'   `analysis.R`, `analysis-record.json`, `results/` (tables and figures),
 #'   `artifacts.json` (each file's SHA-256) and, last, `COMPLETE`. See
 #'   `vignette("a09-interactive-app")`.
+#' @param allow_overwrite If `FALSE`, a run that has been saved to `output_dir`
+#'   (its `COMPLETE` file exists) is immutable for this session: the Export
+#'   view does not offer *Replace a run already saved in this folder*, and a
+#'   request with `overwrite: true` is refused with 409 `ALREADY_SAVED`, as an
+#'   unticked save is. After a successful save the Export view stays in a
+#'   saved state for that run; changing anything means starting a new run.
+#'   Meant for a launcher whose publications pin a run's file hashes.
+#'   Default `TRUE`.
+#' @param require_blq_rules If `TRUE`, the session never picks a BLQ rule for
+#'   the user: the three rule selects (`blq_predose`, `blq_postdose`,
+#'   `blq_terminal`) start empty unless the preset `mapping` supplies them,
+#'   Calculate stays disabled until all three are set, and
+#'   `POST api/v1/analysis/calculate` (and the profile viewer's terminal fit)
+#'   answers 400 `BLQ_RULES_REQUIRED` until they are. The generated code always
+#'   states all three. [opnca()]'s own defaults are unchanged. Default `FALSE`.
+#'   Only the page fills the rules in from the preset `mapping`: an API client
+#'   that calls `POST api/v1/analysis/calculate` without them gets the 400
+#'   even when the preset names them, so it must send the rules it wants.
 #' @param lock_dataset If `TRUE`, the dataset cannot be replaced: the upload
 #'   and demo routes answer 403 and the app shows no upload or demo controls.
 #'   Excluding observations still works.
@@ -327,6 +390,15 @@
 #'   uploadable CSV, in bytes. Default 5 MiB.
 #' @param shutdown_token Optional secret that enables `POST api/v1/shutdown`
 #'   (see above). `NULL` (default) leaves that route out.
+#' @param api_token Optional secret (at least 16 characters) for a supervising
+#'   launcher. When set, every `api/v1/*` route except `GET api/v1/health`
+#'   needs the header `X-Opnca-Api-Token` with this value, and answers 403
+#'   (`"code": "FORBIDDEN"`) without it. Static files stay open. The page
+#'   itself never holds the token: the proxy that forwards the browser's
+#'   requests adds the header. Requiring a custom header also means a
+#'   cross-origin request needs a CORS preflight, which the app never
+#'   answers. `NULL` (default) asks for no token. See "Requests from other
+#'   sites" above.
 #' @param persist_mapping If `FALSE`, the browser neither remembers the column
 #'   mapping nor applies a remembered one; the preset `mapping` (or the app's
 #'   guesses) is the only source. Default `TRUE`.
@@ -358,9 +430,12 @@ opnca_serve <- function(data_path,
                         base_path = NULL,
                         allowed_hosts = NULL,
                         output_dir = NULL,
+                        allow_overwrite = TRUE,
+                        require_blq_rules = FALSE,
                         lock_dataset = FALSE,
                         max_upload_bytes = 5 * 1024^2,
                         shutdown_token = NULL,
+                        api_token = NULL,
                         persist_mapping = TRUE,
                         storage_namespace = NULL) {
   .opnca_app_check_packages_installed(c("plumber2", "httpuv", "jsonlite", "reqres"))
@@ -368,8 +443,8 @@ opnca_serve <- function(data_path,
   session <- .opnca_serve_prepare(
     data_path = data_path, label = label, context = context, mapping = mapping, port = port,
     base_path = base_path, allowed_hosts = allowed_hosts, output_dir = output_dir,
-    lock_dataset = lock_dataset, max_upload_bytes = max_upload_bytes,
-    shutdown_token = shutdown_token, persist_mapping = persist_mapping,
+    allow_overwrite = allow_overwrite, require_blq_rules = require_blq_rules, lock_dataset = lock_dataset, max_upload_bytes = max_upload_bytes,
+    shutdown_token = shutdown_token, api_token = api_token, persist_mapping = persist_mapping,
     storage_namespace = storage_namespace
   )
   if (.opnca_app_port_is_open(host, session$port)) {
@@ -383,10 +458,12 @@ opnca_serve <- function(data_path,
 # server.
 .opnca_serve_prepare <- function(data_path, label = NULL, context = NULL, mapping = NULL, port = 0L,
                                  base_path = NULL, allowed_hosts = NULL, output_dir = NULL,
-                                 lock_dataset = FALSE, max_upload_bytes = 5 * 1024^2,
-                                 shutdown_token = NULL, persist_mapping = TRUE,
+                                 allow_overwrite = TRUE, require_blq_rules = FALSE, lock_dataset = FALSE, max_upload_bytes = 5 * 1024^2,
+                                 shutdown_token = NULL, api_token = NULL, persist_mapping = TRUE,
                                  storage_namespace = NULL) {
   lock_dataset <- .opnca_app_check_flag(lock_dataset, "lock_dataset")
+  allow_overwrite <- .opnca_app_check_flag(allow_overwrite, "allow_overwrite")
+  require_blq_rules <- .opnca_app_check_flag(require_blq_rules, "require_blq_rules")
   persist_mapping <- .opnca_app_check_flag(persist_mapping, "persist_mapping")
   if (!is.null(storage_namespace) &&
       (!is.character(storage_namespace) || length(storage_namespace) != 1L ||
@@ -400,9 +477,12 @@ opnca_serve <- function(data_path,
   if (!is.null(label) && (!is.character(label) || length(label) != 1L || is.na(label) || !nzchar(label))) {
     stop("`label` must be a single non-empty string.", call. = FALSE)
   }
-  if (!is.null(shutdown_token) &&
-      (!is.character(shutdown_token) || length(shutdown_token) != 1L || nchar(shutdown_token) < 16L)) {
-    stop("`shutdown_token` must be a single string of at least 16 characters.", call. = FALSE)
+  for (token in c("shutdown_token", "api_token")) {
+    value <- get(token)
+    if (!is.null(value) &&
+        (!is.character(value) || length(value) != 1L || is.na(value) || nchar(value) < 16L)) {
+      stop("`", token, "` must be a single string of at least 16 characters.", call. = FALSE)
+    }
   }
   if (!is.null(output_dir)) {
     if (!is.character(output_dir) || length(output_dir) != 1L || !dir.exists(output_dir)) {
@@ -429,8 +509,11 @@ opnca_serve <- function(data_path,
     max_upload_bytes = max_upload_bytes,
     preset_mapping = preset,
     output_dir = output_dir,
+    allow_overwrite = allow_overwrite,
+    require_blq_rules = require_blq_rules,
     data_path = normalizePath(data_path, winslash = "/", mustWork = TRUE),
     shutdown_token = shutdown_token,
+    api_token = api_token,
     persist_mapping = persist_mapping,
     storage_namespace = storage_namespace
   )
@@ -463,8 +546,9 @@ opnca_serve <- function(data_path,
   paste("OPNCA_READY", jsonlite::toJSON(info, auto_unbox = TRUE))
 }
 
-# Run the API until SIGINT/SIGTERM (or CTRL_C/CTRL_BREAK on Windows) or the
-# token-protected shutdown route asks it to stop. fiery checks for a stop at
+# Run the API until SIGINT/SIGTERM or the token-protected shutdown route asks
+# it to stop (see the "Readiness and stopping" section of ?opnca_serve for what
+# does and does not work on Windows). fiery checks for a stop at
 # the end of every service cycle, so the server always closes its socket
 # through its own on.exit() before this returns.
 .opnca_serve_run <- function(api, host, port, config, control) {

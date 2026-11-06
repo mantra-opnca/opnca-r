@@ -17,32 +17,58 @@ package needs both.
 |---|---|---|
 | macOS on Apple silicon | `opnca_<version>_R<minor>_macos-arm64.tgz` | R and the R packages opnca imports |
 | macOS on Intel | `opnca_<version>_R<minor>_macos-x86_64.tgz` | the same |
-| Windows (64-bit) | `opnca_<version>.zip` | the same |
+| Windows (64-bit) | `opnca_<version>_R<minor>_windows-x86_64.zip` | the same |
 | Linux, or an R version with no binary | `opnca_<version>-vendored.tar.gz` | a Rust toolchain and C/C++ tools, no network |
 | A machine that can reach crates.io | `opnca_<version>.tar.gz` | a Rust toolchain and C/C++ tools |
 
 The binaries are built for the current R release minor (for example `R4.6`) and are not interchangeable
 across minors, because R compiled code links against the R it was built with. Check which one you have
-with `R.version$minor`. The macOS file names carry the R minor and the architecture. The Windows file keeps
-the plain name `opnca_<version>.zip`, because `install.packages()` reads the package name from a Windows
-zip's file name and would not find `opnca` in a longer one; its R minor and platform are recorded in its
-`BUILD-INFO.txt` and in `manifest.json`. Only that minor is published at present; an older R needs the vendored source
+with `R.version$minor`. Only that minor is published at present; an older R needs the vendored source
 package. Linux has no binary, since Linux distributions differ too much for one build to be dependable.
 
+Every binary is named `opnca_<version>_R<minor>_<os>-<arch>.<ext>` (`tgz` on macOS, `zip` on Windows), the
+same scheme on every platform. Release asset names must be unique, and this one stays unique when a release
+carries another R minor or another architecture. Do not select a file by its name in a script: read
+`manifest.json` instead, described below.
+
+### The manifest
+
 Every release also carries `SHA256SUMS` and `manifest.json`, which list each file above (and the
-third-party crate inventory and `BUILD-INFO.txt` files) with its checksum. The manifest records, for each
-binary, the platform, architecture, R minor, `rustc` version and the hash of the `Cargo.lock` it was built
-from.
+third-party crate inventory and `BUILD-INFO.txt` files) with its checksum. `manifest.json` is meant for
+programs that choose an asset. Its top level has `schema_version` (1; raised only for a change that would
+break a reader), `package`, `version`, `source_commit` (the git commit every binary was built from) and
+`cargo_lock_sha256`, and `assets`, a list with one entry per file. A binary's entry has `kind` (`"binary"`),
+`platform`, `arch`, `r_minor` and the full `r_version` it was built with, `rustc`, `cargo`, `target`, `bytes`,
+`sha256` and `cargo_lock_sha256`. To pick the Windows binary for the running R:
+
+```{r}
+m <- jsonlite::fromJSON("manifest.json")
+stopifnot(m$schema_version == 1)
+minor <- paste(R.version$major, sub("[.].*", "", R.version$minor), sep = ".")
+a <- m$assets
+a[a$kind == "binary" & a$platform == "windows" & a$arch == "x86_64" & a$r_minor == minor, c("asset", "sha256")]
+```
 
 ## Install a binary
 
 Install the packages opnca imports first, then the downloaded file. No `type` argument is needed, and
 nothing is compiled.
 
+On macOS, install the file as downloaded:
+
 ```{r}
 install.packages("R6")
-install.packages("opnca_0.2.5_R4.6_macos-arm64.tgz", repos = NULL)   # use the file you downloaded
+install.packages("opnca_<version>_R<minor>_macos-arm64.tgz", repos = NULL)   # the file you downloaded
 library(opnca)
+```
+
+On Windows, give the file the name `opnca_<version>.zip` first. `install.packages()` takes the package name
+from a Windows zip's file name (it drops `.zip` and a trailing `_<digits>`, then expects `opnca`), so a name
+that carries the platform and R minor is not recognised:
+
+```{r}
+file.copy("opnca_<version>_R<minor>_windows-x86_64.zip", "opnca_<version>.zip")
+install.packages("opnca_<version>.zip", repos = NULL)
 ```
 
 To check a download against the manifest, run this in the folder that holds the files:
@@ -52,10 +78,40 @@ To check a download against the manifest, run this in the folder that holds the 
 shasum -a 256 -c SHA256SUMS --ignore-missing
 
 # any platform, from R
-tools::sha256sum("opnca_0.2.5_R4.6_macos-arm64.tgz")
+tools::sha256sum("opnca_<version>_R<minor>_macos-arm64.tgz")
 ```
 
 The second command prints a hash to compare with the line for that file in `SHA256SUMS`.
+
+### Restore a binary with renv, without compiling
+
+renv can take opnca from a local "cellar" instead of a repository, which is how a project that pins
+`opnca` in `renv.lock` restores it on a machine with no Rust toolchain. The cellar needs the file under the
+name `opnca_<version>.tgz` (macOS) or `opnca_<version>.zip` (Windows), in a folder named for the package.
+That is the same rename as the Windows install above; the published name is not found:
+
+```{r}
+dir.create("renv-cellar/opnca", recursive = TRUE)
+file.copy("opnca_<version>_R<minor>_macos-arm64.tgz", "renv-cellar/opnca/opnca_<version>.tgz")
+Sys.setenv(RENV_PATHS_CELLAR = normalizePath("renv-cellar"))
+renv::restore()   # the lockfile names opnca at <version>
+```
+
+What was tested, and what was not:
+
+- **macOS** (renv 1.2.3, R 4.6, the v0.2.6 binary): against a lockfile that records `opnca` as a
+  `Repository` package of that version, which CRAN does not carry, so the restore only succeeds from the
+  cellar. `<cellar>/opnca/opnca_<version>.tgz` restored the binary without invoking Cargo, a flat
+  `opnca_<version>.tgz` in the cellar folder worked too, and the file under its published name failed with
+  `failed to install "opnca"`.
+- **Windows** (renv 1.3.1, R 4.4.1): the same two name rules held for retrieval. renv fetched
+  `opnca_<version>.zip` from the cellar, in the package folder and flat, and fetched nothing under the
+  published name. The install step that follows did not work on that machine: renv stopped with
+  `cp: unknown option -- )`, and it does so for `renv::install()` of the same zip with no cellar involved,
+  while `install.packages()` of the zip works. So the Windows file name is verified and a complete Windows
+  restore is not; check it on your own setup.
+
+The R minor of a binary must match the R running the restore.
 
 ## Install the vendored source package
 
@@ -66,10 +122,10 @@ If a crate is missing from the archive, or the archive cannot be read, the insta
 
 ```{r}
 install.packages("R6")   # or install it from your internal repository
-install.packages("opnca_0.2.5-vendored.tar.gz", repos = NULL, type = "source")
+install.packages("opnca_<version>-vendored.tar.gz", repos = NULL, type = "source")
 ```
 
-From a shell, `R CMD INSTALL opnca_0.2.5-vendored.tar.gz` does the same. The package bundles Rust crate
+From a shell, `R CMD INSTALL opnca_<version>-vendored.tar.gz` does the same. The package bundles Rust crate
 sources and nothing else. It does not include R packages, the Rust toolchain or the C/C++ tools, which must
 already be present:
 
@@ -111,12 +167,27 @@ of them pass:
 
 1. build both source packages;
 2. build each binary from the vendored package, which also exercises the offline path;
-3. install each binary with Cargo, `rustc` (and on Windows the MinGW compiler) removed from `PATH`, then run
-   `library(opnca)` and an `opnca()` call on `theoph_sample.csv`;
+3. install each binary, renamed to `opnca_<version>.<ext>` as a user must, with Cargo, `rustc` (and on Windows
+   the MinGW compiler) removed from `PATH`, then run `library(opnca)` and an `opnca()` call on
+   `theoph_sample.csv`;
 4. install the vendored package on Linux with the network cut and an empty Cargo home, with and without
    `NOT_CRAN=true`, and confirm that a deliberately removed crate fails without a download attempt;
-5. write and verify `SHA256SUMS` and `manifest.json`, then create or refresh the release with every asset.
+5. build the vendored package on exactly the minimum Rust version (1.87.0, the `rustc` in
+   `SystemRequirements`) and run `opnca()`;
+6. run `R CMD check` on the vendored tarball, with warnings as errors;
+7. write and verify `SHA256SUMS` and `manifest.json`, then create the release with every asset.
 
 The same checks can be run by hand: `.github/scripts/test-vendored-offline.sh <vendored tarball>` for step 4,
-and `Rscript .github/scripts/smoke-test-binary.R <binary> <scratch library>` for step 3. A manual run of the
-workflow with `dry_run` and `build_assets` both set builds and verifies everything without publishing.
+and `Rscript .github/scripts/smoke-test-binary.R <binary> <scratch library>` for step 3 (pass it the renamed
+copy). A manual run of the workflow with `dry_run` and `build_assets` both set builds and verifies
+everything without publishing.
+
+A published release is never changed. A push to `main` that does not raise `VERSION` finds the version
+already released and does nothing but say so; it does not move the tag, replace or delete assets, or edit
+the release notes. To ship a change, raise `VERSION`. A consumer that pins a version and the SHA-256 of an
+asset can therefore rely on both. GitHub's "immutable releases" repository setting (Settings, General,
+Releases) enforces the same thing on the server and needs an administrator to switch it on once.
+
+`BUILD-INFO.txt`, published beside each binary, is the durable record of how it was built: the `rustc -vV`
+output, Cargo version, target, linker, R version, the commit and the hash of `Cargo.lock`. The full build
+logs are workflow artifacts that GitHub deletes after its retention period, so do not rely on them.

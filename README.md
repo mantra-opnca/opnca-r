@@ -35,12 +35,14 @@ Each [release](https://github.com/mantra-opnca/opnca-r/releases) carries prebuil
 
 ```r
 install.packages("R6")
-install.packages("opnca_<version>_R<minor>_<platform>.tgz", repos = NULL)  # Windows: opnca_<version>.zip
+install.packages("opnca_<version>_R<minor>_macos-arm64.tgz", repos = NULL)
 library(opnca)
 ```
 
 Pick the file that matches your platform and R minor (`R.version$minor`), and check it against
-`SHA256SUMS`. For a machine without a binary, or without network access, the release also has
+`SHA256SUMS`. On Windows, first copy the zip to `opnca_<version>.zip`, since `install.packages()` reads the
+package name from a Windows zip's file name; the article "Installing opnca" has this, the manifest, and the
+renv cellar layout. For a machine without a binary, or without network access, the release also has
 `opnca_<version>-vendored.tar.gz`: a source package that carries its Rust dependencies and installs offline
 (`R CMD INSTALL opnca_<version>-vendored.tar.gz`; it still needs a Rust toolchain). From source, with network
 access:

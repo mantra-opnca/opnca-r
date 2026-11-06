@@ -100,7 +100,7 @@ test_that(".opnca_serve_prepare builds a file-backed session without exposing ab
   # Nothing the browser sees names the run directory.
   json <- jsonlite::toJSON(meta, auto_unbox = TRUE, null = "null")
   expect_false(grepl(normalizePath(run_dir, winslash = "/"), json, fixed = TRUE))
-  expect_false(grepl("output_dir|data_path|shutdown_token", json))
+  expect_false(grepl("output_dir|data_path|shutdown_token|api_token", json))
 
   expect_identical(.opnca_serve_prepare(data_path = csv, port = 4242L)$dataset_env$source_label, "file: analysis.csv")
 })
@@ -109,6 +109,8 @@ test_that(".opnca_serve_prepare and opnca_serve() reject bad arguments", {
   csv <- cohort_csv()
   expect_error(opnca_serve(csv, host = "0.0.0.0"), "only supports binding")
   expect_error(.opnca_serve_prepare(csv, lock_dataset = NA), "TRUE or FALSE")
+  expect_error(.opnca_serve_prepare(csv, allow_overwrite = NA), "allow_overwrite.*TRUE or FALSE")
+  expect_error(.opnca_serve_prepare(csv, allow_overwrite = "no"), "allow_overwrite")
   expect_error(.opnca_serve_prepare(csv, max_upload_bytes = 0), "positive number")
   expect_error(.opnca_serve_prepare(csv, label = ""), "non-empty string")
   expect_error(.opnca_serve_prepare(csv, output_dir = tempfile()), "existing directory")
@@ -193,6 +195,17 @@ test_that("the shutdown route needs the launch token", {
                class = "reqres_problem")
 })
 
+test_that("api_token is validated like the shutdown token and never reaches the browser", {
+  csv <- cohort_csv()
+  expect_error(.opnca_serve_prepare(csv, port = 4242L, api_token = "short"), "api_token.*16 characters")
+  expect_error(.opnca_serve_prepare(csv, port = 4242L, api_token = c("a", "b")), "api_token")
+  expect_error(.opnca_serve_prepare(csv, port = 4242L, shutdown_token = "short"), "shutdown_token.*16 characters")
+  session <- .opnca_serve_prepare(csv, port = 4242L, api_token = "0123456789abcdef-token")
+  expect_identical(session$config$api_token, "0123456789abcdef-token")
+  public <- .opnca_app_public_config(session$config)
+  expect_false("api_token" %in% names(public))
+})
+
 test_that(".opnca_constant_time_equal compares exactly", {
   expect_true(.opnca_constant_time_equal("abc", "abc"))
   expect_false(.opnca_constant_time_equal("abc", "abd"))
@@ -273,19 +286,72 @@ test_that("opnca_serve() stops in an orderly way on SIGTERM", {
   expect_false(.opnca_app_port_is_open("127.0.0.1", server$info$port))
 })
 
+# These run on every platform, Windows included, where the signal tests above are
+# skipped: the token route and killing the process are how a supervisor stops a
+# server there (opnca-r#43).
+test_that("opnca_serve(shutdown_token =) stops through the token route on every platform", {
+  token <- "0123456789abcdef-token"
+  server <- start_serve(serve_call(data_path = cohort_csv(), port = 0L, shutdown_token = token))
+  url <- server$info$url
+  call <- function(...) {
+    httr2::request(paste0(url, "api/v1/shutdown")) |> httr2::req_method("POST") |>
+      httr2::req_headers(...) |> httr2::req_error(is_error = function(x) FALSE) |> httr2::req_perform()
+  }
+  expect_identical(httr2::resp_status(call()), 403L)
+  expect_identical(httr2::resp_status(call(`X-Opnca-Shutdown-Token` = "wrong-token-0123456789")), 403L)
+  expect_true(health(url)$ok)
+  expect_identical(httr2::resp_status(call(`X-Opnca-Shutdown-Token` = token)), 202L)
+  expect_identical(wait_exit(server$process), 0L)
+  expect_false(.opnca_app_port_is_open("127.0.0.1", server$info$port))
+})
+
+test_that("killing the server through processx releases its port (the whole process tree on Windows)", {
+  server <- start_serve(serve_call(data_path = cohort_csv(), port = 0L))
+  expect_true(health(server$info$url)$ok)
+  expect_true(.opnca_app_port_is_open("127.0.0.1", server$info$port))
+  server$process$kill()
+  server$process$wait(15000)
+  expect_false(server$process$is_alive())
+  deadline <- Sys.time() + 10
+  while (.opnca_app_port_is_open("127.0.0.1", server$info$port) && Sys.time() < deadline) {
+    Sys.sleep(0.2)
+  }
+  expect_false(.opnca_app_port_is_open("127.0.0.1", server$info$port))
+})
+
+# On Windows `Rscript.exe` is only a launcher and the R process that holds the port is
+# its descendant, so ending the process a supervisor started does not end the server
+# (measured, not assumed: see "Readiness and stopping" in ?opnca_serve). The pid of the
+# ready line is the R process, and terminating it is the documented way to stop the
+# server without the token route.
+test_that("terminating the pid in the ready line stops the server, on Windows as well", {
+  server <- start_serve(serve_call(data_path = cohort_csv(), port = 0L))
+  expect_true(health(server$info$url)$ok)
+  expect_true(.opnca_app_port_is_open("127.0.0.1", server$info$port))
+  tools::pskill(server$info$pid) # TerminateProcess on Windows, SIGTERM elsewhere
+  deadline <- Sys.time() + 15
+  while (.opnca_app_port_is_open("127.0.0.1", server$info$port) && Sys.time() < deadline) {
+    Sys.sleep(0.2)
+  }
+  expect_false(.opnca_app_port_is_open("127.0.0.1", server$info$port))
+  server$process$wait(15000)
+  expect_false(server$process$is_alive())
+})
+
 test_that("serve.R takes the settings as options and stops through the token route", {
   script <- system.file("scripts", "serve.R", package = "opnca")
   skip_if(!nzchar(script), "serve.R is not installed")
   csv <- cohort_csv()
   token <- "test-token-0123456789"
   server <- start_serve(
-    c(script, "--data-path", csv, "--port", "0", "--lock-dataset", "--context", "analyte=parent",
+    c(script, "--data-path", csv, "--port", "0", "--lock-dataset", "--no-overwrite", "--context", "analyte=parent",
       "--max-upload-bytes", "2048", "--shutdown-token-env", "OPNCA_TEST_TOKEN"),
     env = c(OPNCA_TEST_TOKEN = token)
   )
   url <- server$info$url
   meta <- httr2::request(paste0(url, "api/v1/meta")) |> httr2::req_perform() |> httr2::resp_body_json()
   expect_true(meta$data$config$lock_dataset)
+  expect_false(meta$data$config$allow_overwrite)
   expect_identical(meta$data$context$analyte, "parent")
 
   locked <- httr2::request(paste0(url, "api/v1/datasets/demo/theoph_sample.csv")) |>
@@ -304,6 +370,76 @@ test_that("serve.R takes the settings as options and stops through the token rou
     httr2::req_headers(`X-Opnca-Shutdown-Token` = token) |> httr2::req_perform()
   expect_identical(httr2::resp_status(stop_resp), 202L)
   expect_identical(wait_exit(server$process), 0L)
+})
+
+test_that("serve.R --api-token-env protects every route but health and static files", {
+  script <- system.file("scripts", "serve.R", package = "opnca")
+  skip_if(!nzchar(script), "serve.R is not installed")
+  token <- "api-token-0123456789"
+  server <- start_serve(
+    c(script, "--data-path", cohort_csv(), "--port", "0", "--api-token-env", "OPNCA_TEST_API_TOKEN",
+      "--shutdown-token-env", "OPNCA_TEST_SHUTDOWN"),
+    env = c(OPNCA_TEST_API_TOKEN = token, OPNCA_TEST_SHUTDOWN = "shutdown-token-0123456789")
+  )
+  url <- server$info$url
+  call <- function(path, method = "GET", ...) {
+    httr2::request(paste0(url, path)) |> httr2::req_method(method) |> httr2::req_headers(...) |>
+      httr2::req_error(is_error = function(x) FALSE) |> httr2::req_perform()
+  }
+  expect_identical(httr2::resp_status(call("api/v1/health")), 200L)
+  expect_identical(httr2::resp_status(call("")), 200L)
+  expect_identical(httr2::resp_status(call("style.css")), 200L)
+  missing <- call("api/v1/meta")
+  expect_identical(httr2::resp_status(missing), 403L)
+  expect_identical(httr2::resp_body_json(missing)$error$code, "FORBIDDEN")
+  expect_identical(httr2::resp_status(call("api/v1/meta", `X-Opnca-Api-Token` = "wrong")), 403L)
+  expect_identical(httr2::resp_status(call("api/v1/meta", `X-Opnca-Api-Token` = token)), 200L)
+  expect_identical(httr2::resp_status(call("api/v1/dataset/exclusions", `X-Opnca-Api-Token` = token)), 200L)
+
+  # A cross-site form POST is refused even with the right token, and changes nothing.
+  attack <- httr2::request(paste0(url, "api/v1/dataset/exclude")) |>
+    httr2::req_headers(`X-Opnca-Api-Token` = token, `Sec-Fetch-Site` = "cross-site", Origin = "https://evil.example") |>
+    httr2::req_body_form(id = "USUBJID", time = "ACTUAL_TIME", profiles = "cohort-01", source = "attacker") |>
+    httr2::req_error(is_error = function(x) FALSE) |> httr2::req_perform()
+  expect_identical(httr2::resp_status(attack), 403L)
+  listing <- call("api/v1/dataset/exclusions?id=USUBJID&time=ACTUAL_TIME&concentration=CONC",
+                  `X-Opnca-Api-Token` = token)
+  expect_identical(httr2::resp_body_json(listing)$data$excluded_count, 0L)
+
+  # The shutdown route needs both tokens.
+  expect_identical(httr2::resp_status(call("api/v1/shutdown", "POST", `X-Opnca-Shutdown-Token` = "shutdown-token-0123456789")), 403L)
+  stop_resp <- call("api/v1/shutdown", "POST", `X-Opnca-Shutdown-Token` = "shutdown-token-0123456789",
+                    `X-Opnca-Api-Token` = token)
+  expect_identical(httr2::resp_status(stop_resp), 202L)
+  expect_identical(wait_exit(server$process), 0L)
+})
+
+test_that("serve.R --require-blq-rules blocks calculation until the rules are set or preset (#42)", {
+  script <- system.file("scripts", "serve.R", package = "opnca")
+  skip_if(!nzchar(script), "serve.R is not installed")
+  csv <- cohort_csv()
+  mapping <- tempfile(fileext = ".json")
+  writeLines(jsonlite::toJSON(list(
+    blq_method = "censored_lognormal", blq_predose = "zero", blq_postdose = "exclude", blq_terminal = "exclude"
+  ), auto_unbox = TRUE), mapping)
+  server <- start_serve(c(script, "--data-path", csv, "--port", "0", "--require-blq-rules", "--mapping", mapping))
+  url <- server$info$url
+  meta <- httr2::request(paste0(url, "api/v1/meta")) |> httr2::req_perform() |> httr2::resp_body_json()
+  expect_true(meta$data$config$require_blq_rules)
+  expect_identical(meta$data$config$preset_mapping$blq_method, "censored_lognormal")
+  expect_identical(meta$data$config$preset_mapping$blq_terminal, "exclude")
+
+  calculate <- function(body) {
+    httr2::request(paste0(url, "api/v1/analysis/calculate")) |> httr2::req_body_json(body) |>
+      httr2::req_error(is_error = function(x) FALSE) |> httr2::req_perform()
+  }
+  base <- list(id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "DOSE", route = "ROUTE",
+               metrics = list("cmax"))
+  refused <- calculate(base)
+  expect_identical(httr2::resp_status(refused), 400L)
+  expect_identical(httr2::resp_body_json(refused)$error$code, "BLQ_RULES_REQUIRED")
+  ok <- calculate(c(base, list(blq_predose = "zero", blq_postdose = "exclude", blq_terminal = "exclude")))
+  expect_identical(httr2::resp_status(ok), 200L)
 })
 
 test_that("serve.R reports a usage error with status 2", {

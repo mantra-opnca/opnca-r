@@ -66,7 +66,10 @@ stop_opnca_app(63485L)
 service. It binds to loopback only and checks the `Host` header of every
 request (a standard DNS-rebinding guard), but it has no login or session
 model, so opening it requires no token and there is nothing to authenticate
-against. It is therefore not meant to be reachable from other machines, or to
+against. A request that changes state and that the browser labels
+`Sec-Fetch-Site: cross-site` (a form or `no-cors` fetch sent by a page on
+another site) is refused with 403, so a web page open in another tab cannot
+change a running session. It is therefore not meant to be reachable from other machines, or to
 be run anywhere that an untrusted party could reach `127.0.0.1` on the same
 machine.
 
@@ -135,13 +138,23 @@ Rscript "$SERVE" --data-path input/analysis.csv --output-dir . --port 0 \
 
 Once the server listens, it writes one line to standard output, for example
 `OPNCA_READY {"url":"http://127.0.0.1:53123/","host":"127.0.0.1","port":53123,"pid":4711}`,
-and `GET <url>api/v1/health` answers from then on. SIGINT or SIGTERM (macOS,
-Linux) and CTRL_C or CTRL_BREAK (Windows) stop it in an orderly way, with exit
-status 0. On Windows, `TerminateProcess` ends the process at once instead; the
-port is still released. With `--shutdown-token-env NAME` (or the
-`shutdown_token` argument), `POST <url>api/v1/shutdown` with the header
-`X-Opnca-Shutdown-Token` set to that token also stops it. The token is read
-from an environment variable so that it never appears in the process list.
+and `GET <url>api/v1/health` answers from then on. On macOS and Linux, SIGINT or
+SIGTERM stops it in an orderly way, with exit status 0. With
+`--shutdown-token-env NAME` (or the `shutdown_token` argument),
+`POST <url>api/v1/shutdown` with the header `X-Opnca-Shutdown-Token` set to
+that token also stops it in an orderly way; the token is read from an
+environment variable so that it never appears in the process list. The token
+route is the stop to use on Windows, where the other ways differ (measured with
+R 4.4):
+
+- `Rscript.exe` is only a launcher. The R process that holds the port is its
+  descendant and has a different process id, the `pid` of the ready line.
+  Terminating the process you started leaves the server running; terminate the
+  `pid` of the ready line (or the whole process tree) instead. That ends the
+  server at once, without an orderly stop, and releases the port.
+- A console CTRL_BREAK event ended the process, but R does not handle it: the
+  exit status was 3221225786 (`STATUS_CONTROL_C_EXIT`), not 0. A console CTRL_C
+  event did not stop the server in the tests made. Do not rely on either.
 
 The options do the following:
 
@@ -156,8 +169,14 @@ The options do the following:
   still works, because exclusions are part of the analysis.
 - `max_upload_bytes` sets the largest request body, 5 MiB by default.
 - `base_path` and `allowed_hosts` work as they do for `opnca_app()`.
+- `api_token` (`--api-token-env`) requires a token in `X-Opnca-Api-Token`
+  (below).
 - `output_dir` names the run folder: generated code reads the input by its
   path relative to it, and the Export view can save the run into it (below).
+- `require_blq_rules = TRUE` (`--require-blq-rules`) means the session never
+  picks a BLQ rule for the user (below).
+- `allow_overwrite = FALSE` (`--no-overwrite`) makes a saved run immutable:
+  once `COMPLETE` exists in `output_dir` the session cannot replace it (below).
 - `persist_mapping = FALSE` stops the browser from remembering the column
   mapping or applying a remembered one, so the preset (or the guesses) is the
   only source. `storage_namespace` (for example a run id) instead keeps this
@@ -170,6 +189,75 @@ when one is given), so a mapping confirmed for one dataset is never applied to
 another. The Data view says when a remembered mapping, or the launcher's
 preset, filled a role, and **Forget it** removes the remembered one. The light
 or dark theme is shared by every session on the origin, which is harmless.
+
+### Choices the app never makes for the user
+
+`opnca()` has defaults for the three BLQ rules (`blq_predose = "zero"`,
+`blq_postdose = "exclude"`, `blq_terminal = "exclude"`), and the Analyze view
+shows them. A launcher that must not let a value that changes the science come
+from a default can start the session with `require_blq_rules = TRUE`
+(`--require-blq-rules`):
+
+- the three selects start on "choose..." unless the preset `mapping` supplies
+  them, and they are shown whether or not a BLQ or LLOQ column is mapped;
+- **Run analysis** stays disabled until all three are set, and
+  `POST api/v1/analysis/calculate` (like the profile viewer's terminal fit)
+  answers 400 `BLQ_RULES_REQUIRED` without them;
+- the generated code and the analysis record always state all three.
+
+Only the page fills the rules in from the preset. A program that calls the API
+directly gets the 400 when it sends no rules, even though the preset names
+them, and must send `blq_predose`, `blq_postdose` and `blq_terminal` itself.
+
+`opnca()`'s own defaults are unchanged. The preset `mapping` also takes
+`blq_method` (`"conventional"` or `"censored_lognormal"`), which the Analyze
+view opens with and the analysis record keeps under `settings`.
+
+Two guesses were removed because they changed the science silently. A column
+named `NTIM` or `NRRLT` is a nominal time, so it is no longer guessed as the
+actual time (the app guesses `ACTUAL_TIME`, `TIME` or `ARRLT`); `NTIM` and
+`NRRLT` are offered as the nominal time, for reference only. The Data view
+also says which roles it guessed from column names ("Guessed from column
+names (check them)"), next to the roles set by the launcher or remembered in
+the browser, and a guess is never stored as a remembered choice.
+
+A BLQ or missing flag column must hold `TRUE`/`FALSE` or `1`/`0` in every row.
+An ADaM `BLQFL` of `"Y"` and `""` is not converted: the data check names the
+column and the fix (``df$BLQFL <- df$BLQFL == "Y"``, then map the new column),
+and a blank or `NA` in a flag column is an error, because `opnca()` stops on it
+too.
+
+### Requests from other sites, and a launcher token
+
+The loopback port is reachable from the browser, so a page on another site can
+send a form POST or a `no-cors` fetch to it: the request carries a correct
+`Host` header and, with a urlencoded, multipart or `text/plain` body, needs no
+CORS preflight. Every `opnca_serve()` and `opnca_app()` session therefore answers
+403 (`"code": "FORBIDDEN"`) to a `POST` that the browser labelled
+`Sec-Fetch-Site: cross-site`. The RStudio and Positron Viewer pane, a plain
+browser tab and a same-origin proxy send `same-origin` or `none` and are not
+affected.
+
+A launcher that proxies the session can go further. A proxy-level secret does
+not protect the child, because its loopback port stays directly reachable.
+Give the child a token instead:
+
+```sh
+export OPNCA_API_TOKEN="$(openssl rand -hex 24)"
+Rscript "$SERVE" --data-path input/analysis.csv --port 0 --api-token-env OPNCA_API_TOKEN
+```
+
+and have the proxy add `X-Opnca-Api-Token: <token>` to each request it
+forwards. Every `api/v1/*` route except `GET api/v1/health` (so the readiness
+probe works) and the static files then answer 403 without that header; the
+shutdown route too. The page never sees the token, and it needs no change to
+work behind such a proxy. The custom header also means that a cross-origin
+request needs a CORS preflight, which the app never answers.
+
+When `allowed_hosts` is given it is the whole list: proxy variables inherited
+from the environment (`RSTUDIO_PROXY_PATH`, `VSCODE_PROXY_URI`) never widen it,
+and a value that names no host (an empty string) is an error rather than a
+fallback to auto-detection.
 
 The input is recorded as a `file` source: the app knows the file's base name,
 its path relative to `output_dir` (or only its base name when it is outside
@@ -205,6 +293,14 @@ exclusion), when the input file has changed since the session started, and
 when the loaded dataset is not the session's own file. Figures are limited to
 eight, each a PNG or an SVG of at most 2 MiB. Without `output_dir` the route
 does not exist.
+
+A launcher whose publications pin a run's file hashes can make a saved run
+immutable with `allow_overwrite = FALSE` (`--no-overwrite`). The replace option
+is then not offered, and a request with `overwrite: true` is refused with 409
+`ALREADY_SAVED`, as an unticked save is, with the message "This run is already
+saved; start a new run to change it." Files already saved are not touched. After
+a successful save the Export view keeps the Save button disabled for that run,
+and says so.
 
 ## Tabs
 

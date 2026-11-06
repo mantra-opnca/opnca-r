@@ -89,7 +89,8 @@
 # The opnca() call for a held calculate request. It mirrors the Analyze
 # view's code (inst/www/codegen.js), argument for argument, so the saved
 # script and the code the user saw agree.
-.opnca_app_render_call <- function(config, data_name = "df", has_exclusions = FALSE, group_by = NULL) {
+.opnca_app_render_call <- function(config, data_name = "df", has_exclusions = FALSE, group_by = NULL,
+                                   require_rules = FALSE) {
   arg <- function(name, value) paste0(name, " = ", value)
   lines <- data_name
   for (role in c("id", "time", "concentration", "dose", "route")) {
@@ -112,7 +113,8 @@
   } else if (length(tau) == 1L && is.finite(tau) && tau > 0) {
     lines <- c(lines, arg("tau", .opnca_app_r_number(tau)))
   }
-  if (nzchar(config[["blq"]] %||% "") || nzchar(config[["lloq"]] %||% "")) {
+  # A session that requires an explicit choice always states all three rules.
+  if (isTRUE(require_rules) || nzchar(config[["blq"]] %||% "") || nzchar(config[["lloq"]] %||% "")) {
     defaults <- formals(opnca)[c("blq_predose", "blq_postdose", "blq_terminal")]
     for (rule in names(defaults)) {
       lines <- c(lines, arg(rule, .opnca_app_r_string(config[[rule]] %||% defaults[[rule]])))
@@ -249,7 +251,8 @@
     .opnca_app_render_load_lines(source),
     if (length(exclusion)) c("", exclusion),
     "",
-    .opnca_app_render_call(held$config, "df", has_exclusions = length(exclusion) > 0L, group_by = if (!is.null(held$plan)) group_by),
+    .opnca_app_render_call(held$config, "df", has_exclusions = length(exclusion) > 0L, group_by = if (!is.null(held$plan)) group_by,
+      require_rules = isTRUE(held$require_blq_rules)),
     "",
     if (length(view_lines)) c(view_lines, ""),
     "# The tables, built exactly as the app saved them in results/. They are",
@@ -307,6 +310,7 @@
     plan = plan,
     load_id = dataset_env$load_id %||% 0L,
     data_md5 = data_md5,
+    require_blq_rules = isTRUE(dataset_env$config$require_blq_rules),
     ran_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
   )
   dataset_env$last_result <- held
@@ -491,7 +495,8 @@
 
 # Write `files` (a named list: relative path -> raw vector) into `root` as
 # one run. `before_commit` (tests) runs after staging, before anything moves.
-.opnca_app_commit_run <- function(root, files, overwrite = FALSE, before_commit = NULL) {
+.opnca_app_commit_run <- function(root, files, overwrite = FALSE, before_commit = NULL,
+                                  can_overwrite = TRUE) {
   complete <- file.path(root, "COMPLETE")
   results <- file.path(root, "results")
   targets <- c(file.path(root, c(.opnca_app_export_top_files(), "COMPLETE")), results)
@@ -503,7 +508,9 @@
   }
   if (!isTRUE(overwrite) && (file.exists(complete) || dir.exists(results))) {
     stop(structure(class = c("opnca_export_error", "error", "condition"), list(
-      message = if (file.exists(complete)) {
+      message = if (!isTRUE(can_overwrite)) {
+        "This run is already saved; start a new run to change it."
+      } else if (file.exists(complete)) {
         "This run folder already holds a saved run. Saved runs are kept as they are unless you choose to replace them."
       } else {
         "This run folder already has a results/ folder from an unfinished save. Choose to replace it to save again."
@@ -627,7 +634,13 @@
   }
 
   result <- tryCatch(
-    .opnca_app_commit_run(config$output_dir, files, overwrite = isTRUE(body$overwrite)),
+    .opnca_app_commit_run(
+      config$output_dir, files,
+      # A session launched with allow_overwrite = FALSE never replaces a saved
+      # run, whatever the request says (opnca-r#41).
+      overwrite = isTRUE(body$overwrite) && !identical(config$allow_overwrite, FALSE),
+      can_overwrite = !identical(config$allow_overwrite, FALSE)
+    ),
     opnca_export_error = function(e) e,
     error = function(e) e
   )

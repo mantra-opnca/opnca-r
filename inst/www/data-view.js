@@ -27,7 +27,9 @@
   };
   var GUESSES = {
     id: ["USUBJID", "ID", "SUBJECT", "SUBJID"],
-    time: ["ACTUAL_TIME", "TIME", "NTIM", "NRRLT", "ARRLT"],
+    // Actual time only. NTIM and NRRLT are nominal times: guessing one as the actual time
+    // would run the analysis on scheduled rather than observed times (opnca-r#42).
+    time: ["ACTUAL_TIME", "TIME", "ARRLT"],
     concentration: ["CONC", "DV", "AVAL", "PCSTRESN"],
     dose: ["DOSE", "AMT", "EXDOSE"],
     route: ["ROUTE", "EXROUTE"],
@@ -40,7 +42,7 @@
     // when exactly one listed name is present and it is not already used by
     // another role: a BLQ or LLOQ column changes the results, so an ambiguous
     // match is left for the user to choose.
-    nominal_time: ["NOMINAL_TIME", "NTIM", "NOMTIME", "PCTPTNUM", "NFRLT"],
+    nominal_time: ["NOMINAL_TIME", "NTIM", "NOMTIME", "PCTPTNUM", "NFRLT", "NRRLT"],
     infusion_duration: ["INF_DUR", "DUR"],
     lloq: ["LLOQ", "PCLLOQ"],
     blq: ["BLQ", "BLQFL"],
@@ -117,9 +119,18 @@
     }
   }
 
+  // Only what the user chose is remembered. A guess is made again from the column names, so
+  // storing it would make it read as "remembered" on the next load, and the Data view could
+  // no longer say it was a guess (opnca-r#42).
   function saveMapping() {
     if (persistMapping() && currentSchema) {
-      window.opncaStorage.set(mappingKey(currentSchema), JSON.stringify(mapping));
+      var keep = {};
+      Object.keys(mapping).forEach(function (role) {
+        if (mappingFrom[role] !== "guess" && mappingFrom[role] !== "app") {
+          keep[role] = mapping[role];
+        }
+      });
+      window.opncaStorage.set(mappingKey(currentSchema), JSON.stringify(keep));
     }
   }
 
@@ -680,8 +691,9 @@
     lloq: "LLOQ", blq: "BLQ flag", missing: "missing flag", tau: "dosing interval"
   };
 
-  // Say where the mapping came from: the launcher's preset, or a mapping
-  // remembered in this browser for this dataset (with a way to forget it).
+  // Say where the mapping came from: the launcher's preset, a mapping
+  // remembered in this browser for this dataset (with a way to forget it), or a
+  // guess from the column names, which the user is asked to check.
   function renderMappingNote() {
     var note = document.getElementById("mapping-source-note");
     if (!note) {
@@ -692,14 +704,18 @@
       ? "Choices are remembered in this browser for this dataset and applied to every analysis screen."
       : "Choices apply to every analysis screen for this session and are not remembered in the browser.";
     note.appendChild(document.createTextNode(persistText));
-    ["preset", "saved"].forEach(function (kind) {
+    var NOTES = {
+      preset: " Set by the launcher's mapping: ",
+      saved: " Filled from a mapping remembered in this browser: ",
+      guess: " Guessed from column names (check them): "
+    };
+    ["preset", "saved", "guess"].forEach(function (kind) {
       var roles = Object.keys(mappingFrom).filter(function (r) { return mappingFrom[r] === kind && mapping[r]; });
       if (!roles.length) {
         return;
       }
       var line = el("span", "mapping-from mapping-from-" + kind,
-        (kind === "preset" ? " Set by the launcher's mapping: " : " Filled from a mapping remembered in this browser: ") +
-        roles.map(function (r) { return ROLE_LABELS[r] || r; }).join(", ") + ".");
+        NOTES[kind] + roles.map(function (r) { return ROLE_LABELS[r] || r; }).join(", ") + ".");
       note.appendChild(line);
       if (kind === "saved") {
         var forget = el("button", "link-button", "Forget it");

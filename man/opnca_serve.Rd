@@ -14,9 +14,12 @@ opnca_serve(
   base_path = NULL,
   allowed_hosts = NULL,
   output_dir = NULL,
+  allow_overwrite = TRUE,
+  require_blq_rules = FALSE,
   lock_dataset = FALSE,
   max_upload_bytes = 5 * 1024^2,
   shutdown_token = NULL,
+  api_token = NULL,
   persist_mapping = TRUE,
   storage_namespace = NULL
 )
@@ -43,7 +46,9 @@ combination of them all, the default view), \code{grouping} (a list with
 and two or more \code{columns}; and \code{default_view}: \code{"none"}, \code{"dose"},
 \code{"route"}, an additional column or a combination label; set it instead of
 \code{group_by}), \code{tau} (a positive number or a column name) and
-\code{blq_predose}, \code{blq_postdose}, \code{blq_terminal} (as in \code{\link[=opnca]{opnca()}}). Every
+\code{blq_method} (\code{"conventional"} or \code{"censored_lognormal"}, as in
+\code{\link[=blq_model]{blq_model()}}) and \code{blq_predose}, \code{blq_postdose}, \code{blq_terminal} (as in
+\code{\link[=opnca]{opnca()}}). Every
 column must exist in the data. The Data view opens with this mapping, and
 it takes priority over a mapping remembered in the browser and over the
 app's guesses.}
@@ -62,6 +67,26 @@ it, and the Export view's \emph{Save to run folder} writes the run into it:
 \code{artifacts.json} (each file's SHA-256) and, last, \code{COMPLETE}. See
 \code{vignette("a09-interactive-app")}.}
 
+\item{allow_overwrite}{If \code{FALSE}, a run that has been saved to \code{output_dir}
+(its \code{COMPLETE} file exists) is immutable for this session: the Export
+view does not offer \emph{Replace a run already saved in this folder}, and a
+request with \code{overwrite: true} is refused with 409 \code{ALREADY_SAVED}, as an
+unticked save is. After a successful save the Export view stays in a
+saved state for that run; changing anything means starting a new run.
+Meant for a launcher whose publications pin a run's file hashes.
+Default \code{TRUE}.}
+
+\item{require_blq_rules}{If \code{TRUE}, the session never picks a BLQ rule for
+the user: the three rule selects (\code{blq_predose}, \code{blq_postdose},
+\code{blq_terminal}) start empty unless the preset \code{mapping} supplies them,
+Calculate stays disabled until all three are set, and
+\verb{POST api/v1/analysis/calculate} (and the profile viewer's terminal fit)
+answers 400 \code{BLQ_RULES_REQUIRED} until they are. The generated code always
+states all three. \code{\link[=opnca]{opnca()}}'s own defaults are unchanged. Default \code{FALSE}.
+Only the page fills the rules in from the preset \code{mapping}: an API client
+that calls \verb{POST api/v1/analysis/calculate} without them gets the 400
+even when the preset names them, so it must send the rules it wants.}
+
 \item{lock_dataset}{If \code{TRUE}, the dataset cannot be replaced: the upload
 and demo routes answer 403 and the app shows no upload or demo controls.
 Excluding observations still works.}
@@ -71,6 +96,16 @@ uploadable CSV, in bytes. Default 5 MiB.}
 
 \item{shutdown_token}{Optional secret that enables \verb{POST api/v1/shutdown}
 (see above). \code{NULL} (default) leaves that route out.}
+
+\item{api_token}{Optional secret (at least 16 characters) for a supervising
+launcher. When set, every \verb{api/v1/*} route except \verb{GET api/v1/health}
+needs the header \code{X-Opnca-Api-Token} with this value, and answers 403
+(\code{"code": "FORBIDDEN"}) without it. Static files stay open. The page
+itself never holds the token: the proxy that forwards the browser's
+requests adds the header. Requiring a custom header also means a
+cross-origin request needs a CORS preflight, which the app never
+answers. \code{NULL} (default) asks for no token. See "Requests from other
+sites" above.}
 
 \item{persist_mapping}{If \code{FALSE}, the browser neither remembers the column
 mapping nor applies a remembered one; the preset \code{mapping} (or the app's
@@ -113,16 +148,48 @@ too.
 Once the server is listening it writes one line to standard output:
 \verb{OPNCA_READY \{"url": ..., "host": ..., "port": ..., "pid": ...\}}. After that,
 \verb{GET <url>api/v1/health} answers \verb{\{"ok": true, ...\}} and can be used as a
-probe. The process is a single process holding the port.
+probe. On macOS and Linux the \code{pid} is the process \code{Rscript} started.
 
-The server stops in an orderly way, and \code{opnca_serve()} returns \code{0}
-(so \code{Rscript} exits with status 0), on SIGINT or SIGTERM on macOS and
-Linux, and on CTRL_C or CTRL_BREAK on Windows. Windows has no SIGTERM; a
-\code{TerminateProcess} call (what most process libraries do to "kill" a
-process there) ends it at once without the orderly stop, which still
-releases the port. When \code{shutdown_token} is given, \verb{POST <url>api/v1/shutdown}
-with the header \verb{X-Opnca-Shutdown-Token: <token>} also stops it, on every
-platform.
+On macOS and Linux the server stops in an orderly way, and \code{opnca_serve()}
+returns \code{0} (so \code{Rscript} exits with status 0), on SIGINT or SIGTERM. When
+\code{shutdown_token} is given, \verb{POST <url>api/v1/shutdown} with the header
+\verb{X-Opnca-Shutdown-Token: <token>} also stops it in an orderly way, and it
+is the stop to use on Windows.
+
+Windows differs, and was measured with R 4.4 and \code{Rscript.exe}:
+\itemize{
+\item \code{Rscript.exe} is only a launcher. The R process that holds the port is
+its descendant and has a different process id, which is the \code{pid} of the
+ready line. Terminating \code{Rscript.exe} alone (what \code{TerminateProcess} on
+the id of the process you started does) leaves the server running. To end
+it without the token route, terminate the \code{pid} of the ready line, or the
+whole process tree. That ends it at once, with no orderly stop, and
+releases the port.
+\item There is no SIGTERM. A console CTRL_BREAK event ended the process, but R
+does not handle it: the exit status was 3221225786 (0xC000013A,
+\code{STATUS_CONTROL_C_EXIT}) and not 0. A console CTRL_C event did not stop
+the server in the tests made. Do not rely on either.
+}
+}
+
+\section{Requests from other sites}{
+
+A web page open in another tab can make the browser send a request to the
+loopback port (a form POST, or \code{fetch(mode = "no-cors")}) that carries a
+correct \code{Host} header and needs no CORS preflight. The server therefore
+answers 403 (\code{"code": "FORBIDDEN"}) to any request that is not a \code{GET},
+\code{HEAD} or \code{OPTIONS} and that the browser labelled \code{Sec-Fetch-Site: cross-site}, whether or not a token is set. The Viewer pane and same-origin
+proxies send \code{same-origin} or \code{none}, so ordinary use is not affected.
+
+A launcher that proxies the session cannot protect the port alone, because
+the browser can still reach it directly. Give it an \code{api_token} (or
+\code{--api-token-env} with \code{serve.R}, which keeps the secret out of the command
+line), and have the proxy add \verb{X-Opnca-Api-Token: <token>} to every request
+it forwards. Every \verb{api/v1/*} route except \verb{GET api/v1/health} (so the
+readiness probe works) then refuses a request without it, including
+\verb{POST api/v1/shutdown}. \code{allowed_hosts}, when given, is the whole list:
+proxy variables in the environment (\code{RSTUDIO_PROXY_PATH}, \code{VSCODE_PROXY_URI})
+do not widen it.
 }
 
 \examples{

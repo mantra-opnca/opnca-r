@@ -358,7 +358,7 @@
             </select>
           </label>
           <fieldset class="an-blq-rules" id="an-blq-rules" hidden>
-            <legend>BLQ rules <span class="muted small">(a BLQ flag or LLOQ column is mapped)</span></legend>
+            <legend>BLQ rules <span class="muted small" id="an-blq-rules-why">(a BLQ flag or LLOQ column is mapped)</span></legend>
             <label title="BLQ observations before the first quantifiable one.">Before the first quantifiable <select name="blq_predose"><option value="exclude">exclude</option><option value="zero" selected>zero</option><option value="half-lloq">half-lloq</option><option value="lloq-over-sqrt2">lloq-over-sqrt2</option></select></label>
             <label title="BLQ observations between quantifiable ones.">Between quantifiable <select name="blq_postdose"><option value="exclude" selected>exclude</option><option value="zero">zero</option><option value="half-lloq">half-lloq</option><option value="lloq-over-sqrt2">lloq-over-sqrt2</option></select></label>
             <label title="BLQ observations after the last quantifiable one.">After the last quantifiable <select name="blq_terminal"><option value="exclude" selected>exclude</option><option value="zero">zero</option><option value="half-lloq">half-lloq</option><option value="lloq-over-sqrt2">lloq-over-sqrt2</option></select></label>
@@ -538,8 +538,8 @@
         </div>
         <div class="ex-save" id="ex-save-box" hidden>
           <h4>Save to run folder</h4>
-          <p class="muted small">Writes this run to the folder the session was started with: <code>analysis.R</code>, <code>analysis-record.json</code>, the tables and figures under <code>results/</code>, and <code>artifacts.json</code> with each file's SHA-256. The files are written all at once or not at all, and a saved run is not replaced unless you ask.</p>
-          <label class="inline-check"><input type="checkbox" id="ex-save-overwrite" /> Replace a run already saved in this folder</label>
+          <p class="muted small">Writes this run to the folder the session was started with: <code>analysis.R</code>, <code>analysis-record.json</code>, the tables and figures under <code>results/</code>, and <code>artifacts.json</code> with each file's SHA-256. The files are written all at once or not at all, and <span id="ex-save-replace-note">a saved run is not replaced unless you ask.</span><span id="ex-save-fixed-note" hidden>a saved run is never replaced: to change anything, start a new run.</span></p>
+          <label class="inline-check" id="ex-save-overwrite-label"><input type="checkbox" id="ex-save-overwrite" /> Replace a run already saved in this folder</label>
           <button type="button" id="ex-save">Save to run folder</button>
           <p class="muted small" id="ex-save-status" aria-live="polite"></p>
         </div>

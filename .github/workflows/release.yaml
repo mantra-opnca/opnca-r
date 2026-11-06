@@ -1,18 +1,26 @@
 # Release-on-merge automation, driven by the VERSION file (see
 # .github/scripts/sync-release-metadata.R). Never touches CRAN - only
-# creates/refreshes a GitHub release and tag, and syncs DESCRIPTION/NEWS.md
-# to match VERSION.
+# creates a GitHub release and tag, and syncs DESCRIPTION/NEWS.md to match
+# VERSION.
+#
+# A published release is immutable by policy (opnca-r#43; the same rule as
+# deckifyr#91): once a version has been released, this workflow never moves
+# its tag, re-uploads or deletes its assets, or folds new NEWS into its
+# section. A push to main that does not bump VERSION therefore releases
+# nothing (a notice explains why); to ship changes, bump VERSION. A consumer
+# that pins "opnca X.Y.Z" plus the SHA-256 of an asset (or SHA256SUMS or
+# manifest.json) can rely on all of them naming fixed bytes. GitHub's own
+# "immutable releases" repository setting enforces the same thing server-side
+# but needs admin rights, so it is a one-time manual setting, not something
+# this workflow can turn on.
 #
 # Triggers on every push to main (no `paths` filter), matching every sibling
-# repo this was ported from (deckifyr/quartifyr/xpose.xtras/lenguar) - a
-# `paths: [VERSION]` filter was mistakenly added when this was first ported
-# here, which meant ordinary commits to main (version unchanged) never
-# refreshed the release tarball/changelog at all, only an actual VERSION
-# bump did. sync-release-metadata.R already handles both cases correctly
-# (action = "new" vs. "refresh"); it just needs to actually run on every
-# push for the "refresh" half to do anything. The bot's own metadata-sync
-# commit below is pushed with the default GITHUB_TOKEN, which GitHub Actions
-# never uses to re-trigger workflows - so this doesn't loop.
+# repo this was ported from (deckifyr/quartifyr/xpose.xtras/lenguar).
+# sync-release-metadata.R reports action = "new" when VERSION is ahead of the
+# latest released tag and action = "refresh" when it is not; only "new"
+# releases anything. The bot's own metadata-sync commit below is pushed with
+# the default GITHUB_TOKEN, which GitHub Actions never uses to re-trigger
+# workflows - so this doesn't loop.
 #
 # Unlike the same-shaped workflow in jprybylski/lenguar or jprybylski/xpose.xtras,
 # this repo's `main` has no branch protection (confirmed via the GitHub API), so
@@ -20,16 +28,16 @@
 # GITHUB_TOKEN with `contents: write` can push directly, matching the parent
 # opnca monorepo's own (simpler) release.yml on this same account.
 #
-# Stages (a failure in any build or verify stage means nothing is published,
-# neither for a new release nor for a same-version refresh):
+# Stages (a failure in any build or verify stage means nothing is published):
 #   prepare   sync metadata, build opnca_<ver>.tar.gz and
 #             opnca_<ver>-vendored.tar.gz (tools/build_release_packages.sh)
 #   binaries  R CMD INSTALL --build from the vendored tarball on macOS arm64,
 #             macOS x86_64 and Windows x86_64 (mantra-opnca/opnca-r#28)
 #   verify    smoke-test each binary with no Rust on PATH; install the
-#             vendored tarball offline from an empty Cargo home (#23)
-#   publish   SHA256SUMS + manifest.json over every asset, then create/refresh
-#             the release with all of them
+#             vendored tarball offline from an empty Cargo home (#23); build it
+#             on exactly the minimum Rust (1.87.0); R CMD check it (#43)
+#   publish   SHA256SUMS + manifest.json over every asset, then create the
+#             release with all of them
 # `build_assets` lets a dry run exercise the build and verify stages without
 # publishing.
 
@@ -102,8 +110,30 @@ jobs:
         id: sync
         run: Rscript .github/scripts/sync-release-metadata.R
 
+      # action == "refresh" means VERSION is not ahead of the latest released
+      # tag, i.e. nothing was bumped. That version is already published, so
+      # there is nothing to do: no metadata commit (it would fold new NEWS into
+      # the released section), no tag move, no asset upload. Runs on dry runs
+      # too, so a workflow_dispatch preview shows exactly this decision.
+      - name: Guard published versions
+        id: guard
+        if: steps.sync.outputs.action == 'refresh'
+        run: |
+          tag="${{ steps.sync.outputs.tag }}"
+          if state="$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            if [ "$state" = "false" ]; then
+              echo "::notice title=Release skipped::${tag} is already published and published releases are never modified. Bump VERSION to release these changes."
+              echo "published=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::${tag} exists only as a draft release. Publish or delete it by hand; this workflow will not touch a published version's tag or assets."
+            exit 1
+          fi
+          echo "::error::VERSION matches tag ${tag} but no GitHub release exists for it. Create the release by hand or bump VERSION; this workflow never moves an existing tag."
+          exit 1
+
       - name: Commit release metadata changes
-        if: steps.sync.outputs.changed == 'true' && env.DRY_RUN != 'true'
+        if: steps.sync.outputs.action == 'new' && steps.sync.outputs.changed == 'true' && env.DRY_RUN != 'true'
         run: |
           git commit -am "chore: sync release metadata for ${{ steps.sync.outputs.version }}"
           git push origin HEAD:main
@@ -117,7 +147,10 @@ jobs:
         if: env.DRY_RUN != 'true'
         run: |
           already_tagged="$(git rev-parse -q --verify "refs/tags/${{ steps.sync.outputs.tag }}" || true)"
-          if [ "${{ steps.sync.outputs.changed }}" = "false" ] && [ "$already_tagged" = "$(git rev-parse HEAD)" ]; then
+          if [ "${{ steps.guard.outputs.published }}" = "true" ]; then
+            echo "The version is already published - nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif [ "${{ steps.sync.outputs.changed }}" = "false" ] && [ "$already_tagged" = "$(git rev-parse HEAD)" ]; then
             echo "This commit's metadata already matches VERSION and the tag already points here - nothing to do."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
@@ -216,16 +249,12 @@ jobs:
           SRC_REL="src-pkgs/${{ needs.prepare.outputs.vendored_tarball }}"
           SRC="$(native "$PWD/$SRC_REL")"
           RMINOR="$(Rscript .github/scripts/r-info.R minor)"
+          # One scheme for every platform, so a second R minor or another
+          # architecture (Windows arm64, say) never collides: release asset
+          # names are unique. Consumers pick assets from manifest.json
+          # (kind/platform/arch/r_minor), never by file name.
           BASE="opnca_${VER}_R${RMINOR}_${{ matrix.name }}"
-          # install.packages() on a Windows zip takes the package name from the
-          # file name (it drops ".zip" and a trailing "_<digits.dots-hyphens>"
-          # and expects "opnca"), so a Windows binary has to be opnca_<ver>.zip;
-          # its platform and R minor are in BUILD-INFO.txt and the manifest.
-          if [ "${{ matrix.platform }}" = "windows" ]; then
-            ASSET="opnca_${VER}.zip"
-          else
-            ASSET="${BASE}.${{ matrix.ext }}"
-          fi
+          ASSET="${BASE}.${{ matrix.ext }}"
           mkdir -p out logs lib
 
           { rustc -vV; cargo -V; } > logs/toolchain.txt
@@ -326,6 +355,17 @@ jobs:
           ASSET="$(find asset -maxdepth 1 \( -name 'opnca_*.tgz' -o -name 'opnca_*.zip' \) | head -n1)"
           test -n "$ASSET"
 
+          # install.packages() on a Windows zip takes the package name from the
+          # file name (it drops ".zip" and a trailing "_<digits.dots-hyphens>"
+          # and expects "opnca"), and renv's cellar looks for opnca_<ver>.tgz or
+          # opnca_<ver>.zip. So, as a consumer must, install a copy renamed to
+          # opnca_<ver>.<ext>; the asset itself keeps its unique release name.
+          EXT="${ASSET##*.}"
+          VER="$(basename "$ASSET" | sed -E 's/^opnca_([0-9][0-9.]*)_R.*/\1/')"
+          mkdir -p "$RUNNER_TEMP/install"
+          CANON="$RUNNER_TEMP/install/opnca_${VER}.${EXT}"
+          cp "$ASSET" "$CANON"
+
           clean=""
           IFS=':' read -ra dirs <<< "$PATH"
           for d in "${dirs[@]}"; do
@@ -339,7 +379,7 @@ jobs:
           CARGO_HOME="$(mktemp -d)"
           export CARGO_HOME
           PATH="$clean" "$RSCRIPT" .github/scripts/smoke-test-binary.R \
-            "$(native "$PWD/$ASSET")" "$(native "$RUNNER_TEMP/smoke-lib")" 2>&1 | tee smoke.log
+            "$(native "$CANON")" "$(native "$RUNNER_TEMP/smoke-lib")" 2>&1 | tee smoke.log
 
           if grep -Eiq 'cargo |rustc ' smoke.log; then
             echo "the binary install invoked Cargo or rustc" >&2; exit 1
@@ -380,8 +420,129 @@ jobs:
           path: offline-logs/*
           if-no-files-found: ignore
 
+  # The package declares rustc >= 1.87.0 (DESCRIPTION, src/rust/Cargo.toml), but
+  # every other job builds with whatever "stable" is. Build the vendored source
+  # on exactly the minimum, so a newer language or library feature cannot slip
+  # in unnoticed (opnca-r#43).
+  verify-msrv:
+    needs: prepare
+    name: build on the minimum Rust (1.87.0)
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.87.0"
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      - name: Install R dependencies of the package
+        run: Rscript -e 'install.packages("R6")'
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: source-packages
+          path: src-pkgs
+
+      - name: Install the vendored tarball on exactly Rust 1.87.0
+        run: |
+          set -euo pipefail
+          version="$(rustc --version | awk '{print $2}')"
+          if [ "$version" != "1.87.0" ]; then
+            echo "::error::expected rustc 1.87.0, found ${version}"; exit 1
+          fi
+          mkdir -p lib logs
+          R CMD INSTALL --library="$PWD/lib" "src-pkgs/${{ needs.prepare.outputs.vendored_tarball }}" 2>&1 | tee logs/install.log
+          grep -q -- '--locked --offline' logs/install.log
+          Rscript - <<'EOF'
+          .libPaths(c(normalizePath("lib"), .libPaths()))
+          library(opnca)
+          df <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
+          out <- as.data.frame(opnca(df, id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "DOSE", route = "ROUTE"))
+          cmax <- out[tolower(out$metric) == "cmax" & out$status == "ok", "value"]
+          stopifnot(length(cmax) > 0, all(is.finite(cmax)), all(cmax > 0))
+          cat("built and ran on", R.version.string, "with", system2("rustc", "--version", stdout = TRUE), "\n")
+          EOF
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: msrv-install-logs
+          path: logs/*
+          if-no-files-found: ignore
+
+  # R CMD check on the vendored tarball itself, the file users download, not on
+  # the working tree (R-CMD-check.yaml does that) (opnca-r#43).
+  check-vendored:
+    needs: prepare
+    name: R CMD check of the vendored tarball
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      R_KEEP_PKG_SOURCE: yes
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: r-lib/actions/setup-pandoc@v2
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: any::rcmdcheck
+          needs: check
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: source-packages
+          path: src-pkgs
+
+      # --as-cran looks at configure and cleanup with `checkbashisms` and warns
+      # that "a complete check needs the 'checkbashisms' script" when it is
+      # missing, so install it (it comes with devscripts).
+      - name: Install checkbashisms
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends devscripts
+
+      # Warnings fail the job. The vendored archive makes the install offline,
+      # so the "Cargo downloads crates" WARNING of the working-tree check (see
+      # R-CMD-check.yaml) does not apply here; a local run of this exact check
+      # reported no warning once checkbashisms was available. The remote URL
+      # checks of CRAN's incoming feasibility are switched off: they depend on
+      # other sites being up and only ever produce NOTEs.
+      - name: R CMD check
+        shell: Rscript {0}
+        env:
+          _R_CHECK_CRAN_INCOMING_REMOTE_: "false"
+        run: |
+          rcmdcheck::rcmdcheck(
+            file.path("src-pkgs", "${{ needs.prepare.outputs.vendored_tarball }}"),
+            args = c("--no-manual", "--as-cran"),
+            error_on = "warning",
+            check_dir = "check"
+          )
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: check-vendored-results
+          path: check/*.Rcheck/00check.log
+          if-no-files-found: ignore
+
   publish:
-    needs: [prepare, binaries, verify-binaries, verify-vendored-offline]
+    needs: [prepare, binaries, verify-binaries, verify-vendored-offline, verify-msrv, check-vendored]
     if: needs.prepare.outputs.publish == 'true'
     runs-on: blacksmith-4vcpu-ubuntu-2404
     env:
@@ -419,23 +580,17 @@ jobs:
           (cd assets && sha256sum -c SHA256SUMS)
           ls -l assets
 
+      # Belt and braces for the guard in `prepare`: this job only ever creates a
+      # release. It never edits one, re-uploads to one or moves a tag.
       - name: Create release
         if: needs.prepare.outputs.action == 'new'
         run: |
-          gh release create "${{ needs.prepare.outputs.tag }}" assets/* \
-            --target "${{ needs.prepare.outputs.sha }}" \
-            --title "${{ needs.prepare.outputs.tag }}" \
-            --notes-file changelog.md
-
-      - name: Refresh existing release
-        if: needs.prepare.outputs.action == 'refresh'
-        run: |
           tag="${{ needs.prepare.outputs.tag }}"
-          git tag -f "$tag" "${{ needs.prepare.outputs.sha }}"
-          git push origin "$tag" --force
-          gh release edit "$tag" --notes-file changelog.md
-          gh release upload "$tag" assets/* --clobber
-          # drop assets from an earlier build that are not part of this set
-          for name in $(gh release view "$tag" --json assets --jq '.assets[].name'); do
-            [ -e "assets/$name" ] || gh release delete-asset "$tag" "$name" --yes
-          done
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::A release for ${tag} already exists; published releases are never modified."
+            exit 1
+          fi
+          gh release create "$tag" assets/* \
+            --target "${{ needs.prepare.outputs.sha }}" \
+            --title "$tag" \
+            --notes-file changelog.md

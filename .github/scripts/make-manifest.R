@@ -10,10 +10,20 @@
 #   *_BUILD-INFO.txt, THIRD-PARTY-CRATES.tsv           diagnostics
 #
 # Binaries are described by their BUILD-INFO.txt (key: value lines written by
-# the release workflow: platform, arch, r_minor, rustc, cargo, target). The
-# manifest repeats the SHA-256 of src/rust/Cargo.lock so every asset can be
-# tied to one dependency set. No package dependencies: only base R and
+# the release workflow: platform, arch, r_minor, r_version, rustc, cargo,
+# target). The manifest repeats the SHA-256 of src/rust/Cargo.lock so every
+# asset can be tied to one dependency set, and names the commit the release
+# was built from. Consumers choose assets from the manifest (kind, platform,
+# arch, r_minor), never by file name. No package dependencies: only base R and
 # tools::sha256sum (R >= 4.5), so it runs on a bare runner.
+#
+# manifest.json:
+#   schema_version      1; raised only for a change that breaks a reader
+#   package, version    from DESCRIPTION
+#   source_commit       the git commit every binary was built from
+#   cargo_lock_sha256   SHA-256 of src/rust/Cargo.lock
+#   assets[]            asset, kind, platform, arch, r_minor, [r_version, rustc,
+#                       cargo, target for binaries], bytes, sha256, cargo_lock_sha256
 
 args <- commandArgs(trailingOnly = TRUE)
 if (length(args) < 1L) stop("usage: make-manifest.R <assets-dir> [<Cargo.lock>]", call. = FALSE)
@@ -50,6 +60,7 @@ kind_of <- function(f) {
 
 info_files <- file.path(dir, grep("_BUILD-INFO\\.txt$", assets, value = TRUE))
 entries <- list()
+commits <- character()
 for (f in assets) {
   path <- file.path(dir, f)
   kind <- kind_of(f)
@@ -58,19 +69,18 @@ for (f in assets) {
     cargo_lock_sha256 = lock_sha
   )
   if (kind == "binary") {
-    # Match by the `asset:` line, not by file name: a Windows binary has to be
-    # called opnca_<version>.zip for install.packages(), so its name cannot
-    # carry the platform and R minor that its BUILD-INFO.txt records.
+    # Match by the `asset:` line, not by file name.
     info_file <- info_files[vapply(info_files, function(i) identical(unname(read_info(i)[["asset"]]), f), NA)]
     if (length(info_file) != 1L) die("%s has no single matching BUILD-INFO.txt (found %d)", f, length(info_file))
     info <- read_info(info_file)
-    need <- c("platform", "arch", "r_minor", "rustc", "cargo", "target")
+    need <- c("platform", "arch", "r_minor", "r_version", "rustc", "cargo", "target")
     miss <- setdiff(need, names(info))
     if (length(miss)) die("%s is missing %s", basename(info_file), paste(miss, collapse = ", "))
     if (!identical(unname(info[["asset"]]), f)) {
       die("%s describes '%s', not '%s'", basename(info_file), info[["asset"]], f)
     }
     for (k in need) e[[k]] <- unname(info[[k]])
+    commits <- c(commits, unname(info[["source_commit"]]))
     # every binary must come from the dependency set the release was cut with
     if (!identical(unname(info[["cargo_lock_sha256"]]), lock_sha)) {
       die("%s was built from a different Cargo.lock than this checkout", f)
@@ -88,6 +98,18 @@ if (!"source" %in% kinds) die("the normal source tarball is not in %s", dir)
 if (!"source-vendored" %in% kinds) die("the -vendored source tarball is not in %s", dir)
 if (!"binary" %in% kinds) die("no binary packages in %s", dir)
 
+# ---- the commit the release was built from -------------------------------
+# Every binary records it; they must agree, and agree with this checkout.
+commits <- unique(commits[nzchar(commits)])
+if (length(commits) != 1L || !grepl("^[0-9a-f]{40}$", commits)) {
+  die("the BUILD-INFO.txt files do not name one source_commit (found: %s)", paste(commits, collapse = ", "))
+}
+head <- tryCatch(suppressWarnings(system2("git", c("rev-parse", "HEAD"), stdout = TRUE, stderr = FALSE)),
+                 error = function(e) character())
+if (length(head) == 1L && grepl("^[0-9a-f]{40}$", head) && !identical(head, commits)) {
+  die("the binaries were built from %s but this checkout is %s", commits, head)
+}
+
 # ---- write SHA256SUMS (sha256sum -c format) ------------------------------
 sums <- sprintf("%s  %s", vapply(entries, `[[`, "", "sha256"), vapply(entries, `[[`, "", "asset"))
 writeLines(sums, file.path(dir, "SHA256SUMS"))
@@ -103,7 +125,7 @@ esc <- function(x) {
 }
 json_value <- function(v) if (is.numeric(v)) format(v, scientific = FALSE) else esc(as.character(v))
 entry_json <- function(e) {
-  keys <- c("asset", "kind", "platform", "arch", "r_minor", "rustc", "cargo", "target",
+  keys <- c("asset", "kind", "platform", "arch", "r_minor", "r_version", "rustc", "cargo", "target",
             "bytes", "sha256", "cargo_lock_sha256")
   keys <- keys[keys %in% names(e)]
   paste0("    {", paste(sprintf("%s: %s", esc(keys), vapply(e[keys], json_value, "")), collapse = ", "), "}")
@@ -112,8 +134,10 @@ pkg <- sub("^Package: *", "", grep("^Package:", readLines("DESCRIPTION"), value 
 ver <- sub("^Version: *", "", grep("^Version:", readLines("DESCRIPTION"), value = TRUE)[1])
 json <- c(
   "{",
+  "  \"schema_version\": 1,",
   sprintf("  \"package\": %s,", esc(pkg)),
   sprintf("  \"version\": %s,", esc(ver)),
+  sprintf("  \"source_commit\": %s,", esc(commits)),
   sprintf("  \"cargo_lock_sha256\": %s,", esc(lock_sha)),
   "  \"assets\": [",
   paste(vapply(entries, entry_json, ""), collapse = ",\n"),

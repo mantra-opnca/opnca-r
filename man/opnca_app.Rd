@@ -58,7 +58,11 @@ binds to loopback only and validates the \code{Host} header of every request
 address this server by any hostname other than the exact loopback
 authority it is bound to). It is not intended to be reachable from other
 machines, and is not meant to be run anywhere a genuinely untrusted
-party could reach \verb{127.0.0.1} on the same machine.
+party could reach \verb{127.0.0.1} on the same machine. A request that changes
+state and that the browser labels \code{Sec-Fetch-Site: cross-site} (a form
+or \code{no-cors} fetch from a page on another site) is refused with 403; the
+Viewer pane, a plain browser tab and same-origin proxies are unaffected.
+\code{\link[=opnca_serve]{opnca_serve()}} adds an optional launcher token (\code{api_token}).
 }
 \section{Behind a reverse proxy}{
 

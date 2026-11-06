@@ -29,6 +29,12 @@
   var codeBlock = window.opncaCode.block(els.code, { label: "R script" });
   var record = null;
   var state = { results: null, wide: null, metrics: [], units: {}, profiles: [] };
+  // The config_id this session saved when it may not replace a saved run (opnca-r#41).
+  var savedConfigId = null;
+
+  function overwriteAllowed() {
+    return !(window.opncaConfig && window.opncaConfig.allow_overwrite === false);
+  }
 
   function isNum(x) {
     return typeof x === "number" && isFinite(x);
@@ -330,15 +336,37 @@
       // The view the figures follow; the server writes every declared view's summary and
       // marks this one as the selected view in the record.
       body.grouping_view = selectedView().id;
-      body.overwrite = document.getElementById("ex-save-overwrite").checked;
+      // Never read a hidden checkbox as consent to replace a saved run.
+      body.overwrite = overwriteAllowed() && document.getElementById("ex-save-overwrite").checked;
       var saved = await api.postJson("/api/v1/export/save", body);
       status.textContent = "Saved " + saved.files.length + " files and artifacts.json to the run folder.";
+      if (!overwriteAllowed()) {
+        savedConfigId = results.configId;
+        renderSaveBox();
+        status.textContent += " This run is saved; start a new run to change it.";
+      }
       window.opncaSetStatus("Run saved to the run folder.");
     } catch (err) {
       status.textContent = "Not saved: " + err.message;
       window.opncaSetStatus("Could not save the run: " + err.message, true);
     } finally {
       window.opncaSetBusy(button, false);
+      renderSaveBox();
+    }
+  }
+
+  // The Save box follows the launch settings: without overwrite there is no
+  // replace option, and a run this session saved stays in a read-only saved state.
+  function renderSaveBox() {
+    var allowed = overwriteAllowed();
+    document.getElementById("ex-save-overwrite-label").hidden = !allowed;
+    document.getElementById("ex-save-replace-note").hidden = !allowed;
+    document.getElementById("ex-save-fixed-note").hidden = allowed;
+    var saved = !allowed && savedConfigId !== null && state.results && state.results.configId === savedConfigId;
+    document.getElementById("ex-save").disabled = !!saved;
+    var status = document.getElementById("ex-save-status");
+    if (saved && !/^Saved /.test(status.textContent)) {
+      status.textContent = "This run is saved; start a new run to change it.";
     }
   }
 
@@ -616,6 +644,7 @@
     renderStale();
     var saveBox = document.getElementById("ex-save-box");
     saveBox.hidden = !(window.opncaConfig && window.opncaConfig.export_enabled);
+    renderSaveBox();
     record = await buildRecord();
     renderFacts();
     codeBlock.set(record.script);

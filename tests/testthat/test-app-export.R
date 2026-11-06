@@ -15,13 +15,13 @@ SVG_TINY <- jsonlite::base64_enc(charToRaw('<?xml version="1.0"?><svg xmlns="htt
 # A run folder holding input/analysis.csv (the grouped example), an
 # opnca_serve() session over it with output_dir, one excluded point and a
 # grouped calculation. Returns the session pieces and the calculate response.
-run_session <- function(output = TRUE) {
+run_session <- function(output = TRUE, ...) {
   run <- tempfile("opnca-run-")
   dir.create(file.path(run, "input"), recursive = TRUE)
   csv <- file.path(run, "input", "analysis.csv")
   file.copy(system.file("extdata", "grouped_sample.csv", package = "opnca"), csv)
   s <- .opnca_serve_prepare(csv, port = 4242L, output_dir = if (output) run else NULL,
-                            context = list(analyte = "parent", run_id = "r-1"))
+                            context = list(analyte = "parent", run_id = "r-1"), ...)
   env <- s$dataset_env
   ex <- .opnca_route_dataset_exclude(req(), resp(), list(
     id = "USUBJID", time = "ACTUAL_TIME", point_ids = "S01", point_times = 0.5, source = "manual"
@@ -129,6 +129,47 @@ test_that("a second save is refused unless it asks to replace the run", {
   expect_false(identical(readLines(file.path(s$run, "COMPLETE")), first))
 })
 
+test_that("allow_overwrite = FALSE makes a saved run immutable, whatever the request says (#41)", {
+  s <- run_session(allow_overwrite = FALSE)
+  # A first save works as usual, even when the request asks to replace.
+  expect_true(.opnca_route_export_save(req(), resp(), save_body(s$calc$config_id, overwrite = TRUE), 4242L, s$env)$ok)
+  files <- list.files(s$run, recursive = TRUE, all.files = FALSE)
+  files <- files[!startsWith(files, "input/")]
+  before <- tools::md5sum(file.path(s$run, files))
+  complete <- readLines(file.path(s$run, "COMPLETE"))
+
+  Sys.sleep(1.1)
+  for (overwrite in list(FALSE, TRUE)) {
+    response <- resp()
+    again <- .opnca_route_export_save(
+      req(), response, save_body(s$calc$config_id, overwrite = overwrite), 4242L, s$env
+    )
+    expect_identical(response$status, 409L)
+    expect_identical(again$error$code, "ALREADY_SAVED")
+    expect_match(again$error$message, "start a new run")
+  }
+  expect_identical(tools::md5sum(file.path(s$run, files)), before)
+  expect_identical(readLines(file.path(s$run, "COMPLETE")), complete)
+  expect_length(list.files(s$run, pattern = "^\\.staging-", all.files = TRUE), 0L)
+})
+
+test_that("an unfinished results/ folder cannot be replaced either when overwrite is off (#41)", {
+  s <- run_session(allow_overwrite = FALSE)
+  dir.create(file.path(s$run, "results"))
+  response <- resp()
+  out <- .opnca_route_export_save(req(), response, save_body(s$calc$config_id, overwrite = TRUE), 4242L, s$env)
+  expect_identical(response$status, 409L)
+  expect_identical(out$error$code, "ALREADY_SAVED")
+  expect_false(file.exists(file.path(s$run, "COMPLETE")))
+})
+
+test_that("overwrite still replaces a saved run by default (#41)", {
+  s <- run_session()
+  expect_true(.opnca_route_export_save(req(), resp(), save_body(s$calc$config_id), 4242L, s$env)$ok)
+  Sys.sleep(1.1)
+  expect_true(.opnca_route_export_save(req(), resp(), save_body(s$calc$config_id, overwrite = TRUE), 4242L, s$env)$ok)
+})
+
 test_that("a stale or missing result is refused", {
   s <- run_session()
   response <- resp()
@@ -225,6 +266,17 @@ test_that("the save route exists only when the session has an output directory",
   meta_without <- .opnca_route_meta(req(), without$port, without$dataset_env)$data$config
   expect_true(meta_with$export_enabled)
   expect_false(meta_without$export_enabled)
+})
+
+test_that("the meta config tells the page whether a saved run may be replaced (#41)", {
+  csv <- run_session()$csv
+  meta <- function(...) {
+    s <- .opnca_serve_prepare(csv, port = 4242L, output_dir = tempdir(), ...)
+    .opnca_route_meta(req(), s$port, s$dataset_env)$data$config
+  }
+  expect_true(meta()$allow_overwrite)
+  expect_false(meta(allow_overwrite = FALSE)$allow_overwrite)
+  expect_true(.opnca_app_public_config(list())$allow_overwrite)
 })
 
 test_that("the generated opnca() call states only what differs from the defaults", {
