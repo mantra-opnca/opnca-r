@@ -1688,7 +1688,9 @@
     api <- plumber2::api_statics(api, at = prefix, path = www_dir, fallthrough = TRUE, except = "api")
     for (route in routes) {
       add <- if (identical(route[[1]], "get")) plumber2::api_get else plumber2::api_post
-      api <- add(api, paste0(prefix, route[[2]]), route[[3]])
+      public <- identical(route[[1]], "get") && identical(route[[2]], "api/v1/health")
+      handler <- .opnca_guard_handler(route[[3]], config, public = public)
+      api <- add(api, paste0(prefix, route[[2]]), handler)
     }
   }
   api

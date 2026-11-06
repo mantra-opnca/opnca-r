@@ -4,12 +4,20 @@
 # Host header instead of the upstream's, so the app's Host check sees a
 # non-loopback authority.
 #
-# Usage: Rscript prefix-proxy.R <listen-port> <upstream-port> <prefix> <host>
+# Any further arguments of the form Name=value are request headers it adds to
+# every forwarded request, as a supervising launcher injects its API token
+# (opnca-r#40). It also passes the browser's Origin and Sec-Fetch-Site on.
+#
+# Usage: Rscript prefix-proxy.R <listen-port> <upstream-port> <prefix> <host> [Name=value ...]
 args <- commandArgs(trailingOnly = TRUE)
 listen <- as.integer(args[[1]])
 upstream <- as.integer(args[[2]])
 prefix <- args[[3]] # "/some/prefix/"
 host_header <- args[[4]]
+extra <- args[-(1:4)]
+injected <- stats::setNames(
+  as.list(sub("^[^=]*=", "", extra)), sub("=.*$", "", extra)
+)
 `%||%` <- function(x, y) if (is.null(x)) y else x
 bare_prefix <- sub("/$", "", prefix)
 
@@ -28,6 +36,9 @@ forward <- function(req) {
   handle <- curl::new_handle()
   headers <- list(Host = host_header)
   if (!is.null(req$CONTENT_TYPE) && nzchar(req$CONTENT_TYPE)) headers[["Content-Type"]] <- req$CONTENT_TYPE
+  if (!is.null(req$HTTP_ORIGIN)) headers[["Origin"]] <- req$HTTP_ORIGIN
+  if (!is.null(req$HTTP_SEC_FETCH_SITE)) headers[["Sec-Fetch-Site"]] <- req$HTTP_SEC_FETCH_SITE
+  headers <- c(headers, injected)
   do.call(curl::handle_setheaders, c(list(handle), headers))
   if (identical(req$REQUEST_METHOD, "POST")) {
     body <- req$rook.input$read()

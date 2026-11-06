@@ -66,7 +66,10 @@ stop_opnca_app(63485L)
 service. It binds to loopback only and checks the `Host` header of every
 request (a standard DNS-rebinding guard), but it has no login or session
 model, so opening it requires no token and there is nothing to authenticate
-against. It is therefore not meant to be reachable from other machines, or to
+against. A request that changes state and that the browser labels
+`Sec-Fetch-Site: cross-site` (a form or `no-cors` fetch sent by a page on
+another site) is refused with 403, so a web page open in another tab cannot
+change a running session. It is therefore not meant to be reachable from other machines, or to
 be run anywhere that an untrusted party could reach `127.0.0.1` on the same
 machine.
 
@@ -156,6 +159,8 @@ The options do the following:
   still works, because exclusions are part of the analysis.
 - `max_upload_bytes` sets the largest request body, 5 MiB by default.
 - `base_path` and `allowed_hosts` work as they do for `opnca_app()`.
+- `api_token` (`--api-token-env`) requires a token in `X-Opnca-Api-Token`
+  (below).
 - `output_dir` names the run folder: generated code reads the input by its
   path relative to it, and the Export view can save the run into it (below).
 - `persist_mapping = FALSE` stops the browser from remembering the column
@@ -170,6 +175,38 @@ when one is given), so a mapping confirmed for one dataset is never applied to
 another. The Data view says when a remembered mapping, or the launcher's
 preset, filled a role, and **Forget it** removes the remembered one. The light
 or dark theme is shared by every session on the origin, which is harmless.
+
+### Requests from other sites, and a launcher token
+
+The loopback port is reachable from the browser, so a page on another site can
+send a form POST or a `no-cors` fetch to it: the request carries a correct
+`Host` header and, with a urlencoded, multipart or `text/plain` body, needs no
+CORS preflight. Every `opnca_serve()` and `opnca_app()` session therefore answers
+403 (`"code": "FORBIDDEN"`) to a `POST` that the browser labelled
+`Sec-Fetch-Site: cross-site`. The RStudio and Positron Viewer pane, a plain
+browser tab and a same-origin proxy send `same-origin` or `none` and are not
+affected.
+
+A launcher that proxies the session can go further. A proxy-level secret does
+not protect the child, because its loopback port stays directly reachable.
+Give the child a token instead:
+
+```sh
+export OPNCA_API_TOKEN="$(openssl rand -hex 24)"
+Rscript "$SERVE" --data-path input/analysis.csv --port 0 --api-token-env OPNCA_API_TOKEN
+```
+
+and have the proxy add `X-Opnca-Api-Token: <token>` to each request it
+forwards. Every `api/v1/*` route except `GET api/v1/health` (so the readiness
+probe works) and the static files then answer 403 without that header; the
+shutdown route too. The page never sees the token, and it needs no change to
+work behind such a proxy. The custom header also means that a cross-origin
+request needs a CORS preflight, which the app never answers.
+
+When `allowed_hosts` is given it is the whole list: proxy variables inherited
+from the environment (`RSTUDIO_PROXY_PATH`, `VSCODE_PROXY_URI`) never widen it,
+and a value that names no host (an empty string) is an error rather than a
+fallback to auto-detection.
 
 The input is recorded as a `file` source: the app knows the file's base name,
 its path relative to `output_dir` (or only its base name when it is outside

@@ -1,4 +1,10 @@
-# opnca
+# opnca (development version)
+
+## Launcher security (#40)
+
+* `opnca_serve()` gains `api_token` (and `serve.R` gains `--api-token-env VAR`, which keeps the secret out of the command line). When it is set, every `api/v1/*` route except `GET api/v1/health` requires the header `X-Opnca-Api-Token` (compared in constant time) and answers 403 `{"code": "FORBIDDEN"}` without it; the page and its static files stay open, and so does the readiness probe. The browser front end never holds the token: a supervising proxy adds the header to the requests it forwards, so `opnca_app()` in the RStudio and Positron Viewer pane is unaffected. The token is not part of `api/v1/meta`.
+* **Fix:** a web page open in another tab could change a running session. A form POST or `no-cors` fetch with a urlencoded, multipart or `text/plain` body needs no CORS preflight and carries a `Host` header that passes the check, so it could add exclusions or start analyses. Every `opnca_app()` and `opnca_serve()` server now answers 403 to a request that is not a `GET`, `HEAD` or `OPTIONS` and that the browser labelled `Sec-Fetch-Site: cross-site`, with or without a token. The Viewer pane, a plain browser tab and same-origin proxies send `same-origin` or `none` and are not affected.
+* **Fix:** `allowed_hosts` given as a value that names no host (`""`, `","`, `character(0)`) fell back to auto-detection from `RSTUDIO_PROXY_PATH` or `VSCODE_PROXY_URI`, which can accept any `Host`. It is now an error. A non-empty `allowed_hosts` was never widened by those variables, and a test now pins that.
 
 # opnca 0.2.6
 

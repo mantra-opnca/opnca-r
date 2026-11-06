@@ -135,7 +135,11 @@ OpncaAppSession <- R6::R6Class(
 #' address this server by any hostname other than the exact loopback
 #' authority it is bound to). It is not intended to be reachable from other
 #' machines, and is not meant to be run anywhere a genuinely untrusted
-#' party could reach `127.0.0.1` on the same machine.
+#' party could reach `127.0.0.1` on the same machine. A request that changes
+#' state and that the browser labels `Sec-Fetch-Site: cross-site` (a form
+#' or `no-cors` fetch from a page on another site) is refused with 403; the
+#' Viewer pane, a plain browser tab and same-origin proxies are unaffected.
+#' [opnca_serve()] adds an optional launcher token (`api_token`).
 #'
 #' @section Behind a reverse proxy:
 #' Posit Workbench, code-server and similar tools open a local port through

@@ -26,6 +26,9 @@ usage <- function() {
     "  --max-upload-bytes N    largest accepted request body (default 5 MiB)\n",
     "  --shutdown-token-env V  name of an environment variable holding the\n",
     "                          token for POST api/v1/shutdown\n",
+    "  --api-token-env V       name of an environment variable holding a token\n",
+    "                          every api/v1 route but health then requires in the\n",
+    "                          X-Opnca-Api-Token header\n",
     "  --help                  show this text\n",
     sep = ""
   )
@@ -41,7 +44,7 @@ flags <- c("lock-dataset", "no-persist-mapping", "help")
 repeatable <- c("context", "allowed-host")
 known <- c(
   "data-path", "label", "context", "mapping", "host", "port", "base-path", "allowed-host",
-  "output-dir", "max-upload-bytes", "shutdown-token-env", "storage-namespace", flags
+  "output-dir", "max-upload-bytes", "shutdown-token-env", "api-token-env", "storage-namespace", flags
 )
 
 parse_args <- function(argv) {
@@ -100,6 +103,12 @@ if (!is.null(args[["shutdown-token-env"]])) {
   if (!nzchar(token)) fail("environment variable ", args[["shutdown-token-env"]], " is empty")
 }
 
+api_token <- NULL
+if (!is.null(args[["api-token-env"]])) {
+  api_token <- Sys.getenv(args[["api-token-env"]], "")
+  if (!nzchar(api_token)) fail("environment variable ", args[["api-token-env"]], " is empty")
+}
+
 serve_args <- list(
   data_path = args[["data-path"]],
   label = args$label,
@@ -112,6 +121,7 @@ serve_args <- list(
   output_dir = args[["output-dir"]],
   lock_dataset = isTRUE(args[["lock-dataset"]]),
   shutdown_token = token,
+  api_token = api_token,
   persist_mapping = !isTRUE(args[["no-persist-mapping"]]),
   storage_namespace = args[["storage-namespace"]]
 )

@@ -1,7 +1,9 @@
 // Thin fetch() wrapper: unwraps the {ok, data, error} envelope every route
 // returns. opnca_app() is a personal, single-user local helper (see
-// vignette("a09-interactive-app")) - it has no login/token model, so there
-// is nothing to attach here beyond a plain same-origin fetch.
+// vignette("a09-interactive-app")) - the page holds no login or token, so
+// there is nothing to attach here beyond a plain same-origin fetch. A
+// launcher that set `api_token` adds its X-Opnca-Api-Token header in the
+// proxy that forwards these requests, never here.
 window.opncaApi = (function () {
   // Callers name routes as "/api/v1/...". Resolve them against the page's
   // base URL (the <base href> a base-path session injects, else the page's

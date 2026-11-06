@@ -288,6 +288,25 @@
 #' with the header `X-Opnca-Shutdown-Token: <token>` also stops it, on every
 #' platform.
 #'
+#' @section Requests from other sites:
+#' A web page open in another tab can make the browser send a request to the
+#' loopback port (a form POST, or `fetch(mode = "no-cors")`) that carries a
+#' correct `Host` header and needs no CORS preflight. The server therefore
+#' answers 403 (`"code": "FORBIDDEN"`) to any request that is not a `GET`,
+#' `HEAD` or `OPTIONS` and that the browser labelled `Sec-Fetch-Site:
+#' cross-site`, whether or not a token is set. The Viewer pane and same-origin
+#' proxies send `same-origin` or `none`, so ordinary use is not affected.
+#'
+#' A launcher that proxies the session cannot protect the port alone, because
+#' the browser can still reach it directly. Give it an `api_token` (or
+#' `--api-token-env` with `serve.R`, which keeps the secret out of the command
+#' line), and have the proxy add `X-Opnca-Api-Token: <token>` to every request
+#' it forwards. Every `api/v1/*` route except `GET api/v1/health` (so the
+#' readiness probe works) then refuses a request without it, including
+#' `POST api/v1/shutdown`. `allowed_hosts`, when given, is the whole list:
+#' proxy variables in the environment (`RSTUDIO_PROXY_PATH`, `VSCODE_PROXY_URI`)
+#' do not widen it.
+#'
 #' @param data_path Path of the dataset: a CSV file (read with
 #'   `read.csv(stringsAsFactors = FALSE)`, as the app reads an uploaded file)
 #'   or an RDS file holding a data frame.
@@ -327,6 +346,15 @@
 #'   uploadable CSV, in bytes. Default 5 MiB.
 #' @param shutdown_token Optional secret that enables `POST api/v1/shutdown`
 #'   (see above). `NULL` (default) leaves that route out.
+#' @param api_token Optional secret (at least 16 characters) for a supervising
+#'   launcher. When set, every `api/v1/*` route except `GET api/v1/health`
+#'   needs the header `X-Opnca-Api-Token` with this value, and answers 403
+#'   (`"code": "FORBIDDEN"`) without it. Static files stay open. The page
+#'   itself never holds the token: the proxy that forwards the browser's
+#'   requests adds the header. Requiring a custom header also means a
+#'   cross-origin request needs a CORS preflight, which the app never
+#'   answers. `NULL` (default) asks for no token. See "Requests from other
+#'   sites" above.
 #' @param persist_mapping If `FALSE`, the browser neither remembers the column
 #'   mapping nor applies a remembered one; the preset `mapping` (or the app's
 #'   guesses) is the only source. Default `TRUE`.
@@ -361,6 +389,7 @@ opnca_serve <- function(data_path,
                         lock_dataset = FALSE,
                         max_upload_bytes = 5 * 1024^2,
                         shutdown_token = NULL,
+                        api_token = NULL,
                         persist_mapping = TRUE,
                         storage_namespace = NULL) {
   .opnca_app_check_packages_installed(c("plumber2", "httpuv", "jsonlite", "reqres"))
@@ -369,7 +398,7 @@ opnca_serve <- function(data_path,
     data_path = data_path, label = label, context = context, mapping = mapping, port = port,
     base_path = base_path, allowed_hosts = allowed_hosts, output_dir = output_dir,
     lock_dataset = lock_dataset, max_upload_bytes = max_upload_bytes,
-    shutdown_token = shutdown_token, persist_mapping = persist_mapping,
+    shutdown_token = shutdown_token, api_token = api_token, persist_mapping = persist_mapping,
     storage_namespace = storage_namespace
   )
   if (.opnca_app_port_is_open(host, session$port)) {
@@ -384,7 +413,7 @@ opnca_serve <- function(data_path,
 .opnca_serve_prepare <- function(data_path, label = NULL, context = NULL, mapping = NULL, port = 0L,
                                  base_path = NULL, allowed_hosts = NULL, output_dir = NULL,
                                  lock_dataset = FALSE, max_upload_bytes = 5 * 1024^2,
-                                 shutdown_token = NULL, persist_mapping = TRUE,
+                                 shutdown_token = NULL, api_token = NULL, persist_mapping = TRUE,
                                  storage_namespace = NULL) {
   lock_dataset <- .opnca_app_check_flag(lock_dataset, "lock_dataset")
   persist_mapping <- .opnca_app_check_flag(persist_mapping, "persist_mapping")
@@ -400,9 +429,12 @@ opnca_serve <- function(data_path,
   if (!is.null(label) && (!is.character(label) || length(label) != 1L || is.na(label) || !nzchar(label))) {
     stop("`label` must be a single non-empty string.", call. = FALSE)
   }
-  if (!is.null(shutdown_token) &&
-      (!is.character(shutdown_token) || length(shutdown_token) != 1L || nchar(shutdown_token) < 16L)) {
-    stop("`shutdown_token` must be a single string of at least 16 characters.", call. = FALSE)
+  for (token in c("shutdown_token", "api_token")) {
+    value <- get(token)
+    if (!is.null(value) &&
+        (!is.character(value) || length(value) != 1L || is.na(value) || nchar(value) < 16L)) {
+      stop("`", token, "` must be a single string of at least 16 characters.", call. = FALSE)
+    }
   }
   if (!is.null(output_dir)) {
     if (!is.character(output_dir) || length(output_dir) != 1L || !dir.exists(output_dir)) {
@@ -431,6 +463,7 @@ opnca_serve <- function(data_path,
     output_dir = output_dir,
     data_path = normalizePath(data_path, winslash = "/", mustWork = TRUE),
     shutdown_token = shutdown_token,
+    api_token = api_token,
     persist_mapping = persist_mapping,
     storage_namespace = storage_namespace
   )

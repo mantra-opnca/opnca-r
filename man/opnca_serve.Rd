@@ -17,6 +17,7 @@ opnca_serve(
   lock_dataset = FALSE,
   max_upload_bytes = 5 * 1024^2,
   shutdown_token = NULL,
+  api_token = NULL,
   persist_mapping = TRUE,
   storage_namespace = NULL
 )
@@ -72,6 +73,16 @@ uploadable CSV, in bytes. Default 5 MiB.}
 \item{shutdown_token}{Optional secret that enables \verb{POST api/v1/shutdown}
 (see above). \code{NULL} (default) leaves that route out.}
 
+\item{api_token}{Optional secret (at least 16 characters) for a supervising
+launcher. When set, every \verb{api/v1/*} route except \verb{GET api/v1/health}
+needs the header \code{X-Opnca-Api-Token} with this value, and answers 403
+(\code{"code": "FORBIDDEN"}) without it. Static files stay open. The page
+itself never holds the token: the proxy that forwards the browser's
+requests adds the header. Requiring a custom header also means a
+cross-origin request needs a CORS preflight, which the app never
+answers. \code{NULL} (default) asks for no token. See "Requests from other
+sites" above.}
+
 \item{persist_mapping}{If \code{FALSE}, the browser neither remembers the column
 mapping nor applies a remembered one; the preset \code{mapping} (or the app's
 guesses) is the only source. Default \code{TRUE}.}
@@ -123,6 +134,26 @@ process there) ends it at once without the orderly stop, which still
 releases the port. When \code{shutdown_token} is given, \verb{POST <url>api/v1/shutdown}
 with the header \verb{X-Opnca-Shutdown-Token: <token>} also stops it, on every
 platform.
+}
+
+\section{Requests from other sites}{
+
+A web page open in another tab can make the browser send a request to the
+loopback port (a form POST, or \code{fetch(mode = "no-cors")}) that carries a
+correct \code{Host} header and needs no CORS preflight. The server therefore
+answers 403 (\code{"code": "FORBIDDEN"}) to any request that is not a \code{GET},
+\code{HEAD} or \code{OPTIONS} and that the browser labelled \code{Sec-Fetch-Site: cross-site}, whether or not a token is set. The Viewer pane and same-origin
+proxies send \code{same-origin} or \code{none}, so ordinary use is not affected.
+
+A launcher that proxies the session cannot protect the port alone, because
+the browser can still reach it directly. Give it an \code{api_token} (or
+\code{--api-token-env} with \code{serve.R}, which keeps the secret out of the command
+line), and have the proxy add \verb{X-Opnca-Api-Token: <token>} to every request
+it forwards. Every \verb{api/v1/*} route except \verb{GET api/v1/health} (so the
+readiness probe works) then refuses a request without it, including
+\verb{POST api/v1/shutdown}. \code{allowed_hosts}, when given, is the whole list:
+proxy variables in the environment (\code{RSTUDIO_PROXY_PATH}, \code{VSCODE_PROXY_URI})
+do not widen it.
 }
 
 \examples{

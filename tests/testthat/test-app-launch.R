@@ -100,7 +100,7 @@ test_that(".opnca_serve_prepare builds a file-backed session without exposing ab
   # Nothing the browser sees names the run directory.
   json <- jsonlite::toJSON(meta, auto_unbox = TRUE, null = "null")
   expect_false(grepl(normalizePath(run_dir, winslash = "/"), json, fixed = TRUE))
-  expect_false(grepl("output_dir|data_path|shutdown_token", json))
+  expect_false(grepl("output_dir|data_path|shutdown_token|api_token", json))
 
   expect_identical(.opnca_serve_prepare(data_path = csv, port = 4242L)$dataset_env$source_label, "file: analysis.csv")
 })
@@ -191,6 +191,17 @@ test_that("the shutdown route needs the launch token", {
   expect_true(control$stop_requested)
   expect_error(.opnca_route_shutdown(fake_request(list(Host = "evil.example")), fake_response(), 4242L, config),
                class = "reqres_problem")
+})
+
+test_that("api_token is validated like the shutdown token and never reaches the browser", {
+  csv <- cohort_csv()
+  expect_error(.opnca_serve_prepare(csv, port = 4242L, api_token = "short"), "api_token.*16 characters")
+  expect_error(.opnca_serve_prepare(csv, port = 4242L, api_token = c("a", "b")), "api_token")
+  expect_error(.opnca_serve_prepare(csv, port = 4242L, shutdown_token = "short"), "shutdown_token.*16 characters")
+  session <- .opnca_serve_prepare(csv, port = 4242L, api_token = "0123456789abcdef-token")
+  expect_identical(session$config$api_token, "0123456789abcdef-token")
+  public <- .opnca_app_public_config(session$config)
+  expect_false("api_token" %in% names(public))
 })
 
 test_that(".opnca_constant_time_equal compares exactly", {
@@ -302,6 +313,48 @@ test_that("serve.R takes the settings as options and stops through the token rou
   expect_identical(httr2::resp_status(refused), 403L)
   stop_resp <- httr2::request(paste0(url, "api/v1/shutdown")) |> httr2::req_method("POST") |>
     httr2::req_headers(`X-Opnca-Shutdown-Token` = token) |> httr2::req_perform()
+  expect_identical(httr2::resp_status(stop_resp), 202L)
+  expect_identical(wait_exit(server$process), 0L)
+})
+
+test_that("serve.R --api-token-env protects every route but health and static files", {
+  script <- system.file("scripts", "serve.R", package = "opnca")
+  skip_if(!nzchar(script), "serve.R is not installed")
+  token <- "api-token-0123456789"
+  server <- start_serve(
+    c(script, "--data-path", cohort_csv(), "--port", "0", "--api-token-env", "OPNCA_TEST_API_TOKEN",
+      "--shutdown-token-env", "OPNCA_TEST_SHUTDOWN"),
+    env = c(OPNCA_TEST_API_TOKEN = token, OPNCA_TEST_SHUTDOWN = "shutdown-token-0123456789")
+  )
+  url <- server$info$url
+  call <- function(path, method = "GET", ...) {
+    httr2::request(paste0(url, path)) |> httr2::req_method(method) |> httr2::req_headers(...) |>
+      httr2::req_error(is_error = function(x) FALSE) |> httr2::req_perform()
+  }
+  expect_identical(httr2::resp_status(call("api/v1/health")), 200L)
+  expect_identical(httr2::resp_status(call("")), 200L)
+  expect_identical(httr2::resp_status(call("style.css")), 200L)
+  missing <- call("api/v1/meta")
+  expect_identical(httr2::resp_status(missing), 403L)
+  expect_identical(httr2::resp_body_json(missing)$error$code, "FORBIDDEN")
+  expect_identical(httr2::resp_status(call("api/v1/meta", `X-Opnca-Api-Token` = "wrong")), 403L)
+  expect_identical(httr2::resp_status(call("api/v1/meta", `X-Opnca-Api-Token` = token)), 200L)
+  expect_identical(httr2::resp_status(call("api/v1/dataset/exclusions", `X-Opnca-Api-Token` = token)), 200L)
+
+  # A cross-site form POST is refused even with the right token, and changes nothing.
+  attack <- httr2::request(paste0(url, "api/v1/dataset/exclude")) |>
+    httr2::req_headers(`X-Opnca-Api-Token` = token, `Sec-Fetch-Site` = "cross-site", Origin = "https://evil.example") |>
+    httr2::req_body_form(id = "USUBJID", time = "ACTUAL_TIME", profiles = "cohort-01", source = "attacker") |>
+    httr2::req_error(is_error = function(x) FALSE) |> httr2::req_perform()
+  expect_identical(httr2::resp_status(attack), 403L)
+  listing <- call("api/v1/dataset/exclusions?id=USUBJID&time=ACTUAL_TIME&concentration=CONC",
+                  `X-Opnca-Api-Token` = token)
+  expect_identical(httr2::resp_body_json(listing)$data$excluded_count, 0L)
+
+  # The shutdown route needs both tokens.
+  expect_identical(httr2::resp_status(call("api/v1/shutdown", "POST", `X-Opnca-Shutdown-Token` = "shutdown-token-0123456789")), 403L)
+  stop_resp <- call("api/v1/shutdown", "POST", `X-Opnca-Shutdown-Token` = "shutdown-token-0123456789",
+                    `X-Opnca-Api-Token` = token)
   expect_identical(httr2::resp_status(stop_resp), 202L)
   expect_identical(wait_exit(server$process), 0L)
 })

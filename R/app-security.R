@@ -11,15 +11,32 @@
 #
 # An earlier version of this file also carried a bearer-token scheme
 # (adapted from ~/gitneighbr's own local-tool pattern) plus Origin-header
-# validation. Both were removed: in practice the token broke opening the
-# app in the RStudio/Positron Viewer pane (the exact way this helper is
-# meant to be used day to day) - the precise mechanism was never pinned
-# down, and isn't worth chasing, because neither piece actually matches
-# this app's threat model in the first place. This is not a hosted
-# multi-user service, so there is no session/party to authenticate; the
-# only real risk worth guarding against is DNS rebinding from a page open
-# in another browser tab, which the Host-header check below handles with
-# no token and no per-request secret required.
+# validation, and both were removed: in practice the token broke opening
+# the app in the RStudio/Positron Viewer pane (the exact way this helper is
+# meant to be used day to day), because the page itself would have had to
+# carry the secret. That decision stands for opnca_app(): there is no
+# session/party to authenticate, and the browser front end never holds a
+# secret.
+#
+# Two things were added back later (opnca-r#40), neither of which needs the
+# page to know anything:
+#
+# * Cross-site rejection. The Host check does not stop a cross-site *simple*
+#   request: a page on another site can send a form POST or a no-cors fetch
+#   (urlencoded, multipart or text/plain body, so no CORS preflight) to
+#   http://127.0.0.1:<port>/..., and the browser sends a Host header that
+#   passes. Every current browser labels such a request `Sec-Fetch-Site:
+#   cross-site`, and the Viewer pane and same-origin proxies send
+#   `same-origin` or `none`, so a non-GET request labelled cross-site is
+#   refused on every server. An `Origin` check was left out on purpose: a
+#   proxy that rewrites Host would make legitimate same-origin requests
+#   fail it.
+# * An opt-in launcher token (`api_token` of opnca_serve()). A supervising
+#   launcher that proxies the session sets it and has the proxy inject the
+#   `X-Opnca-Api-Token` header; the child's loopback port is still reachable
+#   directly from the browser, so the proxy cannot protect it alone. The
+#   header is a custom one, so any cross-origin request needs a CORS
+#   preflight, which fails because the app sends no CORS headers.
 
 # opnca_app() never binds to a non-loopback address: it has no
 # authentication and no business being reachable from other machines on
@@ -133,6 +150,14 @@
   if (length(explicit) > 0L) {
     return(explicit)
   }
+  # A value that was given but names no host ("", ",", character(0)) must not
+  # fall back to auto-detection, which can widen the check to any Host.
+  if (!is.null(allowed_hosts)) {
+    stop(
+      "`allowed_hosts` was given but names no host; use NULL to leave it unset.",
+      call. = FALSE
+    )
+  }
   from_env <- .opnca_app_normalize_allowed_hosts(Sys.getenv("OPNCA_APP_ALLOWED_HOSTS", ""))
   if (length(from_env) > 0L) {
     return(from_env)
@@ -165,4 +190,58 @@
   }
   path <- gsub("/+", "/", paste0("/", path, "/"))
   path
+}
+
+# TRUE for a state-changing request that the browser labelled cross-site.
+.opnca_cross_site_request <- function(request) {
+  method <- toupper(as.character(request$method %||% "GET"))
+  if (method %in% c("GET", "HEAD", "OPTIONS")) {
+    return(FALSE)
+  }
+  site <- request$get_header("Sec-Fetch-Site")
+  is.character(site) && length(site) == 1L && identical(tolower(trimws(site)), "cross-site")
+}
+
+# What runs before every API handler (opnca-r#40): refuse cross-site writes
+# and, when the session was launched with an `api_token`, require it in the
+# `X-Opnca-Api-Token` header. `public` routes (the health probe) skip the
+# token only. Returns NULL to let the request through, otherwise the 403
+# envelope (and sets the status).
+.opnca_guard_route <- function(request, response, config, public = FALSE) {
+  if (.opnca_cross_site_request(request)) {
+    response$status <- 403L
+    return(.opnca_error_envelope("FORBIDDEN", "Cross-site requests are not accepted."))
+  }
+  token <- config$api_token
+  if (!public && !is.null(token) &&
+      !.opnca_constant_time_equal(request$get_header("X-Opnca-Api-Token"), token)) {
+    response$status <- 403L
+    return(.opnca_error_envelope("FORBIDDEN", "Missing or wrong API token."))
+  }
+  NULL
+}
+
+# Wrap a route handler so .opnca_guard_route() runs first. plumber2 hands a
+# handler the arguments named in its formals, so the wrapper keeps the
+# handler's formals and adds `request` and `response` when it lacks them.
+.opnca_guard_handler <- function(handler, config, public = FALSE) {
+  # Called in a loop over routes: force the promises now, or every wrapper
+  # would see the last iteration's values.
+  force(handler)
+  force(config)
+  force(public)
+  inner <- names(formals(handler))
+  fm <- formals(handler)
+  extra <- setdiff(c("request", "response"), inner)
+  fm <- c(fm, stats::setNames(rep(list(quote(expr = )), length(extra)), extra))
+  guarded <- function() {
+    blocked <- .opnca_guard_route(request, response, config, public)
+    if (!is.null(blocked)) {
+      return(blocked)
+    }
+    call <- as.call(c(list(handler), stats::setNames(lapply(inner, as.name), inner)))
+    eval(call, environment())
+  }
+  formals(guarded) <- fm
+  guarded
 }
