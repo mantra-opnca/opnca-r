@@ -339,6 +339,14 @@
 #'   `analysis.R`, `analysis-record.json`, `results/` (tables and figures),
 #'   `artifacts.json` (each file's SHA-256) and, last, `COMPLETE`. See
 #'   `vignette("a09-interactive-app")`.
+#' @param allow_overwrite If `FALSE`, a run that has been saved to `output_dir`
+#'   (its `COMPLETE` file exists) is immutable for this session: the Export
+#'   view does not offer *Replace a run already saved in this folder*, and a
+#'   request with `overwrite: true` is refused with 409 `ALREADY_SAVED`, as an
+#'   unticked save is. After a successful save the Export view stays in a
+#'   saved state for that run; changing anything means starting a new run.
+#'   Meant for a launcher whose publications pin a run's file hashes.
+#'   Default `TRUE`.
 #' @param lock_dataset If `TRUE`, the dataset cannot be replaced: the upload
 #'   and demo routes answer 403 and the app shows no upload or demo controls.
 #'   Excluding observations still works.
@@ -386,6 +394,7 @@ opnca_serve <- function(data_path,
                         base_path = NULL,
                         allowed_hosts = NULL,
                         output_dir = NULL,
+                        allow_overwrite = TRUE,
                         lock_dataset = FALSE,
                         max_upload_bytes = 5 * 1024^2,
                         shutdown_token = NULL,
@@ -397,7 +406,7 @@ opnca_serve <- function(data_path,
   session <- .opnca_serve_prepare(
     data_path = data_path, label = label, context = context, mapping = mapping, port = port,
     base_path = base_path, allowed_hosts = allowed_hosts, output_dir = output_dir,
-    lock_dataset = lock_dataset, max_upload_bytes = max_upload_bytes,
+    allow_overwrite = allow_overwrite, lock_dataset = lock_dataset, max_upload_bytes = max_upload_bytes,
     shutdown_token = shutdown_token, api_token = api_token, persist_mapping = persist_mapping,
     storage_namespace = storage_namespace
   )
@@ -412,10 +421,11 @@ opnca_serve <- function(data_path,
 # server.
 .opnca_serve_prepare <- function(data_path, label = NULL, context = NULL, mapping = NULL, port = 0L,
                                  base_path = NULL, allowed_hosts = NULL, output_dir = NULL,
-                                 lock_dataset = FALSE, max_upload_bytes = 5 * 1024^2,
+                                 allow_overwrite = TRUE, lock_dataset = FALSE, max_upload_bytes = 5 * 1024^2,
                                  shutdown_token = NULL, api_token = NULL, persist_mapping = TRUE,
                                  storage_namespace = NULL) {
   lock_dataset <- .opnca_app_check_flag(lock_dataset, "lock_dataset")
+  allow_overwrite <- .opnca_app_check_flag(allow_overwrite, "allow_overwrite")
   persist_mapping <- .opnca_app_check_flag(persist_mapping, "persist_mapping")
   if (!is.null(storage_namespace) &&
       (!is.character(storage_namespace) || length(storage_namespace) != 1L ||
@@ -461,6 +471,7 @@ opnca_serve <- function(data_path,
     max_upload_bytes = max_upload_bytes,
     preset_mapping = preset,
     output_dir = output_dir,
+    allow_overwrite = allow_overwrite,
     data_path = normalizePath(data_path, winslash = "/", mustWork = TRUE),
     shutdown_token = shutdown_token,
     api_token = api_token,

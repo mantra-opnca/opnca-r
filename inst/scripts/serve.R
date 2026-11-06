@@ -20,6 +20,7 @@ usage <- function() {
     "  --base-path PATH        path a reverse proxy serves the app under\n",
     "  --allowed-host HOST     extra Host header value to accept (repeatable)\n",
     "  --output-dir DIR        directory a finished run may be saved into\n",
+    "  --no-overwrite          a run saved to --output-dir is never replaced\n",
     "  --lock-dataset          refuse uploads and demo datasets\n",
     "  --no-persist-mapping    do not remember the column mapping in the browser\n",
     "  --storage-namespace NS  keep the remembered mapping apart (e.g. a run id)\n",
@@ -40,7 +41,7 @@ fail <- function(...) {
   quit(status = 2L, save = "no")
 }
 
-flags <- c("lock-dataset", "no-persist-mapping", "help")
+flags <- c("lock-dataset", "no-persist-mapping", "no-overwrite", "help")
 repeatable <- c("context", "allowed-host")
 known <- c(
   "data-path", "label", "context", "mapping", "host", "port", "base-path", "allowed-host",
@@ -119,6 +120,7 @@ serve_args <- list(
   base_path = args[["base-path"]],
   allowed_hosts = args[["allowed-host"]],
   output_dir = args[["output-dir"]],
+  allow_overwrite = !isTRUE(args[["no-overwrite"]]),
   lock_dataset = isTRUE(args[["lock-dataset"]]),
   shutdown_token = token,
   api_token = api_token,

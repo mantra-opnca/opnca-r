@@ -1592,7 +1592,8 @@ pre.code {
   font-size: 0.9rem;
 }
 
-.ex-fields label[hidden] {
+.ex-fields label[hidden],
+.ex-save label[hidden] {
   display: none;
 }
 

@@ -491,7 +491,8 @@
 
 # Write `files` (a named list: relative path -> raw vector) into `root` as
 # one run. `before_commit` (tests) runs after staging, before anything moves.
-.opnca_app_commit_run <- function(root, files, overwrite = FALSE, before_commit = NULL) {
+.opnca_app_commit_run <- function(root, files, overwrite = FALSE, before_commit = NULL,
+                                  can_overwrite = TRUE) {
   complete <- file.path(root, "COMPLETE")
   results <- file.path(root, "results")
   targets <- c(file.path(root, c(.opnca_app_export_top_files(), "COMPLETE")), results)
@@ -503,7 +504,9 @@
   }
   if (!isTRUE(overwrite) && (file.exists(complete) || dir.exists(results))) {
     stop(structure(class = c("opnca_export_error", "error", "condition"), list(
-      message = if (file.exists(complete)) {
+      message = if (!isTRUE(can_overwrite)) {
+        "This run is already saved; start a new run to change it."
+      } else if (file.exists(complete)) {
         "This run folder already holds a saved run. Saved runs are kept as they are unless you choose to replace them."
       } else {
         "This run folder already has a results/ folder from an unfinished save. Choose to replace it to save again."
@@ -627,7 +630,13 @@
   }
 
   result <- tryCatch(
-    .opnca_app_commit_run(config$output_dir, files, overwrite = isTRUE(body$overwrite)),
+    .opnca_app_commit_run(
+      config$output_dir, files,
+      # A session launched with allow_overwrite = FALSE never replaces a saved
+      # run, whatever the request says (opnca-r#41).
+      overwrite = isTRUE(body$overwrite) && !identical(config$allow_overwrite, FALSE),
+      can_overwrite = !identical(config$allow_overwrite, FALSE)
+    ),
     opnca_export_error = function(e) e,
     error = function(e) e
   )

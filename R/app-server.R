@@ -1544,7 +1544,8 @@
     preset_mapping = config$preset_mapping,
     persist_mapping = !identical(config$persist_mapping, FALSE),
     storage_namespace = config$storage_namespace,
-    export_enabled = !is.null(config$output_dir)
+    export_enabled = !is.null(config$output_dir),
+    allow_overwrite = !identical(config$allow_overwrite, FALSE)
   )
 }
 

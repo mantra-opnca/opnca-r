@@ -163,6 +163,8 @@ The options do the following:
   (below).
 - `output_dir` names the run folder: generated code reads the input by its
   path relative to it, and the Export view can save the run into it (below).
+- `allow_overwrite = FALSE` (`--no-overwrite`) makes a saved run immutable:
+  once `COMPLETE` exists in `output_dir` the session cannot replace it (below).
 - `persist_mapping = FALSE` stops the browser from remembering the column
   mapping or applying a remembered one, so the preset (or the guesses) is the
   only source. `storage_namespace` (for example a run id) instead keeps this
@@ -242,6 +244,14 @@ exclusion), when the input file has changed since the session started, and
 when the loaded dataset is not the session's own file. Figures are limited to
 eight, each a PNG or an SVG of at most 2 MiB. Without `output_dir` the route
 does not exist.
+
+A launcher whose publications pin a run's file hashes can make a saved run
+immutable with `allow_overwrite = FALSE` (`--no-overwrite`). The replace option
+is then not offered, and a request with `overwrite: true` is refused with 409
+`ALREADY_SAVED`, as an unticked save is, with the message "This run is already
+saved; start a new run to change it." Files already saved are not touched. After
+a successful save the Export view keeps the Save button disabled for that run,
+and says so.
 
 ## Tabs
 

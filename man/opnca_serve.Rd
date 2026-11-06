@@ -14,6 +14,7 @@ opnca_serve(
   base_path = NULL,
   allowed_hosts = NULL,
   output_dir = NULL,
+  allow_overwrite = TRUE,
   lock_dataset = FALSE,
   max_upload_bytes = 5 * 1024^2,
   shutdown_token = NULL,
@@ -62,6 +63,15 @@ it, and the Export view's \emph{Save to run folder} writes the run into it:
 \code{analysis.R}, \code{analysis-record.json}, \verb{results/} (tables and figures),
 \code{artifacts.json} (each file's SHA-256) and, last, \code{COMPLETE}. See
 \code{vignette("a09-interactive-app")}.}
+
+\item{allow_overwrite}{If \code{FALSE}, a run that has been saved to \code{output_dir}
+(its \code{COMPLETE} file exists) is immutable for this session: the Export
+view does not offer \emph{Replace a run already saved in this folder}, and a
+request with \code{overwrite: true} is refused with 409 \code{ALREADY_SAVED}, as an
+unticked save is. After a successful save the Export view stays in a
+saved state for that run; changing anything means starting a new run.
+Meant for a launcher whose publications pin a run's file hashes.
+Default \code{TRUE}.}
 
 \item{lock_dataset}{If \code{TRUE}, the dataset cannot be replaced: the upload
 and demo routes answer 403 and the app shows no upload or demo controls.

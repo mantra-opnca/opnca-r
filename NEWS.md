@@ -6,6 +6,10 @@
 * **Fix:** a web page open in another tab could change a running session. A form POST or `no-cors` fetch with a urlencoded, multipart or `text/plain` body needs no CORS preflight and carries a `Host` header that passes the check, so it could add exclusions or start analyses. Every `opnca_app()` and `opnca_serve()` server now answers 403 to a request that is not a `GET`, `HEAD` or `OPTIONS` and that the browser labelled `Sec-Fetch-Site: cross-site`, with or without a token. The Viewer pane, a plain browser tab and same-origin proxies send `same-origin` or `none` and are not affected.
 * **Fix:** `allowed_hosts` given as a value that names no host (`""`, `","`, `character(0)`) fell back to auto-detection from `RSTUDIO_PROXY_PATH` or `VSCODE_PROXY_URI`, which can accept any `Host`. It is now an error. A non-empty `allowed_hosts` was never widened by those variables, and a test now pins that.
 
+## Immutable saved runs (#41)
+
+* `opnca_serve()` gains `allow_overwrite` (default `TRUE`; `serve.R` gains `--no-overwrite`). With `FALSE`, a run saved to `output_dir` (its `COMPLETE` file exists) cannot be replaced by the session: `api/v1/meta` `config` carries `allow_overwrite`, the Export view does not render **Replace a run already saved in this folder**, a request with `overwrite: true` gets 409 `ALREADY_SAVED` ("This run is already saved; start a new run to change it.") and the saved files are not touched, and after a successful save the Export view keeps **Save to run folder** disabled for that run. An unfinished `results/` folder is refused the same way. Default behavior is unchanged.
+
 # opnca 0.2.6
 
 ## Documentation (#16)

@@ -96,3 +96,57 @@ test("an ordinary opnca_app() session has no Save to run folder", async ({ page 
     stopApp(app.process);
   }
 });
+
+test.describe("a session that may not replace a saved run (opnca-r#41)", () => {
+  const lockedDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "opnca-immutable-")));
+  let immutable;
+
+  test.beforeAll(async () => {
+    immutable = await startServe({
+      prelude: [
+        "run <- " + JSON.stringify(lockedDir),
+        'dir.create(file.path(run, "input"))',
+        'file.copy(system.file("extdata", "grouped_sample.csv", package = "opnca"), file.path(run, "input", "analysis.csv"))'
+      ].join("\n"),
+      args: 'data_path = file.path(run, "input", "analysis.csv"), output_dir = run, lock_dataset = TRUE, allow_overwrite = FALSE'
+    });
+  });
+  test.afterAll(async () => { await stopServe(immutable); });
+
+  test("there is no replace option, the saved run goes read-only, and a forged overwrite is refused", async ({ page }) => {
+    await page.goto(immutable.url);
+    await expect(page.locator("#dataset-label")).toHaveText(/analysis\.csv/);
+    await nav(page, "codegen");
+    await page.locator('[data-preset="standard"]').click();
+    await expect(page.locator("#codegen-preview")).toBeEnabled();
+    await page.locator("#codegen-preview").click();
+    await expect(page.locator("#rs-params tbody tr").first()).toBeVisible({ timeout: 30000 });
+    await nav(page, "export");
+
+    await expect(page.locator("#ex-save-box")).toBeVisible();
+    await expect(page.locator("#ex-save-overwrite")).toHaveCount(1);
+    await expect(page.locator("#ex-save-overwrite")).toBeHidden();
+    await expect(page.locator("#ex-save-overwrite-label")).toBeHidden();
+
+    await page.locator("#ex-save").click();
+    await expect(page.locator("#ex-save-status")).toContainText("Saved", { timeout: 60000 });
+    await expect(page.locator("#ex-save-status")).toContainText("start a new run to change it");
+    await expect(page.locator("#ex-save")).toBeDisabled();
+
+    const artifacts = JSON.parse(fs.readFileSync(path.join(lockedDir, "artifacts.json"), "utf8")).artifacts;
+    const before = artifacts.map((a) => sha256(path.join(lockedDir, a.path)));
+
+    // A request that asks to replace the run anyway, as a proxy-less client could send.
+    const forged = await page.evaluate(async (configId) => {
+      const r = await fetch(window.opncaApi.url("/api/v1/export/save"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ config_id: configId, overwrite: true, figure_names: [], figure_formats: [], figure_data: [] })
+      });
+      return { status: r.status, body: await r.json() };
+    }, await page.evaluate(() => window.opncaResults.configId));
+    expect(forged.status).toBe(409);
+    expect(forged.body.error.code).toBe("ALREADY_SAVED");
+    expect(artifacts.map((a) => sha256(path.join(lockedDir, a.path)))).toEqual(before);
+  });
+});

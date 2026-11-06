@@ -109,6 +109,8 @@ test_that(".opnca_serve_prepare and opnca_serve() reject bad arguments", {
   csv <- cohort_csv()
   expect_error(opnca_serve(csv, host = "0.0.0.0"), "only supports binding")
   expect_error(.opnca_serve_prepare(csv, lock_dataset = NA), "TRUE or FALSE")
+  expect_error(.opnca_serve_prepare(csv, allow_overwrite = NA), "allow_overwrite.*TRUE or FALSE")
+  expect_error(.opnca_serve_prepare(csv, allow_overwrite = "no"), "allow_overwrite")
   expect_error(.opnca_serve_prepare(csv, max_upload_bytes = 0), "positive number")
   expect_error(.opnca_serve_prepare(csv, label = ""), "non-empty string")
   expect_error(.opnca_serve_prepare(csv, output_dir = tempfile()), "existing directory")
@@ -290,13 +292,14 @@ test_that("serve.R takes the settings as options and stops through the token rou
   csv <- cohort_csv()
   token <- "test-token-0123456789"
   server <- start_serve(
-    c(script, "--data-path", csv, "--port", "0", "--lock-dataset", "--context", "analyte=parent",
+    c(script, "--data-path", csv, "--port", "0", "--lock-dataset", "--no-overwrite", "--context", "analyte=parent",
       "--max-upload-bytes", "2048", "--shutdown-token-env", "OPNCA_TEST_TOKEN"),
     env = c(OPNCA_TEST_TOKEN = token)
   )
   url <- server$info$url
   meta <- httr2::request(paste0(url, "api/v1/meta")) |> httr2::req_perform() |> httr2::resp_body_json()
   expect_true(meta$data$config$lock_dataset)
+  expect_false(meta$data$config$allow_overwrite)
   expect_identical(meta$data$context$analyte, "parent")
 
   locked <- httr2::request(paste0(url, "api/v1/datasets/demo/theoph_sample.csv")) |>
