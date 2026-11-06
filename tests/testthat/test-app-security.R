@@ -161,6 +161,28 @@ test_that("the guard wrapper keeps a handler's arguments and stops it from runni
   expect_false(refused$ok)
 })
 
+test_that("the wrapper adds only the formals a handler lacks, whichever one it has", {
+  # response only: `request` is added, and the handler still gets its own `response`
+  seen <- NULL
+  response_only <- .opnca_guard_handler(function(response) {
+    seen <<- response
+    list(ok = TRUE)
+  }, list(api_token = "0123456789abcdef-token"))
+  expect_named(formals(response_only), c("response", "request"))
+  response <- guard_response()
+  ok <- response_only(
+    request = guard_request(list(`X-Opnca-Api-Token` = "0123456789abcdef-token")), response = response
+  )
+  expect_true(ok$ok)
+  expect_identical(seen, response)
+  seen <- NULL
+  response <- guard_response()
+  refused <- response_only(request = guard_request(list()), response = response)
+  expect_false(refused$ok)
+  expect_identical(response$status, 403L)
+  expect_null(seen)
+})
+
 test_that("wrappers built in a loop each keep their own handler and public flag", {
   config <- list(api_token = "0123456789abcdef-token")
   make <- function(name) {
