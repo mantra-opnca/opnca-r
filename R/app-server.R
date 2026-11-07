@@ -1787,6 +1787,9 @@
     list("get", "api/v1/dataset/profiles", function(request, response) {
       .opnca_route_dataset_profiles(request, response, port, dataset_env)
     }),
+    list("post", "api/v1/dataset/mean-profiles", function(request, response, body) {
+      .opnca_route_dataset_mean_profiles(request, response, body, port, dataset_env)
+    }),
     list("get", "api/v1/dataset/exclusions", function(request, response) {
       .opnca_route_dataset_exclusions(request, response, port, dataset_env)
     }),

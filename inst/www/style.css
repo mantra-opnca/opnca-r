@@ -2315,3 +2315,67 @@ pre.code {
 .group-default {
   display: block;
 }
+
+/* In-place "Export figure" control under each chart (figure-export.js) */
+.fig-export-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 var(--space-2);
+}
+
+.fig-export-bar[hidden] {
+  display: none;
+}
+
+.small-select {
+  padding: 0.1rem 0.4rem;
+  font-size: 0.78rem;
+}
+
+.mean-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.mean-controls[hidden] {
+  display: none;
+}
+
+.mean-control {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 0.85rem;
+}
+
+.ex-save-figs {
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 6px);
+  margin: var(--space-3) 0;
+  padding: var(--space-2) var(--space-3);
+}
+
+.ex-save-extra {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* The figure list is long (every chart in the app): never wider than its card. */
+.ex-fields label {
+  min-width: 0;
+  max-width: 100%;
+}
+
+#ex-fig {
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+
+.ex-save-figs {
+  min-width: 0;
+}

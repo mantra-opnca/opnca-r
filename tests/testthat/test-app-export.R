@@ -256,7 +256,7 @@ test_that("oversized, mislabelled and active-content figures are rejected", {
   expect_match(bad(figure_names = list("../x"), figure_formats = list("png"), figure_data = list(PNG_1PX)), "Invalid figure name")
   expect_match(bad(figure_names = list("a"), figure_formats = list("gif"), figure_data = list(PNG_1PX)), "png or svg")
   expect_match(bad(figure_names = list("a", "a"), figure_formats = list("png", "png"), figure_data = list(PNG_1PX, PNG_1PX)), "unique")
-  expect_match(bad(figure_names = as.list(letters[1:9]), figure_formats = as.list(rep("png", 9)), figure_data = as.list(rep(PNG_1PX, 9))), "At most")
+  expect_match(bad(figure_names = as.list(sprintf("f%02d", 1:33)), figure_formats = as.list(rep("png", 33)), figure_data = as.list(rep(PNG_1PX, 33))), "At most")
   expect_false(file.exists(file.path(s$run, "COMPLETE")))
 })
 
@@ -682,4 +682,69 @@ test_that("a run keeps the preset's exclusions beside an in-app one, in the reco
   long <- utils::read.csv(file.path(s$run, "results", "opnca-parameters-long.csv"), check.names = FALSE)
   got <- long$value[long$profile_id == "S02" & long$metric == "auclast"]
   expect_equal(got, ref$value[ref$profile_id == "S02" & ref$metric == "auclast" & ref$estimand == "observed_only"], tolerance = 1e-8)
+})
+
+mean_save_body <- function(config_id, ...) {
+  body <- save_body(config_id)
+  body$figure_names <- list("mean-linear", "mean-log", "fig-results-fim-profile")
+  body$figure_formats <- list("png", "svg", "png")
+  body$figure_data <- list(PNG_1PX, SVG_TINY, PNG_1PX)
+  extra <- list(...)
+  for (k in names(extra)) body[[k]] <- extra[[k]]
+  body
+}
+
+test_that("mean figures are refused until the time basis is chosen (opnca-r#50)", {
+  s <- run_session()
+  r <- resp()
+  out <- .opnca_route_export_save(req(), r, mean_save_body(s$calc$config_id), 4242L, s$env)
+  expect_false(out$ok)
+  expect_identical(r$status, 400L)
+  expect_identical(out$error$code, "MEAN_SETTINGS_REQUIRED")
+  expect_false(file.exists(file.path(s$run, "COMPLETE")))
+  r <- resp()
+  out <- .opnca_route_export_save(req(), r, mean_save_body(s$calc$config_id, time_basis = "binned"), 4242L, s$env)
+  expect_identical(out$error$code, "INVALID_MEAN_SETTINGS")
+})
+
+test_that("a run saves the mean table, states its choices and replays it, with more than eight figures (opnca-r#50)", {
+  skip_on_cran()
+  s <- run_session()
+  names <- c("mean-linear", "mean-log", paste0("fig-extra-", 1:10))
+  body <- mean_save_body(s$calc$config_id, time_basis = "actual", statistic = "geometric", error = "se",
+                         figure_names = as.list(names), figure_formats = as.list(rep("png", length(names))),
+                         figure_data = as.list(rep(PNG_1PX, length(names))))
+  out <- .opnca_route_export_save(req(), resp(), body, 4242L, s$env)
+  expect_true(out$ok, info = out$error$message)
+  expect_true(file.exists(file.path(s$run, "results", "opnca-mean-profiles.csv")))
+  expect_true(all(file.exists(file.path(s$run, "results", "figures", paste0(names, ".png")))))
+
+  rec <- jsonlite::fromJSON(file.path(s$run, "analysis-record.json"), simplifyVector = FALSE)
+  m <- rec$mean_profiles
+  expect_identical(m$file, "results/opnca-mean-profiles.csv")
+  expect_identical(c(m$time_basis, m$statistic, m$error_measure), c("actual", "geometric", "se"))
+  expect_identical(m$time_column, "ACTUAL_TIME")
+  expect_identical(m$estimand, "observed_only")
+  expect_identical(m$blq_treatment$blq_postdose, "exclude")
+  expect_match(m$error_definition, "geometric")
+  artifacts <- jsonlite::fromJSON(file.path(s$run, "artifacts.json"), simplifyVector = FALSE)
+  paths <- vapply(artifacts$artifacts %||% artifacts, function(a) a$path, "")
+  expect_true("results/opnca-mean-profiles.csv" %in% paths)
+
+  ran <- withr::with_dir(s$run, system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", "analysis.R"), stdout = TRUE, stderr = TRUE))
+  expect_null(attr(ran, "status"), info = paste(ran, collapse = "\n"))
+  expect_equal(
+    utils::read.csv(file.path(s$run, "replay", "opnca-mean-profiles.csv"), check.names = FALSE),
+    utils::read.csv(file.path(s$run, "results", "opnca-mean-profiles.csv"), check.names = FALSE),
+    tolerance = 1e-10
+  )
+})
+
+test_that("without mean choices the save contract is unchanged: no mean table, file or record entry", {
+  s <- run_session()
+  out <- .opnca_route_export_save(req(), resp(), save_body(s$calc$config_id), 4242L, s$env)
+  expect_true(out$ok)
+  expect_false(file.exists(file.path(s$run, "results", "opnca-mean-profiles.csv")))
+  rec <- jsonlite::fromJSON(file.path(s$run, "analysis-record.json"), simplifyVector = FALSE)
+  expect_null(rec$mean_profiles)
 })

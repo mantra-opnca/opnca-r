@@ -225,14 +225,14 @@
       { x: doses, y: obs.map(function (o) { return o.value; }), text: obs.map(function (o) { return o.subject; }), mode: "markers", type: "scatter", name: "Observed", marker: { color: c.accent, size: 7 } },
       { x: grid, y: fitted, mode: "lines", name: "Fitted power model (β = " + fmt(r.beta_slope, 3) + ")", line: { color: c.text || c.accent, width: 2 } },
       { x: grid, y: reference, mode: "lines", name: "Reference: β = 1 (not fitted)", line: { color: c.muted, width: 1.5, dash: "dash" } }
-    ], layout({ xaxis: { title: "Dose", type: "log" }, yaxis: { title: "Exposure", type: "log" } }));
+    ], layout({ xaxis: { title: "Dose", type: "log" }, yaxis: { title: "Exposure", type: "log" } }), { figure: "dose-power" });
 
     var cohorts = r.cohorts || [];
     theme.draw(charts.normalized, [{
       x: cohorts.map(function (k) { return k.dose; }), y: cohorts.map(function (k) { return k.mean_dose_normalized; }),
       error_y: { type: "data", array: cohorts.map(function (k) { return isNum(k.sd_dose_normalized) ? k.sd_dose_normalized : 0; }), visible: true, color: c.muted },
       mode: "lines+markers", name: "Mean dose-normalised exposure ± SD", marker: { color: c.accent, size: 8 }, line: { color: c.accent }
-    }], layout({ xaxis: { title: "Dose", type: "log" }, yaxis: { title: "Exposure / dose" } }));
+    }], layout({ xaxis: { title: "Dose", type: "log" }, yaxis: { title: "Exposure / dose" } }), { figure: "dose-normalized" });
 
     var segs = r.elasticity_segments || [];
     var tol = r.settings.curvature_tolerance;
@@ -244,7 +244,7 @@
       xaxis: { title: "Dose interval", type: "category" }, yaxis: { title: "Local β" },
       shapes: labels.length ? [{ type: "rect", xref: "paper", x0: 0, x1: 1, y0: 1 - tol, y1: 1 + tol, fillcolor: "rgba(34,139,34,0.12)", line: { width: 0 } },
         { type: "line", xref: "paper", x0: 0, x1: 1, y0: 1, y1: 1, line: { color: c.muted, dash: "dot" } }] : []
-    }));
+    }), { figure: "dose-elasticity" });
   }
 
   function scalarRows(r) {

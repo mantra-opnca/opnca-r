@@ -67,7 +67,12 @@ window.opncaPlotTheme = (function () {
   // Plotly.react() keeps the size a chart was last drawn at, so a chart
   // drawn while its panel was hidden (or before the window was resized) would
   // stay too wide or too narrow. Re-measure the container after every draw.
-  function draw(el, traces, layoutObject) {
+  // `opts.figure` (an id from opncaFigures) makes the chart an exportable figure: its
+  // traces and layout are cached for the Export view and it gets an "Export figure" control.
+  function draw(el, traces, layoutObject, opts) {
+    if (opts && opts.figure && window.opncaFigures) {
+      window.opncaFigures.observe(el, traces, layoutObject, opts.figure);
+    }
     return Plotly.react(el, traces, layoutObject, config).then(function () {
       if (el.offsetWidth > 0) {
         Plotly.Plots.resize(el);
@@ -98,6 +103,9 @@ window.opncaPlotTheme = (function () {
   // "js-plotly-plot" marker class behind, which makes an empty container look
   // like a chart that failed to render).
   function clear(el) {
+    if (window.opncaFigures) {
+      window.opncaFigures.cleared(el);
+    }
     if (el.data) {
       Plotly.purge(el);
     }

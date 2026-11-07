@@ -200,7 +200,7 @@
     theme.draw(chartDiv, traces, theme.layout({
       xaxis: { title: "Time" }, yaxis: logScale.axis(),
       legend: { orientation: "h", y: -0.25 }, margin: { t: 24, r: 16, b: 90, l: 64 }
-    })).then(function () {
+    }), { figure: "outliers-review" }).then(function () {
       if (!review.clickBound && chartDiv.on) {
         review.clickBound = true;
         chartDiv.on("plotly_click", function (event) {

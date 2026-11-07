@@ -10,6 +10,7 @@
   var api = window.opncaApi;
   var stats = window.opncaStats;
   var theme = window.opncaPlotTheme;
+  var F = window.opncaFigures;
   var els = {
     empty: document.getElementById("ex-empty"),
     body: document.getElementById("ex-body"),
@@ -23,12 +24,18 @@
     figScale: document.getElementById("ex-fig-scale"),
     figScaleWrap: document.getElementById("ex-fig-scale-wrap"),
     figFormat: document.getElementById("ex-fig-format"),
+    figDrawn: document.getElementById("ex-fig-drawn"),
+    figNote: document.getElementById("ex-fig-note"),
+    meanControls: document.getElementById("ex-mean-controls"),
+    saveMean: document.getElementById("ex-save-mean"),
+    saveMeanControls: document.getElementById("ex-save-mean-controls"),
+    saveExtra: document.getElementById("ex-save-extra"),
     facts: document.getElementById("ex-facts"),
     code: document.getElementById("ex-code")
   };
   var codeBlock = window.opncaCode.block(els.code, { label: "R script" });
   var record = null;
-  var state = { results: null, wide: null, metrics: [], units: {}, profiles: [] };
+  var state = { results: null, wide: null, metrics: [], units: {}, profiles: [], extra: {} };
   // The config_id this session saved when it may not replace a saved run (opnca-r#41).
   var savedConfigId = null;
 
@@ -98,7 +105,7 @@
     });
     var metrics = requested.filter(function (m) { return seen.indexOf(m) !== -1; });
     seen.forEach(function (m) { if (metrics.indexOf(m) === -1) { metrics.push(m); } });
-    state = { results: results, observed: observed, wide: wide, metrics: metrics, units: units, profiles: profiles, groupCols: groupCols, groupOf: groupOf };
+    state = { results: results, observed: observed, wide: wide, metrics: metrics, units: units, profiles: profiles, groupCols: groupCols, groupOf: groupOf, extra: state.extra || {} };
   }
 
   // Grouping columns sit after profile_id in every table (empty when missing).
@@ -185,10 +192,9 @@
     return raw;
   }
 
-  // Figures follow the selected grouping view: one colour and legend entry per group (the
-  // None view keeps one trace per profile and a single box).
-  function figureTraces(kind, raw, log, boxMetric) {
-    var c = theme.colors();
+  // Colours and legend of the selected grouping view: one colour per group, in the order of
+  // its summary so they match the Results tab.
+  function viewColors() {
     var view = selectedView();
     var grouped = view.columns.length > 0;
     var order = grouped ? groupOrder(view) : [];
@@ -196,8 +202,23 @@
       var g = groupOfId(view, id);
       if (grouped && order.indexOf(g) === -1) { order.push(g); }
     });
-    function colorOf(g) { return theme.palette[Math.max(0, order.indexOf(g)) % theme.palette.length]; }
-    var legendTitle = grouped ? { title: { text: view.label } } : {};
+    return {
+      view: view, grouped: grouped, order: order,
+      colorOf: function (g) { return theme.palette[Math.max(0, order.indexOf(g)) % theme.palette.length]; },
+      legendTitle: grouped ? { title: { text: view.label } } : {}
+    };
+  }
+
+  // Figures follow the selected grouping view: one colour and legend entry per group (the
+  // None view keeps one trace per profile and a single box).
+  function figureTraces(kind, raw, log, boxMetric) {
+    var c = theme.colors();
+    var vc = viewColors();
+    var view = vc.view;
+    var grouped = vc.grouped;
+    var order = vc.order;
+    var colorOf = vc.colorOf;
+    var legendTitle = vc.legendTitle;
     if (kind === "box") {
       var metric = boxMetric || els.figMetric.value;
       var anyValue = state.profiles.some(function (id) { return isNum(state.wide[id][metric]); });
@@ -236,30 +257,12 @@
     };
   }
 
-  // Draw a figure off-screen at a fixed size (so the file does not depend on
-  // the window), hand the plot to `use`, and clean up.
-  async function withFigure(spec, use) {
-    var host = null;
-    try {
-      host = document.createElement("div");
-      host.style.cssText = "position:fixed;left:-10000px;top:0;width:1000px;height:600px";
-      document.body.appendChild(host);
-      var layout = theme.layout(Object.assign({ width: 1000, height: 600, margin: { l: 80, r: 30, t: 30, b: 70 } }, spec.layout));
-      // Files are for documents and slides: always dark-on-white, whatever the app theme.
-      layout.paper_bgcolor = "#ffffff";
-      layout.plot_bgcolor = "#ffffff";
-      layout.font = Object.assign({}, layout.font, { color: "#1b2433" });
-      ["xaxis", "yaxis"].forEach(function (axis) {
-        layout[axis] = Object.assign({}, layout[axis], { gridcolor: "#e3e8ef", linecolor: "#1b2433", zerolinecolor: "#c9d1dc", tickfont: { color: "#1b2433" }, title: Object.assign({}, typeof (layout[axis] || {}).title === "string" ? { text: layout[axis].title } : (layout[axis] || {}).title, { font: { color: "#1b2433" } }) });
-      });
-      await window.Plotly.newPlot(host, spec.traces, layout, { staticPlot: true });
-      return await use(host);
-    } finally {
-      if (host && host.parentNode) {
-        try { window.Plotly.purge(host); } catch (e) { /* already gone */ }
-        host.parentNode.removeChild(host);
-      }
-    }
+  // The mean concentration-time figure: R computes the table (the run's BLQ rules and
+  // exclusions, the chosen time basis, statistic and error measure); this only draws it.
+  async function meanFigure(log) {
+    var vc = viewColors();
+    var response = await F.fetchMean(state.results, vc.view.id);
+    return F.meanSpec(response, vc.colorOf, vc.grouped, log, vc.grouped ? vc.view.label : null);
   }
 
   async function downloadFigure() {
@@ -267,20 +270,37 @@
     try {
       window.opncaSetBusy(button, true);
       var kind = els.fig.value;
-      var raw = kind === "profiles" ? await fetchProfiles() : null;
-      var spec = figureTraces(kind, raw, els.figScale.value === "log" && kind === "profiles");
+      var log = els.figScale.value === "log";
+      var spec;
+      var name;
+      if (kind === "profiles") {
+        spec = figureTraces("profiles", await fetchProfiles(), log);
+        name = "opnca-profiles";
+      } else if (kind === "box") {
+        spec = figureTraces("box", null, false);
+        name = "opnca-box-" + els.figMetric.value;
+      } else if (kind === "mean") {
+        if (!F.meanReady()) {
+          window.opncaSetStatus(F.meanProblem(), true);
+          return;
+        }
+        spec = await meanFigure(log);
+        name = "opnca-mean-" + (log ? "log" : "linear");
+      } else {
+        spec = F.spec(kind);
+        name = "opnca-" + F.slug(kind);
+        if (!spec) {
+          window.opncaSetStatus("That figure is not drawn at the moment - open its view first.", true);
+          return;
+        }
+      }
       if (!spec) {
         window.opncaSetStatus("There is nothing to draw for that figure - check the exclusions and the selected parameter.", true);
         return;
       }
-      var format = els.figFormat.value;
-      await withFigure(spec, function (host) {
-        return window.Plotly.downloadImage(host, {
-          format: format, width: 1000, height: 600, scale: format === "png" ? 2 : 1,
-          filename: "opnca-" + (kind === "box" ? "box-" + els.figMetric.value : "profiles") +
-            (selectedView().columns.length ? "-by-" + selectedView().slug : "") + "-" + stamp()
-        });
-      });
+      var view = selectedView();
+      var byView = (kind === "profiles" || kind === "box" || kind === "mean") && view.columns.length ? "-by-" + view.slug : "";
+      await F.download(spec, els.figFormat.value, name + byView + "-" + stamp());
       window.opncaSetStatus("Figure downloaded.");
     } catch (err) {
       window.opncaSetStatus("Could not create the figure: " + err.message, true);
@@ -291,11 +311,12 @@
 
   // ---- save to the run folder (opnca_serve(output_dir =), opnca-r#26) -------
 
-  // The figures a saved run carries: the profiles on linear and log axes and a
-  // boxplot of each of the first six parameters, in the chosen format. Only
-  // the images come from the browser; the server builds everything else from
+  // The figures a saved run carries: the profiles on linear and log axes, a boxplot of each
+  // of the first six parameters, the mean concentration-time figures (linear and log) unless
+  // they are switched off, and any other figure ticked in the Save box, in the chosen
+  // format. Only the images come from the browser; the server builds everything else from
   // the result it holds.
-  async function runFigures(format) {
+  async function runFigures(format, includeMean, extraIds) {
     var raw = await fetchProfiles();
     var wanted = [
       { name: "profiles-linear", spec: figureTraces("profiles", raw, false) },
@@ -304,18 +325,19 @@
     state.metrics.slice(0, 6).forEach(function (m) {
       wanted.push({ name: "boxplot-" + m.toLowerCase().replace(/[^a-z0-9_-]+/g, "-"), spec: figureTraces("box", null, false, m) });
     });
+    if (includeMean) {
+      wanted.push({ name: "mean-linear", spec: await meanFigure(false) });
+      wanted.push({ name: "mean-log", spec: await meanFigure(true) });
+    }
+    extraIds.forEach(function (id) {
+      wanted.push({ name: "fig-" + F.slug(id), spec: F.spec(id) });
+    });
     var out = { figure_names: [], figure_formats: [], figure_data: [] };
     for (var i = 0; i < wanted.length; i++) {
       if (!wanted[i].spec) { continue; }
-      var url = await withFigure(wanted[i].spec, function (host) {
-        return window.Plotly.toImage(host, { format: format, width: 1000, height: 600, scale: format === "png" ? 2 : 1 });
-      });
-      var data = url.indexOf("base64,") !== -1
-        ? url.slice(url.indexOf("base64,") + 7)
-        : btoa(unescape(encodeURIComponent(decodeURIComponent(url.slice(url.indexOf(",") + 1)))));
       out.figure_names.push(wanted[i].name);
       out.figure_formats.push(format);
-      out.figure_data.push(data);
+      out.figure_data.push(await F.toBase64(wanted[i].spec, format));
     }
     return out;
   }
@@ -331,7 +353,15 @@
     try {
       window.opncaSetBusy(button, true);
       status.textContent = "Saving...";
-      var body = await runFigures(els.figFormat.value);
+      var includeMean = els.saveMean.checked;
+      if (includeMean && !F.meanReady()) {
+        status.textContent = "Not saved: " + F.meanProblem() + " Or untick the mean figures below.";
+        window.opncaSetStatus("Choose the time basis of the mean figures, or leave them out of the saved run.", true);
+        return;
+      }
+      var extra = F.list().filter(function (f) { return f.available && state.extra[f.id]; }).map(function (f) { return f.id; });
+      var body = await runFigures(els.figFormat.value, includeMean, extra);
+      if (includeMean) { Object.assign(body, F.meanSettings()); }
       body.config_id = results.configId;
       // The view the figures follow; the server writes every declared view's summary and
       // marks this one as the selected view in the record.
@@ -645,15 +675,52 @@
     var saveBox = document.getElementById("ex-save-box");
     saveBox.hidden = !(window.opncaConfig && window.opncaConfig.export_enabled);
     renderSaveBox();
+    renderDrawn();
     record = await buildRecord();
     renderFacts();
     codeBlock.set(record.script);
   }
 
+  // Every figure the app can draw, beside the three the Export view builds itself: one that
+  // is not on screen at the moment is listed but cannot be chosen, with where to draw it.
+  function renderDrawn() {
+    var kept = els.fig.value;
+    els.figDrawn.innerHTML = "";
+    var figs = F.list();
+    figs.forEach(function (f) {
+      var option = document.createElement("option");
+      option.value = f.id;
+      option.textContent = f.label + (f.available ? "" : " (not drawn yet)");
+      option.disabled = !f.available;
+      if (!f.available) { option.title = "Draw it first: " + f.where; }
+      els.figDrawn.appendChild(option);
+    });
+    var again = els.fig.querySelector('option[value="' + kept + '"]');
+    els.fig.value = again && !again.disabled ? kept : "profiles";
+    els.saveExtra.innerHTML = "";
+    var available = figs.filter(function (f) { return f.available; });
+    document.getElementById("ex-save-extra-wrap").hidden = available.length === 0;
+    available.forEach(function (f) {
+      var label = document.createElement("label");
+      label.className = "inline-check";
+      var box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = !!state.extra[f.id];
+      box.addEventListener("change", function () { state.extra[f.id] = box.checked; });
+      label.appendChild(box);
+      label.appendChild(document.createTextNode(" " + f.label));
+      els.saveExtra.appendChild(label);
+    });
+    updateFigureFields();
+  }
+
   function updateFigureFields() {
-    var box = els.fig.value === "box";
-    els.figMetricWrap.hidden = !box;
-    els.figScaleWrap.hidden = box;
+    var kind = els.fig.value;
+    var builtin = kind === "profiles" || kind === "box" || kind === "mean";
+    els.figMetricWrap.hidden = kind !== "box";
+    els.figScaleWrap.hidden = !(kind === "profiles" || kind === "mean");
+    els.meanControls.hidden = kind !== "mean";
+    els.figNote.textContent = builtin ? "" : "This figure is exported as it is drawn now: the same grouping, axis and selection as on screen.";
   }
 
   document.getElementById("ex-wide").addEventListener("click", function () {
@@ -669,6 +736,10 @@
   document.getElementById("ex-fig-go").addEventListener("click", downloadFigure);
   document.getElementById("ex-save").addEventListener("click", saveRun);
   els.fig.addEventListener("change", updateFigureFields);
+  F.meanControls(els.meanControls, "ex-mean");
+  F.meanControls(els.saveMeanControls, "ex-save-mean");
+  // The Export view lists whatever is drawn; keep it current while it is on screen.
+  document.addEventListener("opnca:figures", function () { if (!els.body.hidden) { renderDrawn(); } });
   document.getElementById("ex-record").addEventListener("click", function () {
     if (!record) { return; }
     var copy = Object.assign({}, record);
@@ -688,5 +759,5 @@
   document.addEventListener("opnca:view", function (event) {
     if (event.detail.view === "export") { render(); }
   });
-  updateFigureFields();
+  renderDrawn();
 })();

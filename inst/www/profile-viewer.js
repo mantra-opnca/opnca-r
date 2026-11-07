@@ -703,7 +703,7 @@
         hovertemplate: id + "<br>t=%{x}, C=%{y}<extra></extra>"
       };
     });
-    theme.draw(els.chart, traces, theme.layout({ yaxis: { type: state.log ? "log" : "linear" }, showlegend: state.ids.length <= 12 }));
+    theme.draw(els.chart, traces, theme.layout({ yaxis: { type: state.log ? "log" : "linear" }, showlegend: state.ids.length <= 12 }), { figure: "profiles-overview" });
   }
 
   function drawProfile() {
@@ -772,7 +772,7 @@
           "<br>adj. R\u00b2 " + fmt(d.selected.adjusted_r2, 4) + " \u00b7 n = " + d.selected.n
       });
     }
-    theme.draw(els.chart, traces, theme.layout({ yaxis: { type: state.log ? "log" : "linear" }, annotations: annotations }))
+    theme.draw(els.chart, traces, theme.layout({ yaxis: { type: state.log ? "log" : "linear" }, annotations: annotations }), { figure: "profile-detail" })
       .then(bindPointClicks);
   }
 

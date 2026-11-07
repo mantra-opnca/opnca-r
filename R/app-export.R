@@ -12,7 +12,7 @@
 # marker and (from this save) no results/ directory.
 
 .opnca_app_export_figure_max_bytes <- function() 2 * 1024 * 1024
-.opnca_app_export_figure_max_count <- function() 8L
+.opnca_app_export_figure_max_count <- function() 32L
 
 .opnca_app_sha256_file <- function(path) rust_sha256_file(path)
 .opnca_app_sha256_text <- function(text) rust_sha256_text(enc2utf8(text))
@@ -229,7 +229,7 @@
   )
 }
 
-.opnca_app_render_script <- function(held, source, data, saved_at, selected = NULL, mapped_column = NULL) {
+.opnca_app_render_script <- function(held, source, data, saved_at, selected = NULL, mapped_column = NULL, mean = NULL) {
   exclusion <- .opnca_app_render_exclusion_code(data, held$config, mapped_column)
   group_by <- held$plan$union %||% .opnca_app_group_by(held$config[["group_by"]])
   views <- .opnca_app_export_views(held$plan)
@@ -283,7 +283,30 @@
     "write.csv(tables$wide, file.path(\"replay\", \"opnca-parameters-wide.csv\"), row.names = FALSE, na = \"\")",
     "write.csv(tables$long, file.path(\"replay\", \"opnca-parameters-long.csv\"), row.names = FALSE, na = \"\")",
     "write.csv(tables$summary, file.path(\"replay\", \"opnca-summary.csv\"), row.names = FALSE, na = \"\")",
-    summary_lines
+    summary_lines,
+    .opnca_app_render_mean_lines(mean)
+  )
+}
+
+# analysis.R's part for the mean concentration-time table: the function that built it
+# (carried as source, as export_tables is) and the call with the run's own settings.
+.opnca_app_render_mean_lines <- function(mean) {
+  if (is.null(mean)) {
+    return(NULL)
+  }
+  settings <- mean$settings
+  fields <- vapply(names(settings), function(k) paste0(k, " = ", .opnca_app_r_string(settings[[k]])), "")
+  c(
+    "",
+    "# The mean concentration-time table behind results/figures/mean-*.{png,svg}: the prepared",
+    "# concentrations (the run's BLQ rules and exclusions) summarised per group and time.",
+    paste0("mean_profiles_fn <- ", paste(deparse(.opnca_app_mean_profiles), collapse = "\n")),
+    paste0("mean_profiles <- mean_profiles_fn(df, settings = list(", paste(fields, collapse = ", "), "),"),
+    paste0("  groups = ", if (length(mean$view$columns)) .opnca_app_r_strings(as.character(unlist(mean$view$columns))) else "character()",
+           ", grouping = ", .opnca_app_r_string(mean$view$label), ","),
+    paste0("  time_basis = ", .opnca_app_r_string(mean$options$time_basis), ", statistic = ", .opnca_app_r_string(mean$options$statistic),
+           ", error = ", .opnca_app_r_string(mean$options$error), ")"),
+    "write.csv(mean_profiles, file.path(\"replay\", \"opnca-mean-profiles.csv\"), row.names = FALSE, na = \"\")"
   )
 }
 
@@ -390,7 +413,7 @@
 
 # ---- Record and artifact index ---------------------------------------------
 
-.opnca_app_export_record <- function(held, dataset_env, config, saved_at, figures, input_sha256, selected = NULL) {
+.opnca_app_export_record <- function(held, dataset_env, config, saved_at, figures, input_sha256, selected = NULL, mean = NULL) {
   data <- dataset_env$data
   source <- dataset_env$source
   body <- held$config
@@ -413,7 +436,7 @@
   blq_rules <- lapply(names(rules), function(r) body[[r]] %||% rules[[r]])
   names(blq_rules) <- names(rules)
   tau <- suppressWarnings(as.numeric(body[["tau"]] %||% NA))
-  list(
+  out <- list(
     opnca_version = as.character(utils::packageVersion("opnca")),
     r_version = R.version.string,
     run_at = held$ran_at,
@@ -467,6 +490,49 @@
     grouping = .opnca_app_export_grouping_record(plan, chosen),
     script = "analysis.R",
     figures = I(vapply(figures, function(f) paste0("results/figures/", f$name, ".", f$format), ""))
+  )
+  if (!is.null(mean)) {
+    out$mean_profiles <- .opnca_app_mean_record(mean)
+  }
+  out
+}
+
+# What a mean concentration-time table states about itself (opnca-r#50): the choices
+# that made it, so a reader never has to guess the time basis, statistic, error
+# measure or BLQ treatment from the figure.
+.opnca_app_mean_record <- function(mean) {
+  opts <- mean$options
+  list(
+    file = "results/opnca-mean-profiles.csv",
+    estimand = "observed_only",
+    time_basis = opts$time_basis,
+    time_column = if (identical(opts$time_basis, "nominal")) mean$settings[["nominal_time"]] else mean$settings[["time"]],
+    statistic = opts$statistic,
+    error_measure = opts$error,
+    error_definition = .opnca_app_mean_error_definition(opts),
+    grouping_view = mean$view$id,
+    grouping = mean$view$label,
+    blq_treatment = list(
+      source = "the run's conventional BLQ rules, applied by opnca_tensors(stage = \"prepared\"); independent of the BLQ method used for the parameters",
+      blq_predose = mean$settings[["blq_predose"]],
+      blq_postdose = mean$settings[["blq_postdose"]],
+      blq_terminal = mean$settings[["blq_terminal"]],
+      n_substituted = sum(mean$table$n_blq_substituted)
+    ),
+    exclusions = "rows flagged in the excluded column are left out",
+    n_rows = nrow(mean$table),
+    n_per_time_point = "n, n_blq_substituted and n_stat columns of the file"
+  )
+}
+
+.opnca_app_mean_error_definition <- function(opts) {
+  geometric <- identical(opts$statistic, "geometric")
+  switch(opts$error,
+    none = "no error measure",
+    sd = if (geometric) "geometric SD: bounds are the geometric mean divided and multiplied by exp(SD of log concentrations); positive values only"
+         else "sample standard deviation: bounds are mean -/+ SD",
+    se = if (geometric) "bounds are the geometric mean divided and multiplied by exp(SE of mean log concentration); positive values only"
+         else "standard error of the mean: bounds are mean -/+ SE"
   )
 }
 
@@ -725,15 +791,38 @@
     return(fail(400L, "INVALID_FIGURE", conditionMessage(figures)))
   }
 
+  mean_options <- tryCatch(.opnca_app_mean_options(body), error = function(e) e)
+  if (inherits(mean_options, "error")) {
+    return(fail(400L, "INVALID_MEAN_SETTINGS", conditionMessage(mean_options)))
+  }
+  wants_mean <- any(startsWith(vapply(figures, function(f) f$name, ""), "mean-"))
+  if (wants_mean && is.null(mean_options)) {
+    return(fail(400L, "MEAN_SETTINGS_REQUIRED", paste0(
+      "The mean concentration-time figures need the time the mean is taken over (time_basis: ",
+      paste(.opnca_app_mean_time_bases(), collapse = " or "), ")."
+    )))
+  }
+
   saved_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
   group_by <- held$plan$union %||% .opnca_app_group_by(held$config[["group_by"]])
   views <- .opnca_app_export_views(held$plan)
   selected <- if (is.null(held$plan)) NULL else .opnca_app_selected_view(held$plan, body$grouping_view)
+  # The table behind the mean figures, built by the same function analysis.R replays.
+  mean <- NULL
+  if (!is.null(mean_options)) {
+    mean <- tryCatch(
+      .opnca_app_mean_for_request(dataset_env$data, c(held$config, list(grouping_view = selected$id)), mean_options, held$plan),
+      error = function(e) e
+    )
+    if (inherits(mean, "error")) {
+      return(fail(422L, "MEAN_PROFILES_FAILED", conditionMessage(mean)))
+    }
+  }
   tables <- .opnca_app_export_tables(held$fit, held$metrics, group_by, views, selected$slug)
   input_sha256 <- .opnca_app_sha256_file(config$data_path)
-  record <- .opnca_app_export_record(held, dataset_env, config, saved_at, figures, input_sha256, selected$id)
+  record <- .opnca_app_export_record(held, dataset_env, config, saved_at, figures, input_sha256, selected$id, mean)
   script <- .opnca_app_render_script(held, source, dataset_env$data, saved_at, selected$id,
-    mapped_column = .opnca_app_exclusion_seed_column(dataset_env))
+    mapped_column = .opnca_app_exclusion_seed_column(dataset_env), mean = mean)
   text <- function(x) charToRaw(enc2utf8(x))
   files <- list(
     "analysis.R" = text(paste0(paste(script, collapse = "\n"), "\n")),
@@ -746,6 +835,9 @@
   )
   for (slug in names(tables$summaries)) {
     files[[paste0("results/opnca-summary-by-", slug, ".csv")]] <- text(.opnca_app_export_csv_text(tables$summaries[[slug]]))
+  }
+  if (!is.null(mean)) {
+    files[["results/opnca-mean-profiles.csv"]] <- text(.opnca_app_export_csv_text(mean$table))
   }
   for (f in figures) {
     files[[paste0("results/figures/", f$name, ".", f$format)]] <- f$bytes

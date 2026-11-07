@@ -210,7 +210,7 @@ window.opncaFimCompare = (function () {
         xaxis: { title: "Δ " + CRITERIA.filter(function (k) { return k.key === crit; })[0].label },
         yaxis: { title: { text: "" }, autorange: "reversed", automargin: true },
         margin: { t: 40, r: 16, b: 50, l: 16 }, showlegend: false, height: 340
-      }));
+      }), { figure: "fim-compare-bars" });
       bindClick(barHost, "bar");
     }
 
@@ -242,7 +242,7 @@ window.opncaFimCompare = (function () {
         xaxis: { title: "Condition number (log)", type: "log" },
         yaxis: { title: CRITERIA.filter(function (k) { return k.key === crit; })[0].label },
         margin: { t: 40, r: 16, b: 50, l: 64 }, legend: { orientation: "h", y: -0.3 }, height: 340
-      }));
+      }), { figure: "fim-compare-scatter" });
       bindClick(scatterHost, "scatter");
     }
 

@@ -106,7 +106,7 @@
         });
       }
     });
-    theme.draw(chartDiv, traces, theme.layout({ xaxis: { title: "Time" }, yaxis: logScale.axis(), showlegend: true, legend: { orientation: "h", y: -0.25 }, margin: { t: 24, r: 16, b: 90, l: 64 } }));
+    theme.draw(chartDiv, traces, theme.layout({ xaxis: { title: "Time" }, yaxis: logScale.axis(), showlegend: true, legend: { orientation: "h", y: -0.25 }, margin: { t: 24, r: 16, b: 90, l: 64 } }), { figure: "morphometry-profile" });
   }
 
   function renderSummary(exposures, attributions) {

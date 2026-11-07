@@ -39,16 +39,39 @@ async function run(page) {
   await nav(page, "export");
 }
 
+// The mean concentration-time figures need the time basis chosen (opnca-r#50).
+const chooseTimeBasis = (page) => page.locator("#ex-save-mean-time-basis").selectOption("actual");
+
 test("saving writes the run folder, and the saved call states everything the app showed", async ({ page }) => {
   await run(page);
   await expect(page.locator("#ex-save-box")).toBeVisible();
+
+  // The mean figures are refused, not defaulted, until the time basis is chosen; nothing is written.
+  await page.locator("#ex-save").click();
+  await expect(page.locator("#ex-save-status")).toContainText("Choose the time");
+  expect(fs.existsSync(path.join(runDir, "COMPLETE"))).toBe(false);
+
+  // A figure drawn elsewhere in the app can be saved with the run.
+  await nav(page, "results");
+  await page.locator("#rs-tab-profiles").click();
+  await expect(page.locator("#rs-profile-chart .legend")).toBeVisible();
+  await nav(page, "export");
+  await expect(page.locator("#ex-save-extra label", { hasText: "Results: profile overlay" })).toBeVisible();
+  await page.locator("#ex-save-extra label", { hasText: "Results: profile overlay" }).locator("input").check();
+  await chooseTimeBasis(page);
   await page.locator("#ex-save").click();
   await expect(page.locator("#ex-save-status")).toContainText("Saved", { timeout: 60000 });
 
   for (const f of ["COMPLETE", "analysis.R", "analysis-record.json", "artifacts.json", "results/opnca-parameters-wide.csv",
-    "results/figures/profiles-linear.png", "results/figures/profiles-log.png"]) {
+    "results/figures/profiles-linear.png", "results/figures/profiles-log.png",
+    "results/figures/mean-linear.png", "results/figures/mean-log.png", "results/opnca-mean-profiles.csv",
+    "results/figures/fig-results-overlay.png"]) {
     expect(fs.existsSync(path.join(runDir, f)), f).toBe(true);
   }
+  const record = JSON.parse(fs.readFileSync(path.join(runDir, "analysis-record.json"), "utf8"));
+  expect(record.mean_profiles.time_basis).toBe("actual");
+  expect(record.mean_profiles.statistic).toBe("arithmetic");
+  expect(record.figures).toContain("results/figures/mean-linear.png");
   const artifacts = JSON.parse(fs.readFileSync(path.join(runDir, "artifacts.json"), "utf8")).artifacts;
   expect(artifacts.some((a) => a.path.startsWith("results/figures/boxplot-"))).toBe(true);
   for (const a of artifacts) {
@@ -89,12 +112,24 @@ test("saving writes the run folder, and the saved call states everything the app
   await expect(page.locator("#ex-save-status")).toContainText("Saved");
 });
 
+test("the mean figures can be left out of a saved run", async ({ page }) => {
+  await run(page);
+  await page.locator("#ex-save-mean").uncheck();
+  await page.locator("#ex-save-overwrite").check();
+  await page.locator("#ex-save").click();
+  await expect(page.locator("#ex-save-status")).toContainText("Saved", { timeout: 60000 });
+  expect(fs.existsSync(path.join(runDir, "results", "figures", "mean-linear.png"))).toBe(false);
+  expect(fs.existsSync(path.join(runDir, "results", "opnca-mean-profiles.csv"))).toBe(false);
+  expect(JSON.parse(fs.readFileSync(path.join(runDir, "analysis-record.json"), "utf8")).mean_profiles).toBeUndefined();
+});
+
 test("a result made stale by an exclusion is not saved", async ({ page }) => {
   await run(page);
   await page.evaluate(async () => {
     await window.opncaApi.postJson("/api/v1/dataset/exclude", { id: "USUBJID", time: "ACTUAL_TIME", point_ids: ["S03"], point_times: [1], source: "manual" });
   });
   await page.locator("#ex-save-overwrite").check();
+  await chooseTimeBasis(page);
   await page.locator("#ex-save").click();
   await expect(page.locator("#ex-save-status")).toContainText("Run the analysis again");
 });
@@ -147,6 +182,7 @@ test.describe("a session that may not replace a saved run (opnca-r#41)", () => {
     await expect(page.locator("#ex-save-overwrite")).toBeHidden();
     await expect(page.locator("#ex-save-overwrite-label")).toBeHidden();
 
+    await chooseTimeBasis(page);
     await page.locator("#ex-save").click();
     await expect(page.locator("#ex-save-status")).toContainText("Saved", { timeout: 60000 });
     await expect(page.locator("#ex-save-status")).toContainText("start a new run to change it");

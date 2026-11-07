@@ -448,6 +448,7 @@
             <button type="button" class="ghost" data-plot="grid" aria-pressed="false">Grid</button>
           </div>
           <button type="button" class="ghost" id="rs-log" aria-pressed="false">Log scale</button>
+          <span id="rs-mean-controls" class="mean-controls" role="group" aria-label="Mean concentration-time settings" hidden></span>
           <span id="rs-grid-pager" class="rs-pager" hidden>
             <button type="button" class="ghost" id="rs-grid-prev">&larr; Prev</button>
             <span id="rs-grid-page" class="muted small"></span>
@@ -509,12 +510,14 @@
         </div>
         <div class="card">
           <h3>Figure</h3>
-          <p class="muted small">Redrawn at publication size from the current results, without excluded observations.</p>
+          <p class="muted small">Redrawn at publication size from the current results, without excluded observations. Every chart in the app also has an Export figure button beside it, and each figure drawn this session is listed here.</p>
           <div class="ex-fields">
             <label>Figure
               <select id="ex-fig">
                 <option value="profiles">Concentration-time profiles</option>
+                <option value="mean">Mean concentration-time</option>
                 <option value="box">Boxplot of one parameter</option>
+                <optgroup id="ex-fig-drawn" label="Drawn in the app"></optgroup>
               </select>
             </label>
             <label id="ex-fig-metric-wrap" hidden>Parameter <select id="ex-fig-metric"></select></label>
@@ -525,6 +528,8 @@
               <select id="ex-fig-format"><option value="png">PNG</option><option value="svg">SVG</option></select>
             </label>
           </div>
+          <div id="ex-mean-controls" class="mean-controls" role="group" aria-label="Mean concentration-time settings" hidden></div>
+          <p class="muted small" id="ex-fig-note" aria-live="polite"></p>
           <button type="button" id="ex-fig-go">Download figure</button>
         </div>
       </div>
@@ -539,6 +544,16 @@
         <div class="ex-save" id="ex-save-box" hidden>
           <h4>Save to run folder</h4>
           <p class="muted small">Writes this run to the folder the session was started with: <code>analysis.R</code>, <code>analysis-record.json</code>, the tables and figures under <code>results/</code>, and <code>artifacts.json</code> with each file's SHA-256. The files are written all at once or not at all, and <span id="ex-save-replace-note">a saved run is not replaced unless you ask.</span><span id="ex-save-fixed-note" hidden>a saved run is never replaced: to change anything, start a new run.</span></p>
+          <fieldset class="ex-save-figs">
+            <legend>Figures in the saved run</legend>
+            <p class="muted small">Always saved: the profiles (linear and log) and a boxplot of each of the first six parameters.</p>
+            <label class="inline-check"><input type="checkbox" id="ex-save-mean" checked /> Mean concentration-time figures (linear and log) and their table</label>
+            <div id="ex-save-mean-controls" class="mean-controls" role="group" aria-label="Mean concentration-time settings for the saved run"></div>
+            <div id="ex-save-extra-wrap" hidden>
+              <p class="muted small">Also save these figures, as they are drawn now:</p>
+              <div id="ex-save-extra" class="ex-save-extra"></div>
+            </div>
+          </fieldset>
           <label class="inline-check" id="ex-save-overwrite-label"><input type="checkbox" id="ex-save-overwrite" /> Replace a run already saved in this folder</label>
           <button type="button" id="ex-save">Save to run folder</button>
           <p class="muted small" id="ex-save-status" aria-live="polite"></p>
@@ -951,6 +966,7 @@
   <script src="table-render.js"></script>
   <script src="r-code.js"></script>
   <script src="plot-theme.js"></script>
+  <script src="figure-export.js"></script>
   <script src="intent.js"></script>
   <script src="profile-viewer.js"></script>
   <script src="codegen.js"></script>
