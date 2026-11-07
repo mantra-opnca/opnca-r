@@ -1,4 +1,4 @@
-# opnca (development version)
+# opnca 0.2.9
 
 ## Release workflow skips its verify jobs when nothing is built
 
