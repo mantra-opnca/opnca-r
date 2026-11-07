@@ -195,6 +195,8 @@ async function prepareMultiDose(page, pane) {
   } else if (pane === "mean") {
     await page.locator("#rs-tab-profiles").click();
     await page.locator('[data-plot="mean"]').click();
+    // The mean is computed in R on a time basis the analyst chooses (opnca-r#50).
+    await page.locator("#rs-mean-time-basis").selectOption("actual");
     await page.waitForSelector("#rs-profile-chart .main-svg");
     await page.waitForTimeout(600);
   } else {
