@@ -287,7 +287,13 @@ written to a hidden staging folder first, checked against their hashes, and
 then moved into place, with `results/` moved in one step and `COMPLETE` last.
 A save that fails or is interrupted therefore leaves no `COMPLETE` marker. A
 folder that already holds a saved run is not written again unless
-**Replace a run already saved in this folder** is ticked. A save is refused
+**Replace a run already saved in this folder** is ticked. The same goes for a
+folder that holds some of the export's files, or `results/`, without a `COMPLETE`
+marker (a save that did not finish, or files put there by something else): the
+save is refused with 409 `INCOMPLETE_SAVE`, naming what is there, and nothing is
+changed. Two sessions saving into one folder at the same moment cannot corrupt
+it: the second is refused with 409 `SAVE_IN_PROGRESS` and can save again once
+the first has finished. A save is refused
 when the analysis on screen is no longer the latest one (for example after an
 exclusion), when the input file has changed since the session started, and
 when the loaded dataset is not the session's own file. Figures are limited to
@@ -300,7 +306,8 @@ is then not offered, and a request with `overwrite: true` is refused with 409
 `ALREADY_SAVED`, as an unticked save is, with the message "This run is already
 saved; start a new run to change it." Files already saved are not touched. After
 a successful save the Export view keeps the Save button disabled for that run,
-and says so.
+and says so. A folder with files but no `COMPLETE` marker is refused the same
+way, with `INCOMPLETE_SAVE`: remove those files or save into an empty folder.
 
 ## Tabs
 

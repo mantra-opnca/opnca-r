@@ -366,7 +366,14 @@
 #'   it, and the Export view's *Save to run folder* writes the run into it:
 #'   `analysis.R`, `analysis-record.json`, `results/` (tables and figures),
 #'   `artifacts.json` (each file's SHA-256) and, last, `COMPLETE`. See
-#'   `vignette("a09-interactive-app")`.
+#'   `vignette("a09-interactive-app")`. Only one save writes into a folder at a
+#'   time, also across processes: a second `opnca_serve()` saving into the same
+#'   `output_dir` meanwhile is refused with 409 `SAVE_IN_PROGRESS` and can try
+#'   again. A folder that holds some of the export's files (or `results/`) but no
+#'   `COMPLETE` marker, from a save that did not finish or put there by something
+#'   else, is not written over unasked: 409 `INCOMPLETE_SAVE`, which names what
+#'   is there. Remove those files, or, where replacing is allowed, choose to
+#'   replace the run.
 #' @param allow_overwrite If `FALSE`, a run that has been saved to `output_dir`
 #'   (its `COMPLETE` file exists) is immutable for this session: the Export
 #'   view does not offer *Replace a run already saved in this folder*, and a

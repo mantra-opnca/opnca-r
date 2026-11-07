@@ -159,8 +159,43 @@ test_that("an unfinished results/ folder cannot be replaced either when overwrit
   response <- resp()
   out <- .opnca_route_export_save(req(), response, save_body(s$calc$config_id, overwrite = TRUE), 4242L, s$env)
   expect_identical(response$status, 409L)
-  expect_identical(out$error$code, "ALREADY_SAVED")
+  # not "already saved": nothing was saved. Its own code says how to recover (#46)
+  expect_identical(out$error$code, "INCOMPLETE_SAVE")
+  expect_match(out$error$message, "results")
+  expect_match(out$error$message, "remove")
   expect_false(file.exists(file.path(s$run, "COMPLETE")))
+})
+
+test_that("a crashed save is INCOMPLETE_SAVE, and replacing it works only where replacing is allowed (#46)", {
+  s <- run_session()
+  dir.create(file.path(s$run, "results"))
+  writeLines("half a result", file.path(s$run, "results", "opnca-summary.csv"))
+  response <- resp()
+  out <- .opnca_route_export_save(req(), response, save_body(s$calc$config_id), 4242L, s$env)
+  expect_identical(response$status, 409L)
+  expect_identical(out$error$code, "INCOMPLETE_SAVE")
+  expect_match(out$error$message, "Choose to replace")
+  expect_identical(readLines(file.path(s$run, "results", "opnca-summary.csv")), "half a result")
+  expect_false(file.exists(file.path(s$run, "COMPLETE")))
+
+  replaced <- .opnca_route_export_save(req(), resp(), save_body(s$calc$config_id, overwrite = TRUE), 4242L, s$env)
+  expect_true(replaced$ok)
+  expect_true(file.exists(file.path(s$run, "COMPLETE")))
+})
+
+test_that("any existing export file counts as occupied: a stray analysis.R is not replaced (#46)", {
+  for (stray in c("analysis.R", "analysis-record.json", "artifacts.json")) {
+    s <- run_session(allow_overwrite = FALSE)
+    writeLines("mine", file.path(s$run, stray))
+    response <- resp()
+    out <- .opnca_route_export_save(req(), response, save_body(s$calc$config_id), 4242L, s$env)
+    expect_identical(response$status, 409L, info = stray)
+    expect_identical(out$error$code, "INCOMPLETE_SAVE", info = stray)
+    expect_match(out$error$message, stray, fixed = TRUE)
+    expect_identical(readLines(file.path(s$run, stray)), "mine", info = stray)
+    expect_false(dir.exists(file.path(s$run, "results")), info = stray)
+    expect_false(file.exists(file.path(s$run, "COMPLETE")), info = stray)
+  }
 })
 
 test_that("overwrite still replaces a saved run by default (#41)", {
@@ -241,9 +276,152 @@ test_that("an interrupted save leaves no results/ and no COMPLETE marker", {
   # A save that was killed leaves its staging folder behind; the next save
   # removes it and is not confused by it.
   dir.create(file.path(root, ".staging-deadbeef", "results"), recursive = TRUE)
+  Sys.setFileTime(file.path(root, ".staging-deadbeef"), Sys.time() - 2 * .opnca_app_export_stale_secs)
   .opnca_app_commit_run(root, files)
   expect_true(file.exists(file.path(root, "COMPLETE")))
   expect_false(dir.exists(file.path(root, ".staging-deadbeef")))
+})
+
+test_that("a save sweeps its own and old staging folders, never another live save's (#46)", {
+  root <- tempfile("opnca-sweep-")
+  dir.create(root)
+  files <- list("analysis.R" = charToRaw("1\n"), "analysis-record.json" = charToRaw("{}\n"),
+                "results/a.csv" = charToRaw("a\n1\n"))
+  mine <- file.path(root, paste0(".staging-", Sys.getpid(), "-0000"))
+  other_fresh <- file.path(root, ".staging-1-aaaa")
+  other_old <- file.path(root, ".staging-2-bbbb")
+  for (d in c(mine, other_fresh, other_old)) dir.create(file.path(d, "results"), recursive = TRUE)
+  Sys.setFileTime(other_old, Sys.time() - 2 * .opnca_app_export_stale_secs)
+
+  .opnca_app_commit_run(root, files)
+  expect_false(dir.exists(mine))
+  expect_false(dir.exists(other_old))
+  # another process's recent staging folder may be a save in progress
+  expect_true(dir.exists(other_fresh))
+  expect_true(file.exists(file.path(root, "COMPLETE")))
+})
+
+# Is `artifacts.json` the one `COMPLETE` vouches for? The state two interleaved
+# saves used to leave wrong: COMPLETE present, but a mix of two saves' files.
+run_folder_is_consistent <- function(root) {
+  marker <- jsonlite::fromJSON(file.path(root, "COMPLETE"))
+  index <- jsonlite::fromJSON(file.path(root, "artifacts.json"))
+  files_ok <- vapply(seq_len(nrow(index$artifacts)), function(i) {
+    path <- file.path(root, index$artifacts$path[[i]])
+    file.exists(path) && identical(.opnca_app_sha256_file(path), index$artifacts$sha256[[i]])
+  }, logical(1))
+  identical(marker$artifacts_sha256, .opnca_app_sha256_file(file.path(root, "artifacts.json"))) && all(files_ok)
+}
+
+test_that("a second save during a save gets SAVE_IN_PROGRESS and the folder stays consistent (#46)", {
+  root <- tempfile("opnca-lock-")
+  dir.create(root)
+  files_a <- list("analysis.R" = charToRaw("# a\n"), "analysis-record.json" = charToRaw("{}\n"),
+                  "results/a.csv" = charToRaw("a\n1\n"))
+  files_b <- list("analysis.R" = charToRaw("# b\n"), "analysis-record.json" = charToRaw("{}\n"),
+                  "results/b.csv" = charToRaw("b\n2\n"))
+  inner <- NULL
+  # B arrives while A is between "checked" and "renamed": the interleaving that
+  # left COMPLETE beside a mix of both saves' files.
+  .opnca_app_commit_run(root, files_a, before_commit = function(staging) {
+    inner <<- tryCatch(.opnca_app_commit_run(root, files_b), error = function(e) e)
+  })
+  expect_s3_class(inner, "opnca_export_error")
+  expect_identical(inner$code, "SAVE_IN_PROGRESS")
+  expect_identical(inner$status, 409L)
+  expect_true(run_folder_is_consistent(root))
+  expect_true(file.exists(file.path(root, "results", "a.csv")))
+  expect_false(file.exists(file.path(root, "results", "b.csv")))
+  expect_identical(readLines(file.path(root, "analysis.R")), "# a")
+  # nothing is left behind: not the lock, not a staging folder
+  expect_length(list.files(root, all.files = TRUE, no.. = TRUE, pattern = "^\\."), 0L)
+})
+
+test_that("the lock is released after a failed save, so the next one can run (#46)", {
+  root <- tempfile("opnca-lock-")
+  dir.create(root)
+  files <- list("analysis.R" = charToRaw("1\n"), "analysis-record.json" = charToRaw("{}\n"),
+                "results/a.csv" = charToRaw("a\n1\n"))
+  expect_error(.opnca_app_commit_run(root, files, before_commit = function(staging) stop("boom")), "boom")
+  expect_false(dir.exists(.opnca_app_export_lock_path(root)))
+  expect_silent(.opnca_app_commit_run(root, files))
+})
+
+test_that("a lock left by a killed save is taken over once it is old, never while it is fresh (#46)", {
+  root <- tempfile("opnca-lock-")
+  dir.create(root)
+  files <- list("analysis.R" = charToRaw("1\n"), "analysis-record.json" = charToRaw("{}\n"),
+                "results/a.csv" = charToRaw("a\n1\n"))
+  lock <- .opnca_app_export_lock_path(root)
+  dir.create(lock)
+  writeLines("99999", file.path(lock, "owner"))
+
+  err <- tryCatch(.opnca_app_commit_run(root, files), error = function(e) e)
+  expect_identical(err$code, "SAVE_IN_PROGRESS")
+  expect_false(file.exists(file.path(root, "COMPLETE")))
+  expect_true(dir.exists(lock))
+
+  Sys.setFileTime(lock, Sys.time() - 2 * .opnca_app_export_stale_secs)
+  .opnca_app_commit_run(root, files)
+  expect_true(run_folder_is_consistent(root))
+  expect_false(dir.exists(lock))
+  expect_length(list.files(root, all.files = TRUE, no.. = TRUE, pattern = "stale"), 0L)
+})
+
+test_that("a symbolic link as the lock is refused rather than followed (#46)", {
+  skip_on_os("windows")
+  root <- tempfile("opnca-lock-")
+  elsewhere <- tempfile("opnca-elsewhere-")
+  dir.create(root)
+  dir.create(elsewhere)
+  file.symlink(elsewhere, .opnca_app_export_lock_path(root))
+  err <- tryCatch(.opnca_app_commit_run(root, list("analysis.R" = charToRaw("1\n"))), error = function(e) e)
+  expect_identical(err$code, "UNSAFE_PATH")
+  expect_length(list.files(elsewhere, all.files = TRUE, no.. = TRUE), 0L)
+})
+
+# Two real processes, as two opnca_serve() sessions pointed at one --output-dir
+# are. The children run the installed package, so this needs the build under test
+# to be installed; it is skipped when the installed one predates the lock.
+test_that("two processes saving into one folder at once: one saves, the other is refused (#46)", {
+  skip_on_cran()
+  skip_if_not_installed("processx")
+  probe <- processx::run(file.path(R.home("bin"), "Rscript"), c("--vanilla", "-e",
+    "cat(exists('.opnca_app_export_acquire_lock', envir = asNamespace('opnca')))"), error_on_status = FALSE)
+  skip_if_not(identical(trimws(probe$stdout), "TRUE"), "the installed opnca has no save lock yet")
+
+  root <- tempfile("opnca-race-")
+  dir.create(root)
+  child_code <- sprintf(paste(
+    "root <- %s",
+    "bytes <- function(x) charToRaw(x)",
+    "who <- commandArgs(TRUE)[1]",
+    "files <- list('analysis.R' = bytes(paste0('# ', who, '\\n')),",
+    "              'analysis-record.json' = bytes('{}\\n'),",
+    "              'results/out.csv' = bytes(paste0('who\\n', who, '\\n')))",
+    "res <- tryCatch({",
+    "  opnca:::.opnca_app_commit_run(root, files, before_commit = function(s) Sys.sleep(2))",
+    "  'OK'",
+    "}, opnca_export_error = function(e) e$code, error = function(e) paste('ERROR', conditionMessage(e)))",
+    "cat(res)",
+    sep = "\n"), deparse(root))
+  script <- tempfile(fileext = ".R")
+  writeLines(child_code, script)
+  procs <- lapply(c("A", "B"), function(who) {
+    processx::process$new(file.path(R.home("bin"), "Rscript"), c("--vanilla", script, who),
+                          stdout = "|", stderr = "|", cleanup = TRUE)
+  })
+  withr::defer(for (p in procs) if (p$is_alive()) p$kill())
+  for (p in procs) p$wait(60000)
+  out <- vapply(procs, function(p) trimws(p$read_all_output()), "")
+
+  expect_identical(sum(out == "OK"), 1L, info = paste(out, collapse = " / "))
+  expect_true(all(out[out != "OK"] %in% c("SAVE_IN_PROGRESS", "ALREADY_SAVED")), info = paste(out, collapse = " / "))
+  expect_true(run_folder_is_consistent(root))
+  winner <- c("A", "B")[out == "OK"]
+  expect_identical(readLines(file.path(root, "analysis.R")), paste("#", winner))
+  expect_identical(readLines(file.path(root, "results", "out.csv")), c("who", winner))
+  expect_length(list.files(root, all.files = TRUE, no.. = TRUE, pattern = "^\\."), 0L)
 })
 
 test_that("a symbolic link where the export writes is refused", {

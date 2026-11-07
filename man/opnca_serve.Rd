@@ -65,7 +65,14 @@ path in generated code is given relative to it when the input is inside
 it, and the Export view's \emph{Save to run folder} writes the run into it:
 \code{analysis.R}, \code{analysis-record.json}, \verb{results/} (tables and figures),
 \code{artifacts.json} (each file's SHA-256) and, last, \code{COMPLETE}. See
-\code{vignette("a09-interactive-app")}.}
+\code{vignette("a09-interactive-app")}. Only one save writes into a folder at a
+time, also across processes: a second \code{opnca_serve()} saving into the same
+\code{output_dir} meanwhile is refused with 409 \code{SAVE_IN_PROGRESS} and can try
+again. A folder that holds some of the export's files (or \verb{results/}) but no
+\code{COMPLETE} marker, from a save that did not finish or put there by something
+else, is not written over unasked: 409 \code{INCOMPLETE_SAVE}, which names what
+is there. Remove those files, or, where replacing is allowed, choose to
+replace the run.}
 
 \item{allow_overwrite}{If \code{FALSE}, a run that has been saved to \code{output_dir}
 (its \code{COMPLETE} file exists) is immutable for this session: the Export
