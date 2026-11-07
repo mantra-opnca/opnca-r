@@ -1328,6 +1328,11 @@ code {
   gap: var(--space-2);
 }
 
+/* display above beats the [hidden] attribute: without this the pager showed on every plot type */
+.rs-pager[hidden] {
+  display: none;
+}
+
 .rs-chart {
   min-height: 24rem;
 }

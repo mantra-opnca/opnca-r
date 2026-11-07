@@ -118,3 +118,17 @@ test("the mean concentration-time figure needs a time basis and then downloads",
   await expect(page.locator("#rs-profile-note")).toContainText("geometric mean");
   await healthy(page, monitor, "mean figure");
 });
+
+test("the grid pager is hidden unless the grid has more than one page", async ({ page }) => {
+  const monitor = await open(page);
+  await page.locator("#rs-tab-profiles").click();
+  for (const plot of ["overlay", "mean"]) {
+    await page.locator('[data-plot="' + plot + '"]').click();
+    await expect(page.locator("#rs-grid-pager")).toBeHidden();
+  }
+  // Six profiles fit on one page of twelve.
+  await page.locator('[data-plot="grid"]').click();
+  await expect(page.locator("#rs-profile-chart .scatterlayer").first()).toBeVisible();
+  await expect(page.locator("#rs-grid-pager")).toBeHidden();
+  await healthy(page, monitor, "pager hidden");
+});
