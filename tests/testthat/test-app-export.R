@@ -618,3 +618,68 @@ test_that("analysis.R replays the same per-view summaries from one opnca() call"
     expect_equal(replay, saved, tolerance = 1e-10, info = f)
   }
 })
+
+# A run whose input has a column of rows excluded before the session, named by the
+# launcher's preset as the `excluded` role (opnca-r#49).
+run_preset_exclusion_session <- function() {
+  run <- tempfile("opnca-run-")
+  dir.create(file.path(run, "input"), recursive = TRUE)
+  csv <- file.path(run, "input", "analysis.csv")
+  d <- utils::read.csv(system.file("extdata", "grouped_sample.csv", package = "opnca"))
+  d$PRE_EXCL <- d$USUBJID == "S02" & d$ACTUAL_TIME == 24
+  utils::write.csv(d, csv, row.names = FALSE)
+  s <- .opnca_serve_prepare(csv, port = 4242L, output_dir = run,
+    mapping = list(id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", excluded = "PRE_EXCL"))
+  env <- s$dataset_env
+  ex <- .opnca_route_dataset_exclude(req(), resp(), list(
+    id = "USUBJID", time = "ACTUAL_TIME", point_ids = "S01", point_times = 0.5, source = "manual",
+    excluded = "PRE_EXCL"
+  ), 4242L, env)
+  stopifnot(isTRUE(ex$ok))
+  body <- list(
+    id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "DOSE", route = "ROUTE",
+    excluded = "OPNCA_EXCLUDED", group_by = list("COHORT", "ARM"),
+    metrics = list("cmax", "tmax", "auclast", "lambda_z", "half_life", "aucinf_obs")
+  )
+  calc <- .opnca_route_analysis_calculate(req(), resp(), body, 4242L, env)
+  list(run = run, csv = csv, env = env, calc = calc$data, body = body)
+}
+
+test_that("a run keeps the preset's exclusions beside an in-app one, in the record and the replay (opnca-r#49)", {
+  skip_on_cran()
+  s <- run_preset_exclusion_session()
+  expect_equal(sum(s$env$data$OPNCA_EXCLUDED), 2)
+  saved <- .opnca_route_export_save(req(), resp(), save_body(s$calc$config_id), 4242L, s$env)
+  expect_true(saved$ok)
+
+  rec <- jsonlite::fromJSON(file.path(s$run, "analysis-record.json"), simplifyVector = FALSE)
+  expect_identical(rec$mapping$excluded, "PRE_EXCL")
+  expect_identical(rec$exclusions$mapped_column, "PRE_EXCL")
+  expect_identical(rec$exclusions$count, 2L)
+  expect_identical(unlist(rec$exclusions$by_source), c(manual = 1L, mapping = 1L))
+  sources <- vapply(rec$exclusions$observations, function(o) o$source, "")
+  expect_setequal(sources, c("manual", "mapping"))
+
+  script <- readLines(file.path(s$run, "analysis.R"))
+  expect_true(any(grepl('as.logical(df[["PRE_EXCL"]]) %in% TRUE', script, fixed = TRUE)))
+  # Only the app's own exclusion is written out by subject and time.
+  expect_true(any(grepl('id     = c("S01")', script, fixed = TRUE)))
+  expect_false(any(grepl("S02", script, fixed = TRUE)))
+  ran <- withr::with_dir(s$run, system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", "analysis.R"), stdout = TRUE, stderr = TRUE))
+  expect_null(attr(ran, "status"), info = paste(ran, collapse = "\n"))
+  for (f in c("opnca-parameters-wide.csv", "opnca-parameters-long.csv", "opnca-summary.csv")) {
+    expect_equal(
+      utils::read.csv(file.path(s$run, "replay", f), check.names = FALSE),
+      utils::read.csv(file.path(s$run, "results", f), check.names = FALSE),
+      tolerance = 1e-10, info = f
+    )
+  }
+  # The preset's exclusion really is in the result: S02's AUClast equals one computed without its 24 h sample.
+  d <- utils::read.csv(s$csv)
+  kept <- d[!(d$USUBJID == "S02" & d$ACTUAL_TIME == 24), ]
+  ref <- as.data.frame(opnca(kept, id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "DOSE",
+                             route = "ROUTE", metrics = "auclast"))
+  long <- utils::read.csv(file.path(s$run, "results", "opnca-parameters-long.csv"), check.names = FALSE)
+  got <- long$value[long$profile_id == "S02" & long$metric == "auclast"]
+  expect_equal(got, ref$value[ref$profile_id == "S02" & ref$metric == "auclast" & ref$estimand == "observed_only"], tolerance = 1e-8)
+})

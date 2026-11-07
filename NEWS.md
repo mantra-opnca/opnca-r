@@ -1,3 +1,11 @@
+# opnca (development version)
+
+## Preset exclusions kept when excluding in the app (#49)
+
+* Fix: the first exclusion made inside the app created `OPNCA_EXCLUDED` as an all-`FALSE` column, and the Data view then pointed the `excluded` role at it, so every row the launcher had excluded before the session (the preset's `excluded` role, such as opncafyr's `NCA_EXCLUDED`) dropped out of the next calculation, `export/save` and `analysis.R`. `POST api/v1/dataset/exclude` now seeds `OPNCA_EXCLUDED` from the mapped `excluded` column (the request's `excluded`, else the preset's when the data is the launched file; `NA` counts as not excluded) and marks those rows with the source `mapping` in `OPNCA_EXCLUDED_BY`. The Profiles and Outliers views send the column they have mapped.
+* An in-app action never undoes a preset exclusion: restoring a point or profile, and excluding it again, leave `mapping` rows as they are, and the response reports how many rows were `not_restorable`. The ledger shows them as "set before the session" with no Restore button. Restore all clears the app's own columns and the preset's column is the mapping again. A session without a mapped `excluded` column behaves as before.
+* `analysis-record.json` keeps `mapping.excluded` as the original column, lists both sources in `exclusions.by_source` and `exclusions.observations`, and gains `exclusions.mapped_column`. The saved `analysis.R` (and the Profiles view's R code) rebuilds `OPNCA_EXCLUDED` from that column plus only the in-app (id, time) pairs, so a replay agrees with the session even when two rows share a key. The replay of a run with a preset column and one in-app exclusion reproduces the saved tables to 1e-10.
+
 # opnca 0.2.8
 
 ## Complete shutdown response (#47)

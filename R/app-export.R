@@ -179,8 +179,11 @@
 }
 
 # Recreate the app's own OPNCA_EXCLUDED column, which the input file does not
-# have, from the excluded (subject, time) pairs.
-.opnca_app_render_exclusion_code <- function(data, config) {
+# have. The app's own exclusions are written as (subject, time) pairs; rows the
+# session's mapped `excluded` column flagged (source "mapping", `mapped_column`)
+# are read from that column of the input file instead, so a replay matches the
+# session even when two rows share a (subject, time) key (opnca-r#49).
+.opnca_app_render_exclusion_code <- function(data, config, mapped_column = NULL) {
   col <- .opnca_app_exclusion_column_name()
   if (!identical(config[["excluded"]], col) || is.null(data[[col]])) {
     return(character())
@@ -190,26 +193,44 @@
     return(character())
   }
   by_col <- .opnca_app_exclusion_source_column_name()
-  ids <- as.character(data[[config$id]])[flagged]
-  times <- as.double(data[[config$time]])[flagged]
-  reasons <- if (is.null(data[[by_col]])) rep("unspecified", sum(flagged)) else as.character(data[[by_col]])[flagged]
+  reasons <- if (is.null(data[[by_col]])) rep("unspecified", nrow(data)) else as.character(data[[by_col]])
   reasons[is.na(reasons) | !nzchar(reasons)] <- "unspecified"
+  from_mapping <- if (is.null(mapped_column)) rep(FALSE, nrow(data)) else reasons == .opnca_app_exclusion_mapping_source()
+  pairs <- flagged & !from_mapping
+  ids <- as.character(data[[config$id]])[pairs]
+  times <- as.double(data[[config$time]])[pairs]
+  key <- paste0("paste(df[[", .opnca_app_r_string(config$id), "]], df[[",
+                .opnca_app_r_string(config$time), "]]) %in%")
+  head <- character()
+  if (any(pairs)) {
+    head <- c(
+      paste0("# Observations excluded in the app (", sum(pairs), ")"),
+      "excluded_points <- data.frame(",
+      paste0("  id     = ", .opnca_app_r_strings(ids), ","),
+      # as.character(), as paste() below writes the data's own times.
+      paste0("  time   = c(", paste(as.character(times), collapse = ", "), "),"),
+      paste0("  reason = ", .opnca_app_r_strings(reasons[pairs])),
+      ")"
+    )
+  }
+  target <- paste0("df[[\"", col, "\"]] <- ")
+  if (is.null(mapped_column)) {
+    return(c(head, paste0(target, key), "  paste(excluded_points$id, excluded_points$time)"))
+  }
+  from_column <- paste0("as.logical(df[[", .opnca_app_r_string(mapped_column), "]]) %in% TRUE")
   c(
-    paste0("# Observations excluded in the app (", sum(flagged), ")"),
-    "excluded_points <- data.frame(",
-    paste0("  id     = ", .opnca_app_r_strings(ids), ","),
-    # as.character(), as paste() below writes the data's own times.
-    paste0("  time   = c(", paste(as.character(times), collapse = ", "), "),"),
-    paste0("  reason = ", .opnca_app_r_strings(reasons)),
-    ")",
-    paste0("df[[\"", col, "\"]] <- paste(df[[", .opnca_app_r_string(config$id), "]], df[[",
-           .opnca_app_r_string(config$time), "]]) %in%"),
-    "  paste(excluded_points$id, excluded_points$time)"
+    head,
+    paste0("# Rows the ", mapped_column, " column excluded before the session stay excluded (", sum(flagged & from_mapping), ")"),
+    if (any(pairs)) {
+      c(paste0(target, "(", from_column, ") |"), paste0("  (", key), "    paste(excluded_points$id, excluded_points$time))")
+    } else {
+      paste0(target, from_column)
+    }
   )
 }
 
-.opnca_app_render_script <- function(held, source, data, saved_at, selected = NULL) {
-  exclusion <- .opnca_app_render_exclusion_code(data, held$config)
+.opnca_app_render_script <- function(held, source, data, saved_at, selected = NULL, mapped_column = NULL) {
+  exclusion <- .opnca_app_render_exclusion_code(data, held$config, mapped_column)
   group_by <- held$plan$union %||% .opnca_app_group_by(held$config[["group_by"]])
   views <- .opnca_app_export_views(held$plan)
   tables_fn <- paste(deparse(.opnca_app_export_tables), collapse = "\n")
@@ -382,6 +403,9 @@
   group_by <- plan$union %||% .opnca_app_group_by(body[["group_by"]])
   chosen <- if (is.null(plan)) NULL else .opnca_app_selected_view(plan, selected)
   counts <- .opnca_app_exclusion_counts(data)
+  # The column the session mapped to `excluded` before the first in-app exclusion;
+  # the calculation reads OPNCA_EXCLUDED, which holds that column's rows too.
+  mapped_column <- .opnca_app_exclusion_seed_column(dataset_env)
   col <- .opnca_app_exclusion_column_name()
   flagged <- if (is.null(data[[col]])) logical(nrow(data)) else as.logical(data[[col]]) %in% TRUE
   by_col <- .opnca_app_exclusion_source_column_name()
@@ -408,7 +432,7 @@
     context = source$context,
     mapping = list(
       id = role("id"), time = role("time"), concentration = role("concentration"), dose = role("dose"),
-      route = role("route"), excluded = role("excluded"), nominal_time = role("nominal_time"),
+      route = role("route"), excluded = mapped_column %||% role("excluded"), nominal_time = role("nominal_time"),
       infusion_duration = role("infusion_duration"), lloq = role("lloq"), blq = role("blq"),
       missing = role("missing"), tau = role("tau_column"), group_by = I(group_by)
     ),
@@ -425,6 +449,7 @@
     exclusions = list(
       count = counts$excluded_count,
       by_source = counts$by_source,
+      mapped_column = mapped_column,
       observations = data.frame(
         id = as.character(data[[body[["id"]]]])[flagged],
         time = as.double(data[[body[["time"]]]])[flagged],
@@ -707,7 +732,8 @@
   tables <- .opnca_app_export_tables(held$fit, held$metrics, group_by, views, selected$slug)
   input_sha256 <- .opnca_app_sha256_file(config$data_path)
   record <- .opnca_app_export_record(held, dataset_env, config, saved_at, figures, input_sha256, selected$id)
-  script <- .opnca_app_render_script(held, source, dataset_env$data, saved_at, selected$id)
+  script <- .opnca_app_render_script(held, source, dataset_env$data, saved_at, selected$id,
+    mapped_column = .opnca_app_exclusion_seed_column(dataset_env))
   text <- function(x) charToRaw(enc2utf8(x))
   files <- list(
     "analysis.R" = text(paste0(paste(script, collapse = "\n"), "\n")),
