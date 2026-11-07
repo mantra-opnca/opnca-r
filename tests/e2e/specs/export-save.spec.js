@@ -39,7 +39,7 @@ async function run(page) {
   await nav(page, "export");
 }
 
-test("saving writes the run folder, and the saved call is the one the app showed", async ({ page }) => {
+test("saving writes the run folder, and the saved call states everything the app showed", async ({ page }) => {
   await run(page);
   await expect(page.locator("#ex-save-box")).toBeVisible();
   await page.locator("#ex-save").click();
@@ -55,12 +55,31 @@ test("saving writes the run folder, and the saved call is the one the app showed
     expect(sha256(path.join(runDir, a.path)), a.path).toBe(a.sha256);
   }
 
-  // The two code generators agree: the browser's opnca() call is the one in analysis.R.
+  // The browser shows what differs from opnca()'s defaults; the saved call states every
+  // option the run used (opnca-r#46). So each argument the app showed is in analysis.R
+  // with the same value, and analysis.R adds the rest. model and terminal are spelled out
+  // in full there, so they are checked by their constructor and values.
   const browserCall = await page.evaluate(() => window.opncaResults.call);
   const script = fs.readFileSync(path.join(runDir, "analysis.R"), "utf8");
   const start = script.indexOf("fit <- opnca(");
   const serverCall = script.slice(start, script.indexOf("\n)\n", start) + 2);
-  expect(serverCall).toBe(browserCall);
+  const argLines = (call) => call.split("\n").map((l) => l.replace(/,$/, "")).filter((l) => /^ {2}\w+ = /.test(l));
+  const saved = new Set(argLines(serverCall));
+  const shown = argLines(browserCall);
+  expect(shown.length).toBeGreaterThan(3);
+  for (const line of shown) {
+    if (/^ {2}(model|terminal) = /.test(line)) continue;
+    expect(saved.has(line), "saved call lacks: " + line).toBe(true);
+  }
+  expect(argLines(serverCall).length).toBeGreaterThan(shown.length);
+  for (const name of ["integration", "missingness", "iv_bolus_c0", "aumc_linear_rule", "imputation", "terminal"]) {
+    expect(serverCall, name).toMatch(new RegExp("\\n {2}" + name + " = "));
+  }
+  const shownModel = shown.find((l) => /^ {2}model = /.test(l));
+  if (shownModel) {
+    const method = /blq_model\("([^"]+)"\)/.exec(shownModel)[1];
+    expect(serverCall).toContain('blq_model(method = "' + method + '"');
+  }
 
   // A second save is refused unless asked to replace the run.
   await page.locator("#ex-save").click();

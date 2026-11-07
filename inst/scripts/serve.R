@@ -23,6 +23,11 @@ usage <- function() {
     "  --no-overwrite          a run saved to --output-dir is never replaced\n",
     "  --require-blq-rules     the three BLQ rules must be chosen (or preset);\n",
     "                          none is picked for the user\n",
+    "  --require-explicit-settings\n",
+    "                          the BLQ rules and the BLQ method must be chosen (or\n",
+    "                          preset); nothing is defaulted for the user\n",
+    "  --no-guess-roles        do not guess column roles from column names; a role\n",
+    "                          the --mapping does not give starts empty\n",
     "  --lock-dataset          refuse uploads and demo datasets\n",
     "  --no-persist-mapping    do not remember the column mapping in the browser\n",
     "  --storage-namespace NS  keep the remembered mapping apart (e.g. a run id)\n",
@@ -43,7 +48,10 @@ fail <- function(...) {
   quit(status = 2L, save = "no")
 }
 
-flags <- c("lock-dataset", "no-persist-mapping", "no-overwrite", "require-blq-rules", "help")
+flags <- c(
+  "lock-dataset", "no-persist-mapping", "no-overwrite", "require-blq-rules", "require-explicit-settings",
+  "no-guess-roles", "help"
+)
 repeatable <- c("context", "allowed-host")
 known <- c(
   "data-path", "label", "context", "mapping", "host", "port", "base-path", "allowed-host",
@@ -124,6 +132,8 @@ serve_args <- list(
   output_dir = args[["output-dir"]],
   allow_overwrite = !isTRUE(args[["no-overwrite"]]),
   require_blq_rules = isTRUE(args[["require-blq-rules"]]),
+  require_explicit_settings = isTRUE(args[["require-explicit-settings"]]),
+  guess_roles = !isTRUE(args[["no-guess-roles"]]),
   lock_dataset = isTRUE(args[["lock-dataset"]]),
   shutdown_token = token,
   api_token = api_token,

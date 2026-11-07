@@ -69,17 +69,37 @@
   function requireBlqRules() {
     return !!(window.opncaConfig && window.opncaConfig.require_blq_rules);
   }
-  function unsetBlqRules() {
-    if (!requireBlqRules()) {
-      return [];
-    }
-    return BLQ_RULES.filter(function (rule) { return !(form.elements[rule] && form.elements[rule].value); });
+  // opnca_serve(require_explicit_settings = TRUE) also leaves the BLQ method to be
+  // chosen (opnca-r#46). It implies the rules.
+  function requireExplicitSettings() {
+    return !!(window.opncaConfig && window.opncaConfig.require_explicit_settings);
   }
-  window.opncaBlqRulesReady = function () { return unsetBlqRules().length === 0; };
+  function unsetSettings() {
+    var unset = [];
+    if (requireBlqRules()) {
+      unset = BLQ_RULES.filter(function (rule) { return !(form.elements[rule] && form.elements[rule].value); });
+    }
+    if (requireExplicitSettings() && !(form.elements.blq_method && form.elements.blq_method.value)) {
+      unset.push("blq_method");
+    }
+    return unset;
+  }
+  // True when nothing the session requires is still unchosen (the name predates the method).
+  window.opncaBlqRulesReady = function () { return unsetSettings().length === 0; };
 
   // In a session that requires the rules, each select starts on "choose..." and the
   // launcher's preset, when it has one, fills it. Idempotent.
   function applyRequireMode(preset) {
+    if (requireExplicitSettings() && form.elements.blq_method) {
+      var method = form.elements.blq_method;
+      if (!method.querySelector('option[value=""]')) {
+        var pick = document.createElement("option");
+        pick.value = "";
+        pick.textContent = "choose\u2026";
+        method.insertBefore(pick, method.firstChild);
+      }
+      method.value = preset && preset.blq_method ? preset.blq_method : "";
+    }
     if (!requireBlqRules()) {
       return;
     }
@@ -239,7 +259,8 @@
         argLines.push("group_by = " + rVector(config.group_by));
       }
       if (config.engine && config.engine !== "tensor") argLines.push('engine = "' + config.engine + '"');
-      if (config.blq_method && config.blq_method !== "conventional") {
+      // Stated even when conventional where the session requires every setting.
+      if (config.blq_method && (config.blq_method !== "conventional" || requireExplicitSettings())) {
         argLines.push('model = blq_model("' + config.blq_method + '")');
       }
 
@@ -299,12 +320,14 @@
   // meaningless or failing results for data flagged as unusable.
   function applyQcGate(qc) {
     var blocked = !!(qc && qc.blocking);
-    var unset = unsetBlqRules();
+    var unset = unsetSettings();
     previewButton.disabled = blocked || unset.length > 0;
     blockedBanner.hidden = !blocked && unset.length === 0;
     blockedBanner.textContent = blocked
       ? "Fix the data first: " + qc.reason
-      : (unset.length > 0 ? "Choose the BLQ rules first: " + unset.join(", ") + " not set." : "");
+      : (unset.length > 0
+        ? "Choose the " + (requireExplicitSettings() ? "BLQ method and rules" : "BLQ rules") + " first: " + unset.join(", ") + " not set."
+        : "");
   }
   document.addEventListener("opnca:qc", function (event) { applyQcGate(event.detail); });
   if (window.opncaQc) {

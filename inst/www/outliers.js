@@ -370,6 +370,35 @@
     return values;
   }
 
+  // Where the launcher requires the BLQ rules to be chosen (opnca_serve(require_blq_rules = TRUE)),
+  // the screening runs with the ones chosen on the Analyze view and refuses to run
+  // before they are: it takes the same three rules and none is assumed (opnca-r#46).
+  var BLQ_RULES = ["blq_predose", "blq_postdose", "blq_terminal"];
+  var blqNote = document.getElementById("outliers-blq-note");
+  function blqRulesRequired() {
+    return !!(window.opncaConfig && window.opncaConfig.require_blq_rules);
+  }
+  function chosenBlqRules() {
+    var analysis = window.opncaAnalysisConfig ? window.opncaAnalysisConfig() : {};
+    var chosen = {};
+    BLQ_RULES.forEach(function (rule) {
+      if (analysis[rule]) { chosen[rule] = analysis[rule]; }
+    });
+    return chosen;
+  }
+  function unsetBlqRules() {
+    if (!blqRulesRequired()) { return []; }
+    var chosen = chosenBlqRules();
+    return BLQ_RULES.filter(function (rule) { return !chosen[rule]; });
+  }
+  function showBlqNote() {
+    var unset = unsetBlqRules();
+    blqNote.hidden = unset.length === 0;
+    blqNote.textContent = unset.length === 0 ? "" :
+      "Choose the BLQ rules on the Analyze view first: " + unset.join(", ") + " not set.";
+    return unset;
+  }
+
   function buildConfig() {
     var formData = new FormData(form);
     var config = {};
@@ -409,6 +438,7 @@
       });
     }
 
+    var blqRules = blqRulesRequired() ? chosenBlqRules() : {};
     R.setCode(codeOutput, config.excluded_col, function (exclusionCode) {
       var args = [
         { name: "id", value: config.id, raw: R.quote(config.id) },
@@ -419,6 +449,9 @@
         { name: "lloq_col", value: config.lloq_col, raw: R.quote(config.lloq_col) },
         { name: "blq_col", value: config.blq_col, raw: R.quote(config.blq_col) },
         { name: "missing_col", value: config.missing_col, raw: R.quote(config.missing_col) },
+        { name: "blq_predose", value: blqRules.blq_predose || null, raw: R.quote(blqRules.blq_predose) },
+        { name: "blq_postdose", value: blqRules.blq_postdose || null, raw: R.quote(blqRules.blq_postdose) },
+        { name: "blq_terminal", value: blqRules.blq_terminal || null, raw: R.quote(blqRules.blq_terminal) },
         { name: "excluded_col", value: exclusionCode === null ? null : config.excluded_col, raw: R.quote(config.excluded_col) },
         { name: "scale", value: config.scale, default: "identity", raw: R.quote(config.scale) },
         {
@@ -517,6 +550,11 @@
 
   form.addEventListener("submit", async function (event) {
     event.preventDefault();
+    var unsetRules = showBlqNote();
+    if (unsetRules.length > 0) {
+      window.opncaSetStatus("Choose the BLQ rules on the Analyze view first: " + unsetRules.join(", ") + " not set.", true);
+      return;
+    }
     var config = buildConfig();
     var body = {
       id: config.id, time: config.time, concentration: config.concentration,
@@ -532,6 +570,9 @@
     Object.keys(config.rules).forEach(function (key) {
       body[key] = config.rules[key] === null ? "" : config.rules[key];
     });
+    if (blqRulesRequired()) {
+      Object.assign(body, chosenBlqRules());
+    }
 
     var submitButton = runButton;
     try {
@@ -644,7 +685,11 @@
     await exclusionNote.refresh();
   }
   document.addEventListener("opnca:view", function (event) {
-    if (event.detail.view === "outliers") { refreshExclusionState(); }
+    if (event.detail.view === "outliers") {
+      refreshExclusionState();
+      showBlqNote();
+      renderCode();
+    }
   });
 
   async function applyExclusions(payload, button) {

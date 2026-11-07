@@ -174,7 +174,10 @@ The options do the following:
 - `output_dir` names the run folder: generated code reads the input by its
   path relative to it, and the Export view can save the run into it (below).
 - `require_blq_rules = TRUE` (`--require-blq-rules`) means the session never
-  picks a BLQ rule for the user (below).
+  picks a BLQ rule for the user, and `require_explicit_settings = TRUE`
+  (`--require-explicit-settings`) also leaves the BLQ method to be chosen
+  (below). `guess_roles = FALSE` (`--no-guess-roles`) stops the Data view
+  guessing columns from their names.
 - `allow_overwrite = FALSE` (`--no-overwrite`) makes a saved run immutable:
   once `COMPLETE` exists in `output_dir` the session cannot replace it (below).
 - `persist_mapping = FALSE` stops the browser from remembering the column
@@ -213,6 +216,28 @@ them, and must send `blq_predose`, `blq_postdose` and `blq_terminal` itself.
 `blq_method` (`"conventional"` or `"censored_lognormal"`), which the Analyze
 view opens with and the analysis record keeps under `settings`.
 
+`require_blq_rules` alone still lets `blq_method` default to `"conventional"`.
+A launcher that wants that chosen too starts the session with
+`require_explicit_settings = TRUE` (`--require-explicit-settings`), which
+includes everything `require_blq_rules` requires. The BLQ method select then
+starts on "choose..." unless the preset supplies it, **Run analysis** waits for
+it, and the calculation (and the profile viewer's terminal fit) answers 400
+`SETTINGS_REQUIRED`, naming what is not set. The saved script and record state
+the method even when it is `"conventional"`.
+
+The outlier screening takes the same three BLQ rules, so in a session that
+requires them it does not run on its own defaults: it answers 400 until the
+rules are chosen on the Analyze view, and runs with those. The other analyses
+have no BLQ rule or method to choose and are not gated: the Fisher information
+and morphometry read the LLOQ and BLQ columns themselves and take no rule
+arguments, and dose proportionality works on metric values that are already
+computed.
+
+`guess_roles = FALSE` (`--no-guess-roles`) goes further for the column roles: a
+role the preset `mapping` or the user has not chosen starts empty, shown as
+"choose a column...", including the LLOQ, BLQ and missing flag columns, and the
+required roles have to be chosen before an analysis can run.
+
 Two guesses were removed because they changed the science silently. A column
 named `NTIM` or `NRRLT` is a nominal time, so it is no longer guessed as the
 actual time (the app guesses `ACTUAL_TIME`, `TIME` or `ARRLT`); `NTIM` and
@@ -222,7 +247,9 @@ names (check them)"), next to the roles set by the launcher or remembered in
 the browser, and a guess is never stored as a remembered choice.
 
 A BLQ or missing flag column must hold `TRUE`/`FALSE` or `1`/`0` in every row.
-An ADaM `BLQFL` of `"Y"` and `""` is not converted: the data check names the
+A numeric flag that is neither 0 nor 1 (a `2`, say, which `as.logical()` reads as
+`TRUE`) is an error too, in the data check and in the calculation. An ADaM
+`BLQFL` of `"Y"` and `""` is not converted: the data check names the
 column and the fix (``df$BLQFL <- df$BLQFL == "Y"``, then map the new column),
 and a blank or `NA` in a flag column is an error, because `opnca()` stops on it
 too.
@@ -272,10 +299,17 @@ figures, which exist only there. One save writes:
 
 - `analysis.R`, which reads the input by its relative path, recreates any
   exclusions made in the app, repeats the `opnca()` call and writes the tables
-  to `replay/`;
+  to `replay/`. The call states every option the run used, including the ones
+  left at `opnca()`'s defaults (the integration rule, the missingness policy,
+  `iv_bolus_c0`, `aumc_linear_rule`, the imputation and BLQ models, the
+  terminal-phase rules in full), so a later change to a default of `opnca()`
+  cannot change what the script does;
 - `analysis-record.json`: the settings, every mapped role and BLQ rule, the
   exclusions, the input's SHA-256 and relative path, the launch context, the
-  package and R versions and the time of the save;
+  package and R versions and the time of the save. Its `effective_settings`
+  block holds every argument `opnca()` was called with, defaults included and
+  choices resolved, as the fit recorded them, so a methods section can be
+  written from the record alone;
 - `results/opnca-parameters-wide.csv`, `results/opnca-parameters-long.csv`,
   `results/opnca-summary.csv` and `results/figures/`;
 - `artifacts.json`, listing every file with its media type, size and SHA-256;
@@ -287,7 +321,13 @@ written to a hidden staging folder first, checked against their hashes, and
 then moved into place, with `results/` moved in one step and `COMPLETE` last.
 A save that fails or is interrupted therefore leaves no `COMPLETE` marker. A
 folder that already holds a saved run is not written again unless
-**Replace a run already saved in this folder** is ticked. A save is refused
+**Replace a run already saved in this folder** is ticked. The same goes for a
+folder that holds some of the export's files, or `results/`, without a `COMPLETE`
+marker (a save that did not finish, or files put there by something else): the
+save is refused with 409 `INCOMPLETE_SAVE`, naming what is there, and nothing is
+changed. Two sessions saving into one folder at the same moment cannot corrupt
+it: the second is refused with 409 `SAVE_IN_PROGRESS` and can save again once
+the first has finished. A save is refused
 when the analysis on screen is no longer the latest one (for example after an
 exclusion), when the input file has changed since the session started, and
 when the loaded dataset is not the session's own file. Figures are limited to
@@ -300,7 +340,8 @@ is then not offered, and a request with `overwrite: true` is refused with 409
 `ALREADY_SAVED`, as an unticked save is, with the message "This run is already
 saved; start a new run to change it." Files already saved are not touched. After
 a successful save the Export view keeps the Save button disabled for that run,
-and says so.
+and says so. A folder with files but no `COMPLETE` marker is refused the same
+way, with `INCOMPLETE_SAVE`: remove those files or save into an empty folder.
 
 ## Tabs
 

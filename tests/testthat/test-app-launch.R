@@ -191,8 +191,31 @@ test_that("the shutdown route needs the launch token", {
   )
   expect_identical(response$status, 202L)
   expect_true(control$stop_requested)
+  expect_s3_class(control$stop_requested_at, "POSIXct")
   expect_error(.opnca_route_shutdown(fake_request(list(Host = "evil.example")), fake_response(), 4242L, config),
                class = "reqres_problem")
+})
+
+test_that("the server stops only after the shutdown response has had time to be sent (#47)", {
+  control <- new.env(parent = emptyenv())
+  now <- Sys.time()
+  expect_false(.opnca_serve_should_stop(control, now))
+
+  control$stop_requested <- FALSE
+  expect_false(.opnca_serve_should_stop(control, now))
+
+  control$stop_requested <- TRUE
+  control$stop_requested_at <- now
+  # the cycle that ran the handler ends at once: the response is not on the wire yet
+  expect_false(.opnca_serve_should_stop(control, now))
+  expect_false(.opnca_serve_should_stop(control, now + .opnca_serve_stop_grace / 2))
+  # just past the grace period (not exactly on it: now + 0.3 - now is not 0.3 in floating point)
+  expect_true(.opnca_serve_should_stop(control, now + .opnca_serve_stop_grace + 0.01))
+  expect_true(.opnca_serve_should_stop(control, now + 5))
+
+  # a stop requested without a time (older callers) is not delayed
+  control$stop_requested_at <- NULL
+  expect_true(.opnca_serve_should_stop(control, now))
 })
 
 test_that("api_token is validated like the shutdown token and never reaches the browser", {
@@ -300,9 +323,32 @@ test_that("opnca_serve(shutdown_token =) stops through the token route on every 
   expect_identical(httr2::resp_status(call()), 403L)
   expect_identical(httr2::resp_status(call(`X-Opnca-Shutdown-Token` = "wrong-token-0123456789")), 403L)
   expect_true(health(url)$ok)
-  expect_identical(httr2::resp_status(call(`X-Opnca-Shutdown-Token` = token)), 202L)
+  stopped <- call(`X-Opnca-Shutdown-Token` = token)
+  expect_identical(httr2::resp_status(stopped), 202L)
+  expect_true(httr2::resp_body_json(stopped)$data$stopping)
   expect_identical(wait_exit(server$process), 0L)
   expect_false(.opnca_app_port_is_open("127.0.0.1", server$info$port))
+})
+
+# opnca-r#47: the response used to be cut off after the status line on some
+# macOS runners (curl exit 18, body unread) because the server closed its socket
+# in the cycle that handled the request. Several launches here; set
+# OPNCA_SHUTDOWN_LOOPS=100 for the full acceptance run on each platform.
+test_that("every shutdown returns its whole JSON body before the server exits (#47)", {
+  loops <- suppressWarnings(as.integer(Sys.getenv("OPNCA_SHUTDOWN_LOOPS", "3")))
+  if (is.na(loops) || loops < 1L) loops <- 3L
+  token <- "0123456789abcdef-token"
+  csv <- cohort_csv()
+  for (i in seq_len(loops)) {
+    server <- start_serve(serve_call(data_path = csv, port = 0L, shutdown_token = token))
+    resp <- httr2::request(paste0(server$info$url, "api/v1/shutdown")) |> httr2::req_method("POST") |>
+      httr2::req_headers(`X-Opnca-Shutdown-Token` = token) |> httr2::req_perform()
+    expect_identical(httr2::resp_status(resp), 202L, info = paste("launch", i))
+    body <- httr2::resp_body_json(resp)
+    expect_true(body$ok, info = paste("launch", i))
+    expect_true(body$data$stopping, info = paste("launch", i))
+    expect_identical(wait_exit(server$process), 0L)
+  }
 })
 
 test_that("killing the server through processx releases its port (the whole process tree on Windows)", {
@@ -440,6 +486,35 @@ test_that("serve.R --require-blq-rules blocks calculation until the rules are se
   expect_identical(httr2::resp_body_json(refused)$error$code, "BLQ_RULES_REQUIRED")
   ok <- calculate(c(base, list(blq_predose = "zero", blq_postdose = "exclude", blq_terminal = "exclude")))
   expect_identical(httr2::resp_status(ok), 200L)
+})
+
+test_that("serve.R --require-explicit-settings and --no-guess-roles reach the session (#46)", {
+  script <- system.file("scripts", "serve.R", package = "opnca")
+  skip_if(!nzchar(script), "serve.R is not installed")
+  csv <- cohort_csv()
+  server <- start_serve(c(script, "--data-path", csv, "--port", "0", "--require-explicit-settings", "--no-guess-roles"))
+  url <- server$info$url
+  meta <- httr2::request(paste0(url, "api/v1/meta")) |> httr2::req_perform() |> httr2::resp_body_json()
+  expect_true(meta$data$config$require_explicit_settings)
+  expect_true(meta$data$config$require_blq_rules)
+  expect_false(meta$data$config$guess_roles)
+
+  calculate <- function(body) {
+    httr2::request(paste0(url, "api/v1/analysis/calculate")) |> httr2::req_body_json(body) |>
+      httr2::req_error(is_error = function(x) FALSE) |> httr2::req_perform()
+  }
+  base <- list(id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "DOSE", route = "ROUTE",
+               metrics = list("cmax"))
+  rules <- list(blq_predose = "zero", blq_postdose = "exclude", blq_terminal = "exclude")
+  refused <- calculate(c(base, rules))
+  expect_identical(httr2::resp_status(refused), 400L)
+  expect_identical(httr2::resp_body_json(refused)$error$code, "SETTINGS_REQUIRED")
+  expect_identical(httr2::resp_status(calculate(c(base, rules, list(blq_method = "conventional")))), 200L)
+
+  plain <- start_serve(c(script, "--data-path", csv, "--port", "0"))
+  meta <- httr2::request(paste0(plain$info$url, "api/v1/meta")) |> httr2::req_perform() |> httr2::resp_body_json()
+  expect_false(meta$data$config$require_explicit_settings)
+  expect_true(meta$data$config$guess_roles)
 })
 
 test_that("serve.R reports a usage error with status 2", {

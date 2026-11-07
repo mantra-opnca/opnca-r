@@ -23,7 +23,14 @@
 #   source_commit       the git commit every binary was built from
 #   cargo_lock_sha256   SHA-256 of src/rust/Cargo.lock
 #   assets[]            asset, kind, platform, arch, r_minor, [r_version, rustc,
-#                       cargo, target for binaries], bytes, sha256, cargo_lock_sha256
+#                       cargo, target for binaries; macos_min for macOS ones],
+#                       bytes, sha256, cargo_lock_sha256
+#
+# macos_min is the lowest macOS version the binary's shared object declares
+# (`minos`, from otool), taken from the BUILD-INFO.txt the workflow wrote after
+# checking it against R's own libR.dylib. It is required for every macOS binary
+# and absent for the others, so a consumer can tell before installing whether a
+# binary loads on their macOS (opnca-r#45).
 
 args <- commandArgs(trailingOnly = TRUE)
 if (length(args) < 1L) stop("usage: make-manifest.R <assets-dir> [<Cargo.lock>]", call. = FALSE)
@@ -80,6 +87,14 @@ for (f in assets) {
       die("%s describes '%s', not '%s'", basename(info_file), info[["asset"]], f)
     }
     for (k in need) e[[k]] <- unname(info[[k]])
+    if (identical(unname(info[["platform"]]), "macos")) {
+      min_ok <- "macos_min" %in% names(info) && grepl("^[0-9]+([.][0-9]+){1,2}$", info[["macos_min"]])
+      if (!min_ok) {
+        die("%s is a macOS binary but %s has no valid macos_min (the minimum macOS version of its libs/opnca.so)",
+            f, basename(info_file))
+      }
+      e$macos_min <- unname(info[["macos_min"]])
+    }
     commits <- c(commits, unname(info[["source_commit"]]))
     # every binary must come from the dependency set the release was cut with
     if (!identical(unname(info[["cargo_lock_sha256"]]), lock_sha)) {
@@ -126,7 +141,7 @@ esc <- function(x) {
 json_value <- function(v) if (is.numeric(v)) format(v, scientific = FALSE) else esc(as.character(v))
 entry_json <- function(e) {
   keys <- c("asset", "kind", "platform", "arch", "r_minor", "r_version", "rustc", "cargo", "target",
-            "bytes", "sha256", "cargo_lock_sha256")
+            "macos_min", "bytes", "sha256", "cargo_lock_sha256")
   keys <- keys[keys %in% names(e)]
   paste0("    {", paste(sprintf("%s: %s", esc(keys), vapply(e[keys], json_value, "")), collapse = ", "), "}")
 }

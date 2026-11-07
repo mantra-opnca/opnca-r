@@ -297,7 +297,9 @@
 #' returns `0` (so `Rscript` exits with status 0), on SIGINT or SIGTERM. When
 #' `shutdown_token` is given, `POST <url>api/v1/shutdown` with the header
 #' `X-Opnca-Shutdown-Token: <token>` also stops it in an orderly way, and it
-#' is the stop to use on Windows.
+#' is the stop to use on Windows. The route answers `202` with
+#' `{"ok": true, "data": {"stopping": true}}` first and stops the server a
+#' fraction of a second later, so a client always receives the whole response.
 #'
 #' Windows differs, and was measured with R 4.4 and `Rscript.exe`:
 #' * `Rscript.exe` is only a launcher. The R process that holds the port is
@@ -364,7 +366,14 @@
 #'   it, and the Export view's *Save to run folder* writes the run into it:
 #'   `analysis.R`, `analysis-record.json`, `results/` (tables and figures),
 #'   `artifacts.json` (each file's SHA-256) and, last, `COMPLETE`. See
-#'   `vignette("a09-interactive-app")`.
+#'   `vignette("a09-interactive-app")`. Only one save writes into a folder at a
+#'   time, also across processes: a second `opnca_serve()` saving into the same
+#'   `output_dir` meanwhile is refused with 409 `SAVE_IN_PROGRESS` and can try
+#'   again. A folder that holds some of the export's files (or `results/`) but no
+#'   `COMPLETE` marker, from a save that did not finish or put there by something
+#'   else, is not written over unasked: 409 `INCOMPLETE_SAVE`, which names what
+#'   is there. Remove those files, or, where replacing is allowed, choose to
+#'   replace the run.
 #' @param allow_overwrite If `FALSE`, a run that has been saved to `output_dir`
 #'   (its `COMPLETE` file exists) is immutable for this session: the Export
 #'   view does not offer *Replace a run already saved in this folder*, and a
@@ -383,6 +392,30 @@
 #'   Only the page fills the rules in from the preset `mapping`: an API client
 #'   that calls `POST api/v1/analysis/calculate` without them gets the 400
 #'   even when the preset names them, so it must send the rules it wants.
+#' @param require_explicit_settings If `TRUE`, the session never picks the
+#'   analysis settings for the user: everything `require_blq_rules` requires,
+#'   and also the BLQ method (`blq_method`, as in [blq_model()]). The BLQ
+#'   method select starts on "choose..." unless the preset `mapping` supplies
+#'   it, Calculate stays disabled until it is set, and
+#'   `POST api/v1/analysis/calculate` (and the profile viewer's terminal fit)
+#'   answers 400 `SETTINGS_REQUIRED`, naming what is not set, until it is.
+#'   Implies `require_blq_rules = TRUE`, which on its own is unchanged and
+#'   still lets `blq_method` default to `"conventional"`. The saved record and
+#'   script state the method. Default `FALSE`.
+#'
+#'   Requiring settings reaches the outlier screening too: it takes the three
+#'   BLQ rules, so it answers 400 until they are chosen (on the Analyze view) and
+#'   it runs with the ones chosen. Fisher information, morphometry and dose
+#'   proportionality are not gated, because none of them has a BLQ rule or
+#'   method to choose: [opnca_fim()] and [opnca_morphometry()] read the LLOQ and
+#'   BLQ columns themselves and have no rule arguments, and the dose
+#'   proportionality analysis takes metric values already computed, not
+#'   concentrations.
+#' @param guess_roles If `FALSE`, the Data view does not guess any column role
+#'   from column names: a role the preset `mapping` (or a choice made in the
+#'   page) does not supply starts empty, including the LLOQ, BLQ and missing
+#'   flag columns, and the required roles have to be chosen before an analysis
+#'   can run. Default `TRUE`.
 #' @param lock_dataset If `TRUE`, the dataset cannot be replaced: the upload
 #'   and demo routes answer 403 and the app shows no upload or demo controls.
 #'   Excluding observations still works.
@@ -432,6 +465,8 @@ opnca_serve <- function(data_path,
                         output_dir = NULL,
                         allow_overwrite = TRUE,
                         require_blq_rules = FALSE,
+                        require_explicit_settings = FALSE,
+                        guess_roles = TRUE,
                         lock_dataset = FALSE,
                         max_upload_bytes = 5 * 1024^2,
                         shutdown_token = NULL,
@@ -443,7 +478,9 @@ opnca_serve <- function(data_path,
   session <- .opnca_serve_prepare(
     data_path = data_path, label = label, context = context, mapping = mapping, port = port,
     base_path = base_path, allowed_hosts = allowed_hosts, output_dir = output_dir,
-    allow_overwrite = allow_overwrite, require_blq_rules = require_blq_rules, lock_dataset = lock_dataset, max_upload_bytes = max_upload_bytes,
+    allow_overwrite = allow_overwrite, require_blq_rules = require_blq_rules,
+    require_explicit_settings = require_explicit_settings, guess_roles = guess_roles,
+    lock_dataset = lock_dataset, max_upload_bytes = max_upload_bytes,
     shutdown_token = shutdown_token, api_token = api_token, persist_mapping = persist_mapping,
     storage_namespace = storage_namespace
   )
@@ -458,12 +495,16 @@ opnca_serve <- function(data_path,
 # server.
 .opnca_serve_prepare <- function(data_path, label = NULL, context = NULL, mapping = NULL, port = 0L,
                                  base_path = NULL, allowed_hosts = NULL, output_dir = NULL,
-                                 allow_overwrite = TRUE, require_blq_rules = FALSE, lock_dataset = FALSE, max_upload_bytes = 5 * 1024^2,
+                                 allow_overwrite = TRUE, require_blq_rules = FALSE,
+                                 require_explicit_settings = FALSE, guess_roles = TRUE,
+                                 lock_dataset = FALSE, max_upload_bytes = 5 * 1024^2,
                                  shutdown_token = NULL, api_token = NULL, persist_mapping = TRUE,
                                  storage_namespace = NULL) {
   lock_dataset <- .opnca_app_check_flag(lock_dataset, "lock_dataset")
   allow_overwrite <- .opnca_app_check_flag(allow_overwrite, "allow_overwrite")
   require_blq_rules <- .opnca_app_check_flag(require_blq_rules, "require_blq_rules")
+  require_explicit_settings <- .opnca_app_check_flag(require_explicit_settings, "require_explicit_settings")
+  guess_roles <- .opnca_app_check_flag(guess_roles, "guess_roles")
   persist_mapping <- .opnca_app_check_flag(persist_mapping, "persist_mapping")
   if (!is.null(storage_namespace) &&
       (!is.character(storage_namespace) || length(storage_namespace) != 1L ||
@@ -510,7 +551,11 @@ opnca_serve <- function(data_path,
     preset_mapping = preset,
     output_dir = output_dir,
     allow_overwrite = allow_overwrite,
-    require_blq_rules = require_blq_rules,
+    # Requiring every setting includes the BLQ rules, so everything that asks
+    # whether the rules are required (the gate, the page, the saved script) sees it.
+    require_blq_rules = require_blq_rules || require_explicit_settings,
+    require_explicit_settings = require_explicit_settings,
+    guess_roles = guess_roles,
     data_path = normalizePath(data_path, winslash = "/", mustWork = TRUE),
     shutdown_token = shutdown_token,
     api_token = api_token,
@@ -561,7 +606,7 @@ opnca_serve <- function(data_path,
     }
   })
   api <- plumber2::api_on(api, "cycle-end", function(...) {
-    if (isTRUE(control$stop_requested) || isTRUE(.opnca_serve_sigterm("pending"))) {
+    if (.opnca_serve_should_stop(control, Sys.time()) || isTRUE(.opnca_serve_sigterm("pending"))) {
       plumber2::api_stop(api)
     }
   })
@@ -586,6 +631,28 @@ opnca_serve <- function(data_path,
   rust_serve_sigterm(action)
 }
 
+# How long the server keeps running after the shutdown route has answered. The
+# response is written by httpuv during the next service() pass; stopping at the
+# end of the cycle that ran the handler closed the socket first and a client
+# could get the status line and then a closed connection (opnca-r#47). Every
+# cycle between the request and the stop runs service() again, so the response
+# is on the wire before the socket closes.
+.opnca_serve_stop_grace <- 0.3
+
+# Whether the cycle that just ended should stop the server: the shutdown route
+# asked for it and the grace period has passed. SIGTERM is checked separately
+# and has no response to deliver.
+.opnca_serve_should_stop <- function(control, now) {
+  if (!isTRUE(control$stop_requested)) {
+    return(FALSE)
+  }
+  at <- control$stop_requested_at
+  if (is.null(at)) {
+    return(TRUE)
+  }
+  as.numeric(difftime(now, at, units = "secs")) >= .opnca_serve_stop_grace
+}
+
 # POST api/v1/shutdown, registered only when a token was given at launch.
 .opnca_route_shutdown <- function(request, response, port, config) {
   .opnca_route_validate_host(request, port)
@@ -594,6 +661,8 @@ opnca_serve <- function(data_path,
     response$status <- 403L
     return(.opnca_error_envelope("FORBIDDEN", "Missing or wrong shutdown token."))
   }
+  # The server stops a moment later, after this response has been sent.
+  config$control$stop_requested_at <- Sys.time()
   config$control$stop_requested <- TRUE
   response$status <- 202L
   .opnca_ok_envelope(list(stopping = TRUE))

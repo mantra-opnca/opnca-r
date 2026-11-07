@@ -78,87 +78,85 @@
   paste0('"', gsub('(["\\\\])', "\\\\\\1", x), '"')
 }
 
-.opnca_app_r_number <- function(x) {
-  as.character(as.double(x))
-}
-
 .opnca_app_r_strings <- function(x) {
   paste0("c(", paste(vapply(x, .opnca_app_r_string, ""), collapse = ", "), ")")
 }
 
-# The opnca() call for a held calculate request. It mirrors the Analyze
-# view's code (inst/www/codegen.js), argument for argument, so the saved
-# script and the code the user saw agree.
-.opnca_app_render_call <- function(config, data_name = "df", has_exclusions = FALSE, group_by = NULL,
-                                   require_rules = FALSE) {
+# ---- Every effective option ---------------------------------------------------
+
+# Every opnca() argument the run used, as the fit recorded it (`fit$call_args`):
+# defaults filled in and match.arg() choices resolved, so a methods section can be
+# written from the record and a later change to a default of opnca() cannot change
+# what an old record says (opnca-r#46). Only the data is left out; the column roles
+# are in `mapping` as well.
+.opnca_app_effective_settings <- function(fit) {
+  args <- fit$call_args
+  args <- args[setdiff(names(args), "data")]
+  # model, imputation and terminal are classed lists (opnca_blq_model, ...): plain lists
+  # serialise, and are what the saved call's constructors take back
+  args <- lapply(args, function(x) if (is.list(x)) unclass(x) else x)
+  # jsonlite would unbox a single metric or group column into a scalar
+  for (key in intersect(c("metrics", "group_by"), names(args))) {
+    if (!is.null(args[[key]])) args[[key]] <- I(args[[key]])
+  }
+  args
+}
+
+# One value as R source, exactly: integers keep their L, doubles use 15 significant digits.
+.opnca_app_r_value <- function(x) {
+  if (is.null(x)) {
+    return("NULL")
+  }
+  if (is.character(x)) {
+    return(if (length(x) == 1L) .opnca_app_r_string(x) else .opnca_app_r_strings(x))
+  }
+  one <- function(v) {
+    if (is.logical(v)) toupper(as.character(v)) else if (is.integer(v)) paste0(v, "L") else as.character(as.double(v))
+  }
+  if (length(x) == 1L) one(x) else paste0("c(", paste(vapply(x, one, ""), collapse = ", "), ")")
+}
+
+# `fn(a = 1, b = "x")` from a named list of values.
+.opnca_app_r_constructor <- function(fn, fields) {
+  paste0(fn, "(", paste(names(fields), vapply(fields, .opnca_app_r_value, ""), sep = " = ", collapse = ", "), ")")
+}
+
+# The opnca() call of the saved analysis.R: every option the run used, written out
+# whether or not it differs from today's default (opnca-r#46). `effective` is
+# .opnca_app_effective_settings(). The Analyze view's own code (inst/www/codegen.js)
+# still shows only what differs, as the page always has.
+.opnca_app_render_call_effective <- function(effective, data_name = "df", has_exclusions = FALSE, group_by = NULL) {
   arg <- function(name, value) paste0(name, " = ", value)
+  text <- function(key) .opnca_app_r_value(effective[[key]])
   lines <- data_name
-  for (role in c("id", "time", "concentration", "dose", "route")) {
-    value <- config[[role]]
-    if (is.character(value) && length(value) == 1L && nzchar(value)) lines <- c(lines, arg(role, .opnca_app_r_string(value)))
+  for (key in c("id", "time", "concentration", "dose", "route")) {
+    lines <- c(lines, arg(key, text(key)))
   }
-  for (role in c("nominal_time", "infusion_duration", "lloq", "blq", "missing")) {
-    value <- config[[role]]
-    if (is.character(value) && length(value) == 1L && nzchar(value)) lines <- c(lines, arg(role, .opnca_app_r_string(value)))
+  for (key in c("nominal_time", "infusion_duration", "lloq", "blq", "missing")) {
+    if (!is.null(effective[[key]])) lines <- c(lines, arg(key, text(key)))
   }
-  excluded <- config[["excluded"]]
+  excluded <- effective[["excluded"]]
   if (is.character(excluded) && length(excluded) == 1L && nzchar(excluded) &&
       (!identical(excluded, .opnca_app_exclusion_column_name()) || has_exclusions)) {
     lines <- c(lines, arg("excluded", .opnca_app_r_string(excluded)))
   }
-  tau_column <- config[["tau_column"]]
-  tau <- suppressWarnings(as.numeric(config[["tau"]] %||% NA))
-  if (is.character(tau_column) && length(tau_column) == 1L && nzchar(tau_column)) {
-    lines <- c(lines, arg("tau", .opnca_app_r_string(tau_column)))
-  } else if (length(tau) == 1L && is.finite(tau) && tau > 0) {
-    lines <- c(lines, arg("tau", .opnca_app_r_number(tau)))
+  for (key in c("tau", "blq_predose", "blq_postdose", "blq_terminal", "missingness")) {
+    lines <- c(lines, arg(key, text(key)))
   }
-  # A session that requires an explicit choice always states all three rules.
-  if (isTRUE(require_rules) || nzchar(config[["blq"]] %||% "") || nzchar(config[["lloq"]] %||% "")) {
-    defaults <- formals(opnca)[c("blq_predose", "blq_postdose", "blq_terminal")]
-    for (rule in names(defaults)) {
-      lines <- c(lines, arg(rule, .opnca_app_r_string(config[[rule]] %||% defaults[[rule]])))
-    }
+  lines <- c(lines, arg("model", .opnca_app_r_constructor("blq_model", effective[["model"]])))
+  lines <- c(lines, arg("imputation", .opnca_app_r_constructor("imputation_model", effective[["imputation"]])))
+  for (key in c("engine", "reference_terminal", "exposure_engine", "integration", "aumc_linear_rule",
+                "iv_bolus_c0", "metrics")) {
+    lines <- c(lines, arg(key, text(key)))
   }
-  metrics <- as.character(unlist(config[["metrics"]]))
-  if (length(metrics) == 0L) metrics <- .opnca_app_calculate_default_metrics()
-  lines <- c(lines, arg("metrics", .opnca_app_r_strings(metrics)))
-  # The union of columns every declared view needs (one opnca() call), else the legacy list.
-  if (is.null(group_by)) group_by <- .opnca_app_group_by(config[["group_by"]])
+  lines <- c(lines, arg("terminal", .opnca_app_r_constructor("terminal_rules", effective[["terminal"]])))
+  for (key in c("route_require_identifiable_systemic_volume", "max_memory_mb", "chunk_size")) {
+    lines <- c(lines, arg(key, text(key)))
+  }
+  # the union of columns every declared view needs (one opnca() call), else what the run grouped by
+  if (is.null(group_by)) group_by <- effective[["group_by"]]
   if (length(group_by)) lines <- c(lines, arg("group_by", .opnca_app_r_strings(group_by)))
-  engine <- config[["engine"]] %||% "tensor"
-  if (!identical(engine, "tensor")) lines <- c(lines, arg("engine", .opnca_app_r_string(engine)))
-  blq_method <- config[["blq_method"]] %||% "conventional"
-  if (!identical(blq_method, "conventional")) {
-    lines <- c(lines, arg("model", paste0("blq_model(", .opnca_app_r_string(blq_method), ")")))
-  }
-  terminal <- .opnca_app_render_terminal(config[["terminal"]])
-  if (!is.null(terminal)) lines <- c(lines, arg("terminal", terminal))
   c("fit <- opnca(", paste0("  ", lines, c(rep(",", length(lines) - 1L), "")), ")")
-}
-
-.opnca_app_render_terminal <- function(terminal) {
-  terminal <- terminal %||% list()
-  defaults <- .opnca_app_terminal_rule_defaults()
-  parts <- character()
-  value <- function(key) terminal[[key]] %||% defaults[[key]]
-  if (!identical(as.integer(value("min_points")), defaults$min_points)) {
-    parts <- c(parts, paste0("min_points = ", as.integer(value("min_points")), "L"))
-  }
-  if (!isTRUE(all.equal(as.double(value("adjusted_r2_tolerance")), defaults$adjusted_r2_tolerance))) {
-    parts <- c(parts, paste0("adjusted_r2_tolerance = ", .opnca_app_r_number(value("adjusted_r2_tolerance"))))
-  }
-  for (flag in c("exclude_tmax", "require_positive_lambda")) {
-    if (!identical(isTRUE(value(flag)), defaults[[flag]])) parts <- c(parts, paste0(flag, " = ", toupper(isTRUE(value(flag)))))
-  }
-  for (key in c("min_adjusted_r2", "min_half_life_span", "max_auc_extrapolated_pct")) {
-    v <- terminal[[key]]
-    if (!is.null(v) && !(is.character(v) && !nzchar(v))) parts <- c(parts, paste0(key, " = ", .opnca_app_r_number(v)))
-  }
-  if (!identical(value("compatibility"), defaults$compatibility)) {
-    parts <- c(parts, paste0("compatibility = ", .opnca_app_r_string(value("compatibility"))))
-  }
-  if (length(parts) == 0L) NULL else paste0("terminal_rules(", paste(parts, collapse = ", "), ")")
 }
 
 # The lines that read a file-backed session's input (as opncaRCode.loadLines()
@@ -251,8 +249,8 @@
     .opnca_app_render_load_lines(source),
     if (length(exclusion)) c("", exclusion),
     "",
-    .opnca_app_render_call(held$config, "df", has_exclusions = length(exclusion) > 0L, group_by = if (!is.null(held$plan)) group_by,
-      require_rules = isTRUE(held$require_blq_rules)),
+    .opnca_app_render_call_effective(.opnca_app_effective_settings(held$fit), "df", has_exclusions = length(exclusion) > 0L,
+      group_by = if (!is.null(held$plan)) group_by),
     "",
     if (length(view_lines)) c(view_lines, ""),
     "# The tables, built exactly as the app saved them in results/. They are",
@@ -310,7 +308,6 @@
     plan = plan,
     load_id = dataset_env$load_id %||% 0L,
     data_md5 = data_md5,
-    require_blq_rules = isTRUE(dataset_env$config$require_blq_rules),
     ran_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
   )
   dataset_env$last_result <- held
@@ -422,6 +419,8 @@
       tau = if (is.null(role("tau_column")) && length(tau) == 1L && is.finite(tau)) tau else NULL,
       blq_rules = blq_rules
     ),
+    # Every option opnca() used, defaults included (the `settings` above is the short form)
+    effective_settings = .opnca_app_effective_settings(held$fit),
     terminal_rules = body[["terminal"]],
     exclusions = list(
       count = counts$excluded_count,
@@ -493,35 +492,128 @@
   file.exists(path) && nzchar(Sys.readlink(path))
 }
 
+.opnca_app_export_error <- function(message, code, status = 409L) {
+  structure(class = c("opnca_export_error", "error", "condition"), list(
+    message = message, code = code, status = status, call = NULL
+  ))
+}
+
+# How long a save lock, or a staging folder another process left, is trusted
+# before it counts as abandoned. A save takes seconds; ten minutes is a crash.
+.opnca_app_export_stale_secs <- 600
+
+.opnca_app_export_lock_path <- function(root) file.path(root, ".opnca-save.lock")
+
+# One save at a time per run folder (opnca-r#46). Two opnca_serve() processes
+# writing to the same --output-dir used to both pass the "already saved?" check,
+# and one could delete the other's staging folder or move its files in between
+# the other's renames. dir.create() either creates the directory or fails, on
+# every platform, so it is the lock: whoever creates it is the only saver. A lock
+# older than .opnca_app_export_stale_secs belongs to a save that was killed and
+# is taken over; it is moved aside with file.rename() first, which only one
+# taker can win.
+.opnca_app_export_acquire_lock <- function(root) {
+  if (!dir.exists(root)) {
+    stop("The run folder does not exist: ", root, call. = FALSE)
+  }
+  lock <- .opnca_app_export_lock_path(root)
+  for (attempt in 1:2) {
+    if (suppressWarnings(dir.create(lock, showWarnings = FALSE))) {
+      writeLines(c(Sys.getpid(), format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")), file.path(lock, "owner"))
+      return(lock)
+    }
+    age <- as.numeric(difftime(Sys.time(), file.mtime(lock), units = "secs"))
+    if (is.na(age)) {
+      next # released between the two calls: try again
+    }
+    if (age > .opnca_app_export_stale_secs) {
+      aside <- paste0(lock, ".stale-", Sys.getpid(), "-", paste(sample(c(0:9, letters[1:6]), 8, TRUE), collapse = ""))
+      if (suppressWarnings(file.rename(lock, aside))) {
+        unlink(aside, recursive = TRUE)
+      }
+      next
+    }
+    break
+  }
+  stop(.opnca_app_export_error(
+    "Another save into this run folder is in progress. Wait for it to finish, then try again.",
+    "SAVE_IN_PROGRESS"
+  ))
+}
+
+.opnca_app_export_release_lock <- function(lock) {
+  unlink(lock, recursive = TRUE)
+}
+
+# Staging folders a killed save left behind. Ours (this process) are always
+# swept; another process's only once they are old, because a process that is
+# not holding the lock (an older opnca, say) may still be filling one.
+.opnca_app_export_sweep_staging <- function(root, now = Sys.time()) {
+  found <- list.files(root, pattern = "^\\.staging-", all.files = TRUE, full.names = TRUE)
+  mine <- startsWith(basename(found), paste0(".staging-", Sys.getpid(), "-"))
+  age <- as.numeric(difftime(now, file.mtime(found), units = "secs"))
+  old <- !is.na(age) & age > .opnca_app_export_stale_secs
+  unlink(found[mine | old], recursive = TRUE)
+  invisible(found[mine | old])
+}
+
+# What a run folder already holds of a run: the top-level export files, the
+# COMPLETE marker and results/, by name.
+.opnca_app_export_occupied <- function(root) {
+  names <- c(.opnca_app_export_top_files(), "COMPLETE", "results")
+  names[file.exists(file.path(root, names))]
+}
+
 # Write `files` (a named list: relative path -> raw vector) into `root` as
 # one run. `before_commit` (tests) runs after staging, before anything moves.
 .opnca_app_commit_run <- function(root, files, overwrite = FALSE, before_commit = NULL,
                                   can_overwrite = TRUE) {
   complete <- file.path(root, "COMPLETE")
   results <- file.path(root, "results")
-  targets <- c(file.path(root, c(.opnca_app_export_top_files(), "COMPLETE")), results)
+  targets <- c(file.path(root, c(.opnca_app_export_top_files(), "COMPLETE")), results, .opnca_app_export_lock_path(root))
   if (any(vapply(targets, .opnca_app_is_symlink, logical(1)))) {
-    stop(structure(class = c("opnca_export_error", "error", "condition"), list(
-      message = "The run folder holds a symbolic link where the export writes; nothing was saved.",
-      code = "UNSAFE_PATH", status = 409L, call = NULL
-    )))
+    stop(.opnca_app_export_error(
+      "The run folder holds a symbolic link where the export writes; nothing was saved.", "UNSAFE_PATH"
+    ))
   }
-  if (!isTRUE(overwrite) && (file.exists(complete) || dir.exists(results))) {
-    stop(structure(class = c("opnca_export_error", "error", "condition"), list(
-      message = if (!isTRUE(can_overwrite)) {
-        "This run is already saved; start a new run to change it."
-      } else if (file.exists(complete)) {
-        "This run folder already holds a saved run. Saved runs are kept as they are unless you choose to replace them."
-      } else {
-        "This run folder already has a results/ folder from an unfinished save. Choose to replace it to save again."
-      },
-      code = "ALREADY_SAVED", status = 409L, call = NULL
-    )))
-  }
-  # Left behind by a save that was killed: never part of a run.
-  unlink(list.files(root, pattern = "^\\.staging-", all.files = TRUE, full.names = TRUE), recursive = TRUE)
 
-  staging <- file.path(root, paste0(".staging-", paste(sample(c(0:9, letters[1:6]), 16, TRUE), collapse = "")))
+  # From here to the last rename this process is the only one saving into `root`.
+  lock <- .opnca_app_export_acquire_lock(root)
+  on.exit(.opnca_app_export_release_lock(lock), add = TRUE)
+
+  if (!isTRUE(overwrite)) {
+    occupied <- .opnca_app_export_occupied(root)
+    if ("COMPLETE" %in% occupied) {
+      stop(.opnca_app_export_error(
+        if (!isTRUE(can_overwrite)) {
+          "This run is already saved; start a new run to change it."
+        } else {
+          "This run folder already holds a saved run. Saved runs are kept as they are unless you choose to replace them."
+        },
+        "ALREADY_SAVED"
+      ))
+    }
+    # No COMPLETE marker, yet something is there: a save that did not finish, or
+    # files this session did not write. Neither is replaced unasked, and a folder
+    # with results/ in it is not "saved" either (opnca-r#46).
+    if (length(occupied) > 0L) {
+      stop(.opnca_app_export_error(
+        paste0(
+          "This run folder holds ", paste(occupied, collapse = ", "), " but no COMPLETE marker: ",
+          "an earlier save did not finish, or these files were put there by something else. Nothing was changed. ",
+          if (!isTRUE(can_overwrite)) {
+            "This session never replaces files it finds, so remove them, or save into an empty folder."
+          } else {
+            "Choose to replace the run to save again, or remove those files first."
+          }
+        ),
+        "INCOMPLETE_SAVE"
+      ))
+    }
+  }
+  .opnca_app_export_sweep_staging(root)
+
+  staging <- file.path(root, paste0(".staging-", Sys.getpid(), "-", paste(sample(c(0:9, letters[1:6]), 16, TRUE), collapse = "")))
   dir.create(staging)
   committed <- FALSE
   on.exit(if (!committed) unlink(staging, recursive = TRUE), add = TRUE)

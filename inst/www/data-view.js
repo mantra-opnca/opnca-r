@@ -152,7 +152,8 @@
   // Each role comes from, in order: the synthetic OPNCA_EXCLUDED column (the
   // app's own exclusions, always adopted), a choice made in this session, the
   // launcher's preset, a mapping remembered in this browser, and a guess from
-  // the column names. A preset replaces the remembered mapping entirely.
+  // the column names (unless the launcher turned guessing off, then nothing).
+  // A preset replaces the remembered mapping entirely.
   function resolveMapping(schema) {
     var columns = schema.columns;
     loadNotices = [];
@@ -180,6 +181,11 @@
         // A remembered choice, including an explicit "(none)" for optional roles.
         out[role] = saved[role];
         from[role] = "saved";
+      } else if (config.guess_roles === false) {
+        // The launcher asked that no role be guessed from column names
+        // (opnca_serve(guess_roles = FALSE), opnca-r#46): it starts empty.
+        out[role] = "";
+        from[role] = "none";
       } else {
         out[role] = guessed;
         from[role] = "guess";
@@ -663,6 +669,14 @@
 
   function fillSelect(select, schema, value) {
     var keepEmpty = select.querySelector('option[value=""]');
+    // Where the launcher turned guessing off, a role with no column yet shows that
+    // instead of falling back to the first column in the data, which every other view
+    // would then read as the mapping (opnca-r#46).
+    if (!keepEmpty && !value && config.guess_roles === false) {
+      keepEmpty = document.createElement("option");
+      keepEmpty.value = "";
+      keepEmpty.textContent = "choose a column\u2026";
+    }
     select.innerHTML = "";
     if (keepEmpty) {
       select.appendChild(keepEmpty);
@@ -704,6 +718,10 @@
       ? "Choices are remembered in this browser for this dataset and applied to every analysis screen."
       : "Choices apply to every analysis screen for this session and are not remembered in the browser.";
     note.appendChild(document.createTextNode(persistText));
+    if (config.guess_roles === false) {
+      note.appendChild(el("span", "mapping-from mapping-from-none",
+        " This session does not guess columns from their names: choose each role."));
+    }
     var NOTES = {
       preset: " Set by the launcher's mapping: ",
       saved: " Filled from a mapping remembered in this browser: ",

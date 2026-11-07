@@ -16,6 +16,8 @@ opnca_serve(
   output_dir = NULL,
   allow_overwrite = TRUE,
   require_blq_rules = FALSE,
+  require_explicit_settings = FALSE,
+  guess_roles = TRUE,
   lock_dataset = FALSE,
   max_upload_bytes = 5 * 1024^2,
   shutdown_token = NULL,
@@ -65,7 +67,14 @@ path in generated code is given relative to it when the input is inside
 it, and the Export view's \emph{Save to run folder} writes the run into it:
 \code{analysis.R}, \code{analysis-record.json}, \verb{results/} (tables and figures),
 \code{artifacts.json} (each file's SHA-256) and, last, \code{COMPLETE}. See
-\code{vignette("a09-interactive-app")}.}
+\code{vignette("a09-interactive-app")}. Only one save writes into a folder at a
+time, also across processes: a second \code{opnca_serve()} saving into the same
+\code{output_dir} meanwhile is refused with 409 \code{SAVE_IN_PROGRESS} and can try
+again. A folder that holds some of the export's files (or \verb{results/}) but no
+\code{COMPLETE} marker, from a save that did not finish or put there by something
+else, is not written over unasked: 409 \code{INCOMPLETE_SAVE}, which names what
+is there. Remove those files, or, where replacing is allowed, choose to
+replace the run.}
 
 \item{allow_overwrite}{If \code{FALSE}, a run that has been saved to \code{output_dir}
 (its \code{COMPLETE} file exists) is immutable for this session: the Export
@@ -86,6 +95,32 @@ states all three. \code{\link[=opnca]{opnca()}}'s own defaults are unchanged. De
 Only the page fills the rules in from the preset \code{mapping}: an API client
 that calls \verb{POST api/v1/analysis/calculate} without them gets the 400
 even when the preset names them, so it must send the rules it wants.}
+
+\item{require_explicit_settings}{If \code{TRUE}, the session never picks the
+analysis settings for the user: everything \code{require_blq_rules} requires,
+and also the BLQ method (\code{blq_method}, as in \code{\link[=blq_model]{blq_model()}}). The BLQ
+method select starts on "choose..." unless the preset \code{mapping} supplies
+it, Calculate stays disabled until it is set, and
+\verb{POST api/v1/analysis/calculate} (and the profile viewer's terminal fit)
+answers 400 \code{SETTINGS_REQUIRED}, naming what is not set, until it is.
+Implies \code{require_blq_rules = TRUE}, which on its own is unchanged and
+still lets \code{blq_method} default to \code{"conventional"}. The saved record and
+script state the method. Default \code{FALSE}.
+
+Requiring settings reaches the outlier screening too: it takes the three
+BLQ rules, so it answers 400 until they are chosen (on the Analyze view) and
+it runs with the ones chosen. Fisher information, morphometry and dose
+proportionality are not gated, because none of them has a BLQ rule or
+method to choose: \code{\link[=opnca_fim]{opnca_fim()}} and \code{\link[=opnca_morphometry]{opnca_morphometry()}} read the LLOQ and
+BLQ columns themselves and have no rule arguments, and the dose
+proportionality analysis takes metric values already computed, not
+concentrations.}
+
+\item{guess_roles}{If \code{FALSE}, the Data view does not guess any column role
+from column names: a role the preset \code{mapping} (or a choice made in the
+page) does not supply starts empty, including the LLOQ, BLQ and missing
+flag columns, and the required roles have to be chosen before an analysis
+can run. Default \code{TRUE}.}
 
 \item{lock_dataset}{If \code{TRUE}, the dataset cannot be replaced: the upload
 and demo routes answer 403 and the app shows no upload or demo controls.
@@ -154,7 +189,9 @@ On macOS and Linux the server stops in an orderly way, and \code{opnca_serve()}
 returns \code{0} (so \code{Rscript} exits with status 0), on SIGINT or SIGTERM. When
 \code{shutdown_token} is given, \verb{POST <url>api/v1/shutdown} with the header
 \verb{X-Opnca-Shutdown-Token: <token>} also stops it in an orderly way, and it
-is the stop to use on Windows.
+is the stop to use on Windows. The route answers \code{202} with
+\verb{\{"ok": true, "data": \{"stopping": true\}\}} first and stops the server a
+fraction of a second later, so a client always receives the whole response.
 
 Windows differs, and was measured with R 4.4 and \code{Rscript.exe}:
 \itemize{
