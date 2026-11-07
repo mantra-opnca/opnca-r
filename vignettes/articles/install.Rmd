@@ -26,6 +26,11 @@ across minors, because R compiled code links against the R it was built with. Ch
 with `R.version$minor`. Only that minor is published at present; an older R needs the vendored source
 package. Linux has no binary, since Linux distributions differ too much for one build to be dependable.
 
+The macOS binaries are built for the oldest macOS version that the matching CRAN build of R runs on (13.0
+for R 4.6), not for the version of the machine that built them, so they load on every macOS that supports
+that R. `macos_min` in `manifest.json` and in each `BUILD-INFO.txt` records the version, and the release
+fails if a binary needs a newer one than R does.
+
 Every binary is named `opnca_<version>_R<minor>_<os>-<arch>.<ext>` (`tgz` on macOS, `zip` on Windows), the
 same scheme on every platform. Release asset names must be unique, and this one stays unique when a release
 carries another R minor or another architecture. Do not select a file by its name in a script: read
@@ -39,7 +44,9 @@ programs that choose an asset. Its top level has `schema_version` (1; raised onl
 break a reader), `package`, `version`, `source_commit` (the git commit every binary was built from) and
 `cargo_lock_sha256`, and `assets`, a list with one entry per file. A binary's entry has `kind` (`"binary"`),
 `platform`, `arch`, `r_minor` and the full `r_version` it was built with, `rustc`, `cargo`, `target`, `bytes`,
-`sha256` and `cargo_lock_sha256`. To pick the Windows binary for the running R:
+`sha256` and `cargo_lock_sha256`. A macOS binary's entry also has `macos_min`, the oldest macOS version it
+loads on, so you can tell before installing whether it suits your machine. To pick the Windows binary for the
+running R:
 
 ```{r}
 m <- jsonlite::fromJSON("manifest.json")
@@ -166,10 +173,12 @@ The release workflow (`.github/workflows/release.yaml`) runs these stages, and p
 of them pass:
 
 1. build both source packages;
-2. build each binary from the vendored package, which also exercises the offline path;
+2. build each binary from the vendored package, which also exercises the offline path (on macOS with
+   `MACOSX_DEPLOYMENT_TARGET` set to the version `libR.dylib` needs, and a check that the built `opnca.so`
+   does not need more);
 3. install each binary, renamed to `opnca_<version>.<ext>` as a user must, with Cargo, `rustc` (and on Windows
    the MinGW compiler) removed from `PATH`, then run `library(opnca)` and an `opnca()` call on
-   `theoph_sample.csv`;
+   `theoph_sample.csv` (on macOS, also that the installed `opnca.so` needs no newer macOS than R does);
 4. install the vendored package on Linux with the network cut and an empty Cargo home, with and without
    `NOT_CRAN=true`, and confirm that a deliberately removed crate fails without a download attempt;
 5. build the vendored package on exactly the minimum Rust version (1.87.0, the `rustc` in

@@ -236,6 +236,21 @@ jobs:
           name: source-packages
           path: src-pkgs
 
+      # A macOS binary must load wherever this R build does, not only on the
+      # runner's own macOS: without a target, clang and rustc both default to
+      # the host version (a 15.0 binary on CRAN's R 4.6, whose libR.dylib needs
+      # 13.0). The target is read from R itself, so a newer R raises it with no
+      # edit here. (opnca-r#45)
+      - name: Build for the macOS version R itself supports
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          RMIN="$(.github/scripts/macos-minos.sh "$(R RHOME)/lib/libR.dylib")"
+          echo "R's libR.dylib needs macOS ${RMIN}; building with MACOSX_DEPLOYMENT_TARGET=${RMIN}"
+          echo "MACOSX_DEPLOYMENT_TARGET=${RMIN}" >> "$GITHUB_ENV"
+          echo "OPNCA_MACOS_R_MIN=${RMIN}" >> "$GITHUB_ENV"
+
       # Built from the vendored tarball on purpose: it makes the binary build
       # offline and locked, which also exercises the fallback source install.
       - name: Build the binary package
@@ -271,6 +286,22 @@ jobs:
             echo "the vendored build touched the network" >&2; exit 1
           fi
 
+          # macOS: the shared object in the asset itself must not need a newer
+          # macOS than R does, or library(opnca) fails to load on the versions
+          # R supports. Recorded in BUILD-INFO.txt and manifest.json.
+          MACOS_MIN=""
+          if [ "${{ matrix.platform }}" = "macos" ]; then
+            mkdir -p logs/so-check
+            tar -xzf "out/${ASSET}" -C logs/so-check opnca/libs/opnca.so
+            MACOS_MIN="$(.github/scripts/macos-minos.sh logs/so-check/opnca/libs/opnca.so)"
+            echo "libs/opnca.so needs macOS ${MACOS_MIN}; R needs macOS ${OPNCA_MACOS_R_MIN}"
+            if ! .github/scripts/macos-minos.sh --le "$MACOS_MIN" "$OPNCA_MACOS_R_MIN"; then
+              echo "libs/opnca.so needs macOS ${MACOS_MIN}, newer than the macOS ${OPNCA_MACOS_R_MIN} R needs" >&2
+              echo "so it would not load on every macOS version R supports" >&2
+              exit 1
+            fi
+          fi
+
           tar -xzOf "$SRC_REL" opnca/src/rust/Cargo.lock > logs/Cargo.lock
           LOCKSHA="$(Rscript .github/scripts/r-info.R sha256 logs/Cargo.lock)"
           {
@@ -284,6 +315,10 @@ jobs:
             echo "rustc: $(rustc --version)"
             echo "cargo: $(cargo --version)"
             echo "target: ${{ matrix.target }}"
+            if [ -n "${MACOS_MIN}" ]; then
+              echo "macos_min: ${MACOS_MIN}"
+              echo "macos_r_min: ${OPNCA_MACOS_R_MIN}"
+            fi
             echo "linker: $(${{ matrix.cc }} --version 2>&1 | head -n1)"
             echo "cargo_lock_sha256: ${LOCKSHA}"
             echo "source_commit: ${{ needs.prepare.outputs.sha }}"
@@ -383,6 +418,26 @@ jobs:
 
           if grep -Eiq 'cargo |rustc ' smoke.log; then
             echo "the binary install invoked Cargo or rustc" >&2; exit 1
+          fi
+
+      # The shared object that was installed, not the one that was built: it
+      # must not need a newer macOS than this R does (opnca-r#45), and the
+      # version BUILD-INFO.txt will publish as macos_min must be the real one.
+      - name: Check the installed library's minimum macOS version
+        if: startsWith(matrix.name, 'macos')
+        shell: bash
+        run: |
+          set -euo pipefail
+          RMIN="$(.github/scripts/macos-minos.sh "$(R RHOME)/lib/libR.dylib")"
+          SO="$RUNNER_TEMP/smoke-lib/opnca/libs/opnca.so"
+          SOMIN="$(.github/scripts/macos-minos.sh "$SO")"
+          echo "installed opnca.so needs macOS ${SOMIN}; R needs macOS ${RMIN}"
+          .github/scripts/macos-minos.sh --le "$SOMIN" "$RMIN" || {
+            echo "opnca.so needs a newer macOS than R does" >&2; exit 1; }
+          INFO="$(ls asset/*_BUILD-INFO.txt 2>/dev/null | head -n1 || true)"
+          if [ -n "$INFO" ]; then
+            grep -qx "macos_min: ${SOMIN}" "$INFO" || {
+              echo "BUILD-INFO.txt does not state macos_min: ${SOMIN}" >&2; cat "$INFO" >&2; exit 1; }
           fi
 
   verify-vendored-offline:
