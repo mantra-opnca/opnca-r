@@ -90,7 +90,7 @@
 # view's code (inst/www/codegen.js), argument for argument, so the saved
 # script and the code the user saw agree.
 .opnca_app_render_call <- function(config, data_name = "df", has_exclusions = FALSE, group_by = NULL,
-                                   require_rules = FALSE) {
+                                   require_rules = FALSE, require_method = FALSE) {
   arg <- function(name, value) paste0(name, " = ", value)
   lines <- data_name
   for (role in c("id", "time", "concentration", "dose", "route")) {
@@ -129,7 +129,8 @@
   engine <- config[["engine"]] %||% "tensor"
   if (!identical(engine, "tensor")) lines <- c(lines, arg("engine", .opnca_app_r_string(engine)))
   blq_method <- config[["blq_method"]] %||% "conventional"
-  if (!identical(blq_method, "conventional")) {
+  # Stated even when conventional where the session requires every setting.
+  if (!identical(blq_method, "conventional") || isTRUE(require_method)) {
     lines <- c(lines, arg("model", paste0("blq_model(", .opnca_app_r_string(blq_method), ")")))
   }
   terminal <- .opnca_app_render_terminal(config[["terminal"]])
@@ -252,7 +253,7 @@
     if (length(exclusion)) c("", exclusion),
     "",
     .opnca_app_render_call(held$config, "df", has_exclusions = length(exclusion) > 0L, group_by = if (!is.null(held$plan)) group_by,
-      require_rules = isTRUE(held$require_blq_rules)),
+      require_rules = isTRUE(held$require_blq_rules), require_method = isTRUE(held$require_explicit_settings)),
     "",
     if (length(view_lines)) c(view_lines, ""),
     "# The tables, built exactly as the app saved them in results/. They are",
@@ -311,6 +312,7 @@
     load_id = dataset_env$load_id %||% 0L,
     data_md5 = data_md5,
     require_blq_rules = isTRUE(dataset_env$config$require_blq_rules),
+    require_explicit_settings = isTRUE(dataset_env$config$require_explicit_settings),
     ran_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
   )
   dataset_env$last_result <- held

@@ -392,6 +392,30 @@
 #'   Only the page fills the rules in from the preset `mapping`: an API client
 #'   that calls `POST api/v1/analysis/calculate` without them gets the 400
 #'   even when the preset names them, so it must send the rules it wants.
+#' @param require_explicit_settings If `TRUE`, the session never picks the
+#'   analysis settings for the user: everything `require_blq_rules` requires,
+#'   and also the BLQ method (`blq_method`, as in [blq_model()]). The BLQ
+#'   method select starts on "choose..." unless the preset `mapping` supplies
+#'   it, Calculate stays disabled until it is set, and
+#'   `POST api/v1/analysis/calculate` (and the profile viewer's terminal fit)
+#'   answers 400 `SETTINGS_REQUIRED`, naming what is not set, until it is.
+#'   Implies `require_blq_rules = TRUE`, which on its own is unchanged and
+#'   still lets `blq_method` default to `"conventional"`. The saved record and
+#'   script state the method. Default `FALSE`.
+#'
+#'   Requiring settings reaches the outlier screening too: it takes the three
+#'   BLQ rules, so it answers 400 until they are chosen (on the Analyze view) and
+#'   it runs with the ones chosen. Fisher information, morphometry and dose
+#'   proportionality are not gated, because none of them has a BLQ rule or
+#'   method to choose: [opnca_fim()] and [opnca_morphometry()] read the LLOQ and
+#'   BLQ columns themselves and have no rule arguments, and the dose
+#'   proportionality analysis takes metric values already computed, not
+#'   concentrations.
+#' @param guess_roles If `FALSE`, the Data view does not guess any column role
+#'   from column names: a role the preset `mapping` (or a choice made in the
+#'   page) does not supply starts empty, including the LLOQ, BLQ and missing
+#'   flag columns, and the required roles have to be chosen before an analysis
+#'   can run. Default `TRUE`.
 #' @param lock_dataset If `TRUE`, the dataset cannot be replaced: the upload
 #'   and demo routes answer 403 and the app shows no upload or demo controls.
 #'   Excluding observations still works.
@@ -441,6 +465,8 @@ opnca_serve <- function(data_path,
                         output_dir = NULL,
                         allow_overwrite = TRUE,
                         require_blq_rules = FALSE,
+                        require_explicit_settings = FALSE,
+                        guess_roles = TRUE,
                         lock_dataset = FALSE,
                         max_upload_bytes = 5 * 1024^2,
                         shutdown_token = NULL,
@@ -452,7 +478,9 @@ opnca_serve <- function(data_path,
   session <- .opnca_serve_prepare(
     data_path = data_path, label = label, context = context, mapping = mapping, port = port,
     base_path = base_path, allowed_hosts = allowed_hosts, output_dir = output_dir,
-    allow_overwrite = allow_overwrite, require_blq_rules = require_blq_rules, lock_dataset = lock_dataset, max_upload_bytes = max_upload_bytes,
+    allow_overwrite = allow_overwrite, require_blq_rules = require_blq_rules,
+    require_explicit_settings = require_explicit_settings, guess_roles = guess_roles,
+    lock_dataset = lock_dataset, max_upload_bytes = max_upload_bytes,
     shutdown_token = shutdown_token, api_token = api_token, persist_mapping = persist_mapping,
     storage_namespace = storage_namespace
   )
@@ -467,12 +495,16 @@ opnca_serve <- function(data_path,
 # server.
 .opnca_serve_prepare <- function(data_path, label = NULL, context = NULL, mapping = NULL, port = 0L,
                                  base_path = NULL, allowed_hosts = NULL, output_dir = NULL,
-                                 allow_overwrite = TRUE, require_blq_rules = FALSE, lock_dataset = FALSE, max_upload_bytes = 5 * 1024^2,
+                                 allow_overwrite = TRUE, require_blq_rules = FALSE,
+                                 require_explicit_settings = FALSE, guess_roles = TRUE,
+                                 lock_dataset = FALSE, max_upload_bytes = 5 * 1024^2,
                                  shutdown_token = NULL, api_token = NULL, persist_mapping = TRUE,
                                  storage_namespace = NULL) {
   lock_dataset <- .opnca_app_check_flag(lock_dataset, "lock_dataset")
   allow_overwrite <- .opnca_app_check_flag(allow_overwrite, "allow_overwrite")
   require_blq_rules <- .opnca_app_check_flag(require_blq_rules, "require_blq_rules")
+  require_explicit_settings <- .opnca_app_check_flag(require_explicit_settings, "require_explicit_settings")
+  guess_roles <- .opnca_app_check_flag(guess_roles, "guess_roles")
   persist_mapping <- .opnca_app_check_flag(persist_mapping, "persist_mapping")
   if (!is.null(storage_namespace) &&
       (!is.character(storage_namespace) || length(storage_namespace) != 1L ||
@@ -519,7 +551,11 @@ opnca_serve <- function(data_path,
     preset_mapping = preset,
     output_dir = output_dir,
     allow_overwrite = allow_overwrite,
-    require_blq_rules = require_blq_rules,
+    # Requiring every setting includes the BLQ rules, so everything that asks
+    # whether the rules are required (the gate, the page, the saved script) sees it.
+    require_blq_rules = require_blq_rules || require_explicit_settings,
+    require_explicit_settings = require_explicit_settings,
+    guess_roles = guess_roles,
     data_path = normalizePath(data_path, winslash = "/", mustWork = TRUE),
     shutdown_token = shutdown_token,
     api_token = api_token,

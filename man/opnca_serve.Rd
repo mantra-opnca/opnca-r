@@ -16,6 +16,8 @@ opnca_serve(
   output_dir = NULL,
   allow_overwrite = TRUE,
   require_blq_rules = FALSE,
+  require_explicit_settings = FALSE,
+  guess_roles = TRUE,
   lock_dataset = FALSE,
   max_upload_bytes = 5 * 1024^2,
   shutdown_token = NULL,
@@ -93,6 +95,32 @@ states all three. \code{\link[=opnca]{opnca()}}'s own defaults are unchanged. De
 Only the page fills the rules in from the preset \code{mapping}: an API client
 that calls \verb{POST api/v1/analysis/calculate} without them gets the 400
 even when the preset names them, so it must send the rules it wants.}
+
+\item{require_explicit_settings}{If \code{TRUE}, the session never picks the
+analysis settings for the user: everything \code{require_blq_rules} requires,
+and also the BLQ method (\code{blq_method}, as in \code{\link[=blq_model]{blq_model()}}). The BLQ
+method select starts on "choose..." unless the preset \code{mapping} supplies
+it, Calculate stays disabled until it is set, and
+\verb{POST api/v1/analysis/calculate} (and the profile viewer's terminal fit)
+answers 400 \code{SETTINGS_REQUIRED}, naming what is not set, until it is.
+Implies \code{require_blq_rules = TRUE}, which on its own is unchanged and
+still lets \code{blq_method} default to \code{"conventional"}. The saved record and
+script state the method. Default \code{FALSE}.
+
+Requiring settings reaches the outlier screening too: it takes the three
+BLQ rules, so it answers 400 until they are chosen (on the Analyze view) and
+it runs with the ones chosen. Fisher information, morphometry and dose
+proportionality are not gated, because none of them has a BLQ rule or
+method to choose: \code{\link[=opnca_fim]{opnca_fim()}} and \code{\link[=opnca_morphometry]{opnca_morphometry()}} read the LLOQ and
+BLQ columns themselves and have no rule arguments, and the dose
+proportionality analysis takes metric values already computed, not
+concentrations.}
+
+\item{guess_roles}{If \code{FALSE}, the Data view does not guess any column role
+from column names: a role the preset \code{mapping} (or a choice made in the
+page) does not supply starts empty, including the LLOQ, BLQ and missing
+flag columns, and the required roles have to be chosen before an analysis
+can run. Default \code{TRUE}.}
 
 \item{lock_dataset}{If \code{TRUE}, the dataset cannot be replaced: the upload
 and demo routes answer 403 and the app shows no upload or demo controls.

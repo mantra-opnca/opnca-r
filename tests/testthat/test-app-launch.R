@@ -488,6 +488,35 @@ test_that("serve.R --require-blq-rules blocks calculation until the rules are se
   expect_identical(httr2::resp_status(ok), 200L)
 })
 
+test_that("serve.R --require-explicit-settings and --no-guess-roles reach the session (#46)", {
+  script <- system.file("scripts", "serve.R", package = "opnca")
+  skip_if(!nzchar(script), "serve.R is not installed")
+  csv <- cohort_csv()
+  server <- start_serve(c(script, "--data-path", csv, "--port", "0", "--require-explicit-settings", "--no-guess-roles"))
+  url <- server$info$url
+  meta <- httr2::request(paste0(url, "api/v1/meta")) |> httr2::req_perform() |> httr2::resp_body_json()
+  expect_true(meta$data$config$require_explicit_settings)
+  expect_true(meta$data$config$require_blq_rules)
+  expect_false(meta$data$config$guess_roles)
+
+  calculate <- function(body) {
+    httr2::request(paste0(url, "api/v1/analysis/calculate")) |> httr2::req_body_json(body) |>
+      httr2::req_error(is_error = function(x) FALSE) |> httr2::req_perform()
+  }
+  base <- list(id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "DOSE", route = "ROUTE",
+               metrics = list("cmax"))
+  rules <- list(blq_predose = "zero", blq_postdose = "exclude", blq_terminal = "exclude")
+  refused <- calculate(c(base, rules))
+  expect_identical(httr2::resp_status(refused), 400L)
+  expect_identical(httr2::resp_body_json(refused)$error$code, "SETTINGS_REQUIRED")
+  expect_identical(httr2::resp_status(calculate(c(base, rules, list(blq_method = "conventional")))), 200L)
+
+  plain <- start_serve(c(script, "--data-path", csv, "--port", "0"))
+  meta <- httr2::request(paste0(plain$info$url, "api/v1/meta")) |> httr2::req_perform() |> httr2::resp_body_json()
+  expect_false(meta$data$config$require_explicit_settings)
+  expect_true(meta$data$config$guess_roles)
+})
+
 test_that("serve.R reports a usage error with status 2", {
   script <- system.file("scripts", "serve.R", package = "opnca")
   skip_if(!nzchar(script), "serve.R is not installed")

@@ -288,32 +288,80 @@
 # The optional observation roles and BLQ rules an analysis request may carry
 # (opnca-r#29), as opnca() arguments. A role that is absent or "" is left out;
 # the BLQ rules default to opnca()'s own defaults.
-# The BLQ rules a session that requires an explicit choice (`require_blq_rules`
-# of opnca_serve()) has not been given, in the order of opnca()'s arguments.
-# Always empty for a session without the requirement. A rule counts as given
-# only when the request names one of the real rules: "" is not a choice.
-.opnca_app_unset_blq_rules <- function(config, body) {
-  if (!isTRUE(config$require_blq_rules)) {
-    return(character())
+# What a session that requires an explicit choice (`require_blq_rules` or
+# `require_explicit_settings` of opnca_serve()) has not been given: the three
+# BLQ rules, in the order of opnca()'s arguments, and, only when every setting is
+# required, the BLQ method (`blq_method`). `method = FALSE` leaves the method out,
+# for an analysis that takes no BLQ method (the outlier screening). Always empty
+# for a session without the requirement. A value counts as given only when the
+# request names a real one: "" is not a choice.
+.opnca_app_unset_settings <- function(config, body, method = TRUE) {
+  unset <- character()
+  if (isTRUE(config$require_blq_rules)) {
+    rules <- c("blq_predose", "blq_postdose", "blq_terminal")
+    given <- vapply(rules, function(rule) {
+      value <- body[[rule]]
+      is.character(value) && length(value) == 1L && !is.na(value) && value %in% .opnca_app_blq_rules()
+    }, logical(1))
+    unset <- rules[!given]
   }
-  rules <- c("blq_predose", "blq_postdose", "blq_terminal")
-  given <- vapply(rules, function(rule) {
-    value <- body[[rule]]
-    is.character(value) && length(value) == 1L && !is.na(value) && value %in% .opnca_app_blq_rules()
-  }, logical(1))
-  rules[!given]
+  if (method && isTRUE(config$require_explicit_settings)) {
+    value <- body[["blq_method"]]
+    if (!(is.character(value) && length(value) == 1L && !is.na(value) && value %in% .opnca_app_blq_methods())) {
+      unset <- c(unset, "blq_method")
+    }
+  }
+  unset
+}
+
+# The 400 envelope naming what is unset. A session that requires every setting
+# answers SETTINGS_REQUIRED; one that requires only the rules keeps answering
+# BLQ_RULES_REQUIRED, as it always has.
+.opnca_app_settings_required_envelope <- function(config, unset) {
+  explicit <- isTRUE(config$require_explicit_settings)
+  .opnca_error_envelope(
+    if (explicit) "SETTINGS_REQUIRED" else "BLQ_RULES_REQUIRED",
+    paste0(
+      "This session needs the ", if (explicit) "analysis settings" else "BLQ rules",
+      " chosen explicitly. Not set: ", paste(unset, collapse = ", "), "."
+    )
+  )
 }
 
 # The 400 answer for a request that lacks them, or NULL.
-.opnca_app_blq_rules_required <- function(response, dataset_env, body) {
-  unset <- .opnca_app_unset_blq_rules(dataset_env$config, body)
+.opnca_app_blq_rules_required <- function(response, dataset_env, body, method = TRUE) {
+  unset <- .opnca_app_unset_settings(dataset_env$config, body, method = method)
   if (length(unset) == 0L) {
     return(NULL)
   }
   response$status <- 400L
-  .opnca_error_envelope("BLQ_RULES_REQUIRED", paste0(
-    "This session needs the BLQ rules chosen explicitly. Not set: ", paste(unset, collapse = ", "), "."
-  ))
+  .opnca_app_settings_required_envelope(dataset_env$config, unset)
+}
+
+# A numeric BLQ or missing flag column holds 0 or 1. opnca() reads these columns
+# with as.logical(), which turns every other number into TRUE (as.logical(2) is
+# TRUE), so a 2 would silently mean "BLQ". Logical columns and NAs are checked
+# elsewhere; this finds the numbers that are neither 0 nor 1 (opnca-r#46).
+.opnca_app_odd_flag_numbers <- function(raw) {
+  if (!is.numeric(raw)) {
+    return(logical(length(raw)))
+  }
+  !is.na(raw) & !(raw %in% c(0, 1))
+}
+
+# The message for the first flag column of the request that has such a number, or NULL.
+.opnca_app_odd_flag_problem <- function(data, cols) {
+  for (role in names(cols)) {
+    odd <- .opnca_app_odd_flag_numbers(data[[cols[[role]]]])
+    if (any(odd)) {
+      return(paste0(
+        "The ", toupper(role), " column '", cols[[role]], "' has ", sum(odd), " numeric value(s) that are not 0 or 1 ",
+        "(e.g. ", format(data[[cols[[role]]]][which(odd)[1]]), "). opnca() would read each as TRUE; ",
+        "make a 0/1 or logical column and map that one."
+      ))
+    }
+  }
+  NULL
 }
 
 .opnca_app_observation_args <- function(data, body) {
@@ -328,6 +376,10 @@
   missing_cols <- .opnca_app_missing_columns(data, unlist(cols, use.names = FALSE))
   if (length(missing_cols) > 0) {
     stop(paste0("Column(s) not found in the loaded dataset: ", paste(missing_cols, collapse = ", ")), call. = FALSE)
+  }
+  odd_flags <- .opnca_app_odd_flag_problem(data, cols[intersect(names(cols), c("blq", "missing"))])
+  if (!is.null(odd_flags)) {
+    stop(odd_flags, call. = FALSE)
   }
   defaults <- formals(opnca)[c("blq_predose", "blq_postdose", "blq_terminal")]
   rules <- lapply(names(defaults), function(rule) {
@@ -841,7 +893,8 @@
     # every row: a blank or NA is as unusable as "Y". Nothing is converted for
     # the user (an ADaM "Y"/"" flag is not guessed to mean TRUE/FALSE).
     blank <- is.na(raw) | !nzchar(text)
-    other <- is.na(flag) & !blank
+    # as.logical(2) is TRUE: a number other than 0 or 1 would silently mean "flagged"
+    other <- (is.na(flag) & !blank) | .opnca_app_odd_flag_numbers(raw)
     bad <- other | blank
     if (any(bad)) {
       seen <- if (any(other)) {
@@ -928,13 +981,16 @@
 }
 
 .opnca_app_outliers_defaults <- function() {
-  list(
+  # The BLQ rules are screen_outliers()'s own defaults; a request's values reach it
+  # (opnca-r#46: a session that requires them used to run on these silently).
+  rules <- formals(screen_outliers)[c("blq_predose", "blq_postdose", "blq_terminal")]
+  c(list(
     id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "DOSE", route = "ROUTE",
     lloq_col = NULL, blq_col = NULL, missing_col = NULL, excluded_col = NULL,
     scale = "identity", trajectory_quantile = 0.90, metrics = c("auclast", "cmax"),
     run_observation = TRUE, run_trajectory = TRUE, run_metric = TRUE,
     loto_sensitivity = TRUE, bias_sensitivity = TRUE, engine = "tensor"
-  )
+  ), lapply(rules, eval))
 }
 
 # point_outlier_rules()'s own defaults - kept separate from
@@ -1552,6 +1608,13 @@
     return(fail(404L, missing_dataset))
   }
 
+  # The screening takes the three BLQ rules: where the session requires an explicit
+  # choice it does not run on defaults (the BLQ method is not an argument of it).
+  unset <- .opnca_app_unset_settings(dataset_env$config, body %||% list(), method = FALSE)
+  if (length(unset) > 0L) {
+    return(fail(400L, .opnca_app_settings_required_envelope(dataset_env$config, unset)))
+  }
+
   data <- dataset_env$data
   args <- .opnca_app_merge_args(.opnca_app_outliers_defaults(), body %||% list())
   required_cols <- c(args$id, args$time, args$concentration, args$dose, args$route,
@@ -1595,7 +1658,9 @@
     storage_namespace = config$storage_namespace,
     export_enabled = !is.null(config$output_dir),
     allow_overwrite = !identical(config$allow_overwrite, FALSE),
-    require_blq_rules = isTRUE(config$require_blq_rules)
+    require_blq_rules = isTRUE(config$require_blq_rules),
+    require_explicit_settings = isTRUE(config$require_explicit_settings),
+    guess_roles = !identical(config$guess_roles, FALSE)
   )
 }
 
