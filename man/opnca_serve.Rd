@@ -154,7 +154,9 @@ On macOS and Linux the server stops in an orderly way, and \code{opnca_serve()}
 returns \code{0} (so \code{Rscript} exits with status 0), on SIGINT or SIGTERM. When
 \code{shutdown_token} is given, \verb{POST <url>api/v1/shutdown} with the header
 \verb{X-Opnca-Shutdown-Token: <token>} also stops it in an orderly way, and it
-is the stop to use on Windows.
+is the stop to use on Windows. The route answers \code{202} with
+\verb{\{"ok": true, "data": \{"stopping": true\}\}} first and stops the server a
+fraction of a second later, so a client always receives the whole response.
 
 Windows differs, and was measured with R 4.4 and \code{Rscript.exe}:
 \itemize{

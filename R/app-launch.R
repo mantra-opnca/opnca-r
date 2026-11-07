@@ -297,7 +297,9 @@
 #' returns `0` (so `Rscript` exits with status 0), on SIGINT or SIGTERM. When
 #' `shutdown_token` is given, `POST <url>api/v1/shutdown` with the header
 #' `X-Opnca-Shutdown-Token: <token>` also stops it in an orderly way, and it
-#' is the stop to use on Windows.
+#' is the stop to use on Windows. The route answers `202` with
+#' `{"ok": true, "data": {"stopping": true}}` first and stops the server a
+#' fraction of a second later, so a client always receives the whole response.
 #'
 #' Windows differs, and was measured with R 4.4 and `Rscript.exe`:
 #' * `Rscript.exe` is only a launcher. The R process that holds the port is
@@ -561,7 +563,7 @@ opnca_serve <- function(data_path,
     }
   })
   api <- plumber2::api_on(api, "cycle-end", function(...) {
-    if (isTRUE(control$stop_requested) || isTRUE(.opnca_serve_sigterm("pending"))) {
+    if (.opnca_serve_should_stop(control, Sys.time()) || isTRUE(.opnca_serve_sigterm("pending"))) {
       plumber2::api_stop(api)
     }
   })
@@ -586,6 +588,28 @@ opnca_serve <- function(data_path,
   rust_serve_sigterm(action)
 }
 
+# How long the server keeps running after the shutdown route has answered. The
+# response is written by httpuv during the next service() pass; stopping at the
+# end of the cycle that ran the handler closed the socket first and a client
+# could get the status line and then a closed connection (opnca-r#47). Every
+# cycle between the request and the stop runs service() again, so the response
+# is on the wire before the socket closes.
+.opnca_serve_stop_grace <- 0.3
+
+# Whether the cycle that just ended should stop the server: the shutdown route
+# asked for it and the grace period has passed. SIGTERM is checked separately
+# and has no response to deliver.
+.opnca_serve_should_stop <- function(control, now) {
+  if (!isTRUE(control$stop_requested)) {
+    return(FALSE)
+  }
+  at <- control$stop_requested_at
+  if (is.null(at)) {
+    return(TRUE)
+  }
+  as.numeric(difftime(now, at, units = "secs")) >= .opnca_serve_stop_grace
+}
+
 # POST api/v1/shutdown, registered only when a token was given at launch.
 .opnca_route_shutdown <- function(request, response, port, config) {
   .opnca_route_validate_host(request, port)
@@ -594,6 +618,8 @@ opnca_serve <- function(data_path,
     response$status <- 403L
     return(.opnca_error_envelope("FORBIDDEN", "Missing or wrong shutdown token."))
   }
+  # The server stops a moment later, after this response has been sent.
+  config$control$stop_requested_at <- Sys.time()
   config$control$stop_requested <- TRUE
   response$status <- 202L
   .opnca_ok_envelope(list(stopping = TRUE))
