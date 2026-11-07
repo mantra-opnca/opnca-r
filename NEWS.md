@@ -1,4 +1,4 @@
-# opnca (development version)
+# opnca 0.2.8
 
 ## Complete shutdown response (#47)
 
