@@ -97,7 +97,7 @@
   profile_group <- if (length(groups) == 0L) {
     rep("(all profiles)", length(profile_id))
   } else {
-    do.call(paste, c(lapply(groups, function(col) label(data[[col]][first])), sep = " × "))
+    do.call(paste, c(lapply(groups, function(col) label(data[[col]][first])), sep = " \u00d7 "))
   }
   time <- if (identical(time_basis, "nominal")) tensors$nominal_time else tensors$actual_time
   rows <- which(masks$usable & !is.na(tensors$concentration) & !is.na(time), arr.ind = TRUE)
