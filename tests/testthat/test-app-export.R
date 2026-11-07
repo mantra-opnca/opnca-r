@@ -457,28 +457,81 @@ test_that("the meta config tells the page whether a saved run may be replaced (#
   expect_true(.opnca_app_public_config(list())$allow_overwrite)
 })
 
-test_that("the generated opnca() call states only what differs from the defaults", {
-  call <- .opnca_app_render_call(list(
-    id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "", route = "ROUTE",
-    metrics = list("cmax"), engine = "tensor", blq_method = "conventional", tau = "",
-    terminal = list(min_points = 3L, adjusted_r2_tolerance = 1e-4, exclude_tmax = FALSE,
-                    require_positive_lambda = TRUE, compatibility = "pknca")
-  ))
-  expect_identical(call, c(
-    "fit <- opnca(", "  df,", '  id = "USUBJID",', '  time = "ACTUAL_TIME",', '  concentration = "CONC",',
-    '  route = "ROUTE",', '  metrics = c("cmax")', ")"
-  ))
-  full <- paste(.opnca_app_render_call(list(
-    id = "A", time = "T", concentration = "C", route = "R", lloq = "LLOQ", blq = "BLQ", tau = "12",
-    metrics = list("cmax"), engine = "reference", blq_method = "censored_lognormal",
-    blq_terminal = "zero", terminal = list(min_points = 4L, exclude_tmax = TRUE, min_adjusted_r2 = 0.9)
-  )), collapse = "\n")
-  for (part in c('lloq = "LLOQ"', 'blq = "BLQ"', "tau = 12", 'blq_predose = "zero"', 'blq_terminal = "zero"',
-                 'engine = "reference"', 'model = blq_model("censored_lognormal")',
-                 "terminal = terminal_rules(min_points = 4L, exclude_tmax = TRUE, min_adjusted_r2 = 0.9)")) {
-    expect_true(grepl(part, full, fixed = TRUE), info = part)
+# Every opnca() argument that is neither the data nor a column role: what a run
+# "used", and what a methods section is written from (opnca-r#46).
+setting_names <- function() setdiff(names(formals(opnca)), c(
+  "data", "id", "time", "nominal_time", "concentration", "dose", "route", "infusion_duration",
+  "lloq", "blq", "missing", "excluded", "group_by"
+))
+
+test_that("analysis-record.json lists every option opnca() used, defaults included (#46)", {
+  s <- run_session()
+  expect_true(.opnca_route_export_save(req(), resp(), save_body(s$calc$config_id), 4242L, s$env)$ok)
+  rec <- jsonlite::fromJSON(file.path(s$run, "analysis-record.json"), simplifyVector = FALSE)
+  eff <- rec$effective_settings
+  expect_false(is.null(eff))
+  # none of opnca()'s arguments is missing, so a new one fails here until it is recorded
+  expect_identical(setdiff(setting_names(), names(eff)), character())
+  expect_false("data" %in% names(eff))
+  # the ones the issue found missing, at the values the run actually used
+  expect_identical(eff$integration, "linear-up-log-down")
+  expect_identical(eff$missingness, "exclude-and-bridge")
+  expect_identical(eff$iv_bolus_c0, "back-extrapolate")
+  expect_identical(eff$aumc_linear_rule, "trapezoid-on-moment")
+  expect_identical(eff$exposure_engine, "fused")
+  expect_identical(eff$reference_terminal, "rolling")
+  expect_identical(eff$imputation$method, "none")
+  expect_identical(eff$model$method, "conventional")
+  expect_identical(eff$terminal$min_points, 3L)
+  expect_identical(eff$terminal$compatibility, "pknca")
+  expect_identical(eff$blq_predose, "zero")
+  # and it agrees with what the fit itself recorded
+  held <- s$env$last_result$fit$call_args
+  expect_identical(eff$metrics, as.list(held$metrics))
+  # the short form is still there
+  expect_identical(rec$settings$engine, "tensor")
+})
+
+test_that("analysis.R passes every option explicitly, and re-running that call gives the same arguments (#46)", {
+  s <- run_session()
+  expect_true(.opnca_route_export_save(req(), resp(), save_body(s$calc$config_id), 4242L, s$env)$ok)
+  script <- readLines(file.path(s$run, "analysis.R"))
+  text <- paste(script, collapse = "\n")
+  for (name in setting_names()) {
+    expect_true(grepl(paste0("\n  ", name, " = "), text, fixed = TRUE), info = name)
   }
-  expect_true(grepl('tau = "TAU"', paste(.opnca_app_render_call(list(tau_column = "TAU", metrics = list("cmax"))), collapse = ""), fixed = TRUE))
+  for (part in c('integration = "linear-up-log-down"', 'missingness = "exclude-and-bridge"',
+                 'iv_bolus_c0 = "back-extrapolate"', 'aumc_linear_rule = "trapezoid-on-moment"',
+                 'imputation = imputation_model(method = "none"', 'terminal = terminal_rules(min_points = 3L',
+                 'compatibility = "pknca")', "chunk_size = NULL")) {
+    expect_true(grepl(part, text, fixed = TRUE), info = part)
+  }
+  # run the script as saved, up to and including the opnca() call: the call as written
+  # must rebuild the very arguments the run used
+  start <- grep("^fit <- opnca\\(", script)
+  stop_at <- start - 1L + which(script[start:length(script)] == ")")[1]
+  rerun <- new.env()
+  withr::with_dir(s$run, eval(parse(text = script[seq_len(stop_at)]), envir = rerun))
+  used <- s$env$last_result$fit$call_args
+  again <- rerun$fit$call_args
+  for (name in setdiff(names(used), "data")) {
+    expect_identical(again[[name]], used[[name]], info = name)
+  }
+})
+
+test_that("the effective call renders values exactly: integers, doubles, NULL, vectors", {
+  expect_identical(.opnca_app_r_value(3L), "3L")
+  expect_identical(.opnca_app_r_value(0.0001), "1e-04")
+  expect_identical(.opnca_app_r_value(512), "512")
+  expect_identical(.opnca_app_r_value(20260824), "20260824")
+  expect_identical(.opnca_app_r_value(NULL), "NULL")
+  expect_identical(.opnca_app_r_value(FALSE), "FALSE")
+  expect_identical(.opnca_app_r_value(c("a", "b")), 'c("a", "b")')
+  expect_identical(.opnca_app_r_value('a"b'), '"a\\"b"')
+  expect_identical(
+    .opnca_app_r_constructor("terminal_rules", list(min_points = 4L, min_adjusted_r2 = NULL, exclude_tmax = TRUE)),
+    "terminal_rules(min_points = 4L, min_adjusted_r2 = NULL, exclude_tmax = TRUE)"
+  )
 })
 
 # --- Grouping views (opnca-r#37) ---------------------------------------------

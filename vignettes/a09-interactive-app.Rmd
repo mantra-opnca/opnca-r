@@ -299,10 +299,17 @@ figures, which exist only there. One save writes:
 
 - `analysis.R`, which reads the input by its relative path, recreates any
   exclusions made in the app, repeats the `opnca()` call and writes the tables
-  to `replay/`;
+  to `replay/`. The call states every option the run used, including the ones
+  left at `opnca()`'s defaults (the integration rule, the missingness policy,
+  `iv_bolus_c0`, `aumc_linear_rule`, the imputation and BLQ models, the
+  terminal-phase rules in full), so a later change to a default of `opnca()`
+  cannot change what the script does;
 - `analysis-record.json`: the settings, every mapped role and BLQ rule, the
   exclusions, the input's SHA-256 and relative path, the launch context, the
-  package and R versions and the time of the save;
+  package and R versions and the time of the save. Its `effective_settings`
+  block holds every argument `opnca()` was called with, defaults included and
+  choices resolved, as the fit recorded them, so a methods section can be
+  written from the record alone;
 - `results/opnca-parameters-wide.csv`, `results/opnca-parameters-long.csv`,
   `results/opnca-summary.csv` and `results/figures/`;
 - `artifacts.json`, listing every file with its media type, size and SHA-256;

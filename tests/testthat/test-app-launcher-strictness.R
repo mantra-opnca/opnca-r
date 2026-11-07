@@ -112,7 +112,7 @@ test_that("a preset blq_method satisfies the requirement and the saved record an
   expect_identical(rec$settings$blq_method, "conventional")
   script <- paste(readLines(file.path(s$run, "analysis.R")), collapse = "\n")
   # stated even though it is the default: nothing is left to a default
-  expect_match(script, 'model = blq_model("conventional")', fixed = TRUE)
+  expect_match(script, 'model = blq_model(method = "conventional"', fixed = TRUE)
 })
 
 # ---- outlier screening (item 7) ---------------------------------------------

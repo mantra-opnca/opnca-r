@@ -106,13 +106,6 @@ test_that("preset rules run, the record holds them and the saved script states a
   expect_match(script, 'blq_terminal = "lloq-over-sqrt2"', fixed = TRUE)
 })
 
-test_that("without the requirement the call states the rules only when BLQ data are mapped", {
-  config <- c(body_without_rules, all_rules)
-  expect_false(any(grepl("blq_predose", .opnca_app_render_call(config))))
-  expect_true(any(grepl("blq_predose", .opnca_app_render_call(config, require_rules = TRUE))))
-  expect_true(any(grepl("blq_predose", .opnca_app_render_call(c(config, list(blq = "BLQ"))))))
-})
-
 test_that("blq_method is a preset key: validated, in the meta, in the calculation and the record", {
   expect_error(blq_session(mapping = list(blq_method = "tobit")), "blq_method.*conventional.*censored_lognormal")
   expect_error(blq_session(mapping = list(blq_method = "censored")), "blq_method")
@@ -150,7 +143,8 @@ test_that("blq_method is a preset key: validated, in the meta, in the calculatio
   rec <- jsonlite::fromJSON(file.path(s$run, "analysis-record.json"))
   expect_identical(rec$settings$blq_method, "censored_lognormal")
   expect_match(paste(readLines(file.path(s$run, "analysis.R")), collapse = "\n"),
-               'model = blq_model("censored_lognormal")', fixed = TRUE)
+               'model = blq_model(method = "censored_lognormal"', fixed = TRUE)
+  expect_identical(rec$effective_settings$model$method, "censored_lognormal")
 })
 
 # ---- BLQ and missing flag columns -------------------------------------------
