@@ -442,6 +442,7 @@ jobs:
 
   verify-vendored-offline:
     needs: prepare
+    if: needs.prepare.outputs.build == 'true'
     name: verify vendored install (offline)
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
@@ -481,6 +482,7 @@ jobs:
   # in unnoticed (opnca-r#43).
   verify-msrv:
     needs: prepare
+    if: needs.prepare.outputs.build == 'true'
     name: build on the minimum Rust (1.87.0)
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
@@ -535,6 +537,7 @@ jobs:
   # the working tree (R-CMD-check.yaml does that) (opnca-r#43).
   check-vendored:
     needs: prepare
+    if: needs.prepare.outputs.build == 'true'
     name: R CMD check of the vendored tarball
     runs-on: blacksmith-4vcpu-ubuntu-2404
     env:

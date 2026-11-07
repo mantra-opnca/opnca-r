@@ -1,5 +1,9 @@
 # opnca (development version)
 
+## Release workflow skips its verify jobs when nothing is built
+
+* Fix: a push to `main` whose `VERSION` is not ahead of the latest published tag builds and publishes nothing (the guard says to bump `VERSION`), but the three verify jobs that download the `source-packages` artifact (the offline vendored install, the build on the minimum Rust, and `R CMD check` of the vendored tarball) ran anyway and failed with "Artifact not found for name: source-packages", so the run was red although nothing was wrong. They now carry the same `build == 'true'` condition as the binary jobs, and a run that builds nothing ends green.
+
 ## Mean concentration-time figure in saved runs (#50)
 
 * A save writes `results/figures/mean-linear.<fmt>` and `mean-log.<fmt>`, and the table behind them, `results/opnca-mean-profiles.csv` (grouping view, group, time, `n`, `n_blq_substituted`, `n_stat`, mean, spread, lower, upper). Both are listed in `artifacts.json`, and `analysis-record.json` gains a `mean_profiles` block: the time basis and column, the statistic, the error measure and how its bounds are defined, the grouping view, the BLQ rules applied (with how many values were substituted) and the file. The record's `figures` lists the images. `analysis.R` carries the function that built the table, recomputes it into `replay/opnca-mean-profiles.csv` and the replay matches the saved file to 1e-10. A save without mean figures is unchanged.
