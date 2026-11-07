@@ -1,5 +1,5 @@
 // Results view: the analysis output as a per-subject parameter table, summary
-// statistics, profile plots (overlay, mean +/- SD, small-multiples grid) and
+// statistics, profile plots (overlay, mean, small-multiples grid) and
 // boxplots, all built client-side from the long-format rows opnca() returned
 // (one row per profile x metric) plus the raw concentration-time points. Every
 // grouped display (parameter table, summary, plots, boxplots) follows ONE selected
@@ -9,7 +9,7 @@
 (function () {
   var GL = window.opncaGroupingLib;
   var theme = window.opncaPlotTheme;
-  var stats = window.opncaStats;
+  var F = window.opncaFigures;
   var els = {
     empty: document.getElementById("rs-empty"),
     body: document.getElementById("rs-body"),
@@ -24,6 +24,7 @@
     paramsNote: document.getElementById("rs-params-note"),
     summary: document.getElementById("rs-summary"),
     plotButtons: Array.prototype.slice.call(document.querySelectorAll("#rs-pane-profiles [data-plot]")),
+    meanControls: document.getElementById("rs-mean-controls"),
     log: document.getElementById("rs-log"),
     pager: document.getElementById("rs-grid-pager"),
     pagerLabel: document.getElementById("rs-grid-page"),
@@ -413,7 +414,7 @@
         hovertemplate: id + "<br>t=%{x}, C=%{y}<extra></extra>"
       };
     });
-    theme.draw(els.profileChart, traces, legendTitled(theme.layout({ yaxis: { type: yType() } })));
+    theme.draw(els.profileChart, traces, legendTitled(theme.layout({ yaxis: { type: yType() } })), { figure: "results-overlay" });
     els.profileNote.textContent = exclusionNote();
   }
 
@@ -422,35 +423,39 @@
     return n > 0 ? n + " excluded observation" + (n === 1 ? " is" : "s are") + " left out of these plots (manage them on the Profiles view)." : "";
   }
 
-  function drawMean() {
-    var buckets = {};
-    state.profiles.forEach(function (id) {
-      var s = state.raw[id];
-      if (!s) { return; }
-      var g = groupOfProfile(id);
-      buckets[g] = buckets[g] || {};
-      s.t.forEach(function (t, i) {
-        if (s.x[i]) { return; }
-        var key = Number(t).toPrecision(6);
-        (buckets[g][key] = buckets[g][key] || { t: t, c: [] }).c.push(s.c[i]);
-      });
-    });
-    var traces = state.groups.filter(function (g) { return buckets[g]; }).map(function (g) {
-      var pts = Object.keys(buckets[g]).map(function (k) { return buckets[g][k]; })
-        .sort(function (a, b) { return a.t - b.t; })
-        .map(function (p) { var xs = stats.finite(p.c); return { t: p.t, n: xs.length, mean: xs.length ? stats.mean(xs) : null, sd: stats.sd(xs) }; })
-        .filter(function (p) { return p.mean !== null; });
-      return {
-        x: pts.map(function (p) { return p.t; }), y: pts.map(function (p) { return p.mean; }),
-        error_y: { type: "data", array: pts.map(function (p) { return p.sd === null ? 0 : p.sd; }), visible: true, color: groupColor(g), thickness: 1.2 },
-        customdata: pts.map(function (p) { return p.n; }),
-        mode: "lines+markers", type: "scatter", name: grouped() ? groupName(g) : "Mean ± SD",
-        line: { color: groupColor(g), width: 2 }, marker: { size: 7 },
-        hovertemplate: "t=%{x}<br>mean=%{y}<br>n=%{customdata}<extra></extra>"
-      };
-    });
-    theme.draw(els.profileChart, traces, legendTitled(theme.layout({ yaxis: { type: yType() } })));
-    els.profileNote.textContent = "Samples are pooled by identical time value; use nominal times for cleaner means. Bars are ±1 SD (none where only one observation exists). " + exclusionNote();
+  // The mean chart is drawn from the table R computes (opnca-r#50): the run's BLQ rules and
+  // exclusions, the time basis, statistic and error measure are R's to apply, and the same
+  // choices (shared with the Export view) make the file a saved run carries.
+  var meanSeq = 0;
+  async function drawMean() {
+    var seq = ++meanSeq;
+    var problem = F.meanProblem();
+    if (problem) {
+      theme.clear(els.profileChart);
+      els.profileNote.textContent = problem;
+      return;
+    }
+    els.profileNote.textContent = "Calculating the mean...";
+    var response;
+    try {
+      response = await F.fetchMean(state.results, state.view);
+    } catch (err) {
+      if (seq !== meanSeq) { return; }
+      theme.clear(els.profileChart);
+      els.profileNote.textContent = "Could not compute the mean: " + err.message;
+      return;
+    }
+    if (seq !== meanSeq || state.plot !== "mean" || state.pane !== "profiles") { return; }
+    var v = viewDef();
+    var spec = F.meanSpec(response, function (g) { return groupColor(grouped() ? g : "All"); }, grouped(), yType() === "log", grouped() && v ? v.label : null);
+    if (!spec) {
+      theme.clear(els.profileChart);
+      els.profileNote.textContent = "No concentrations are left to average (check the BLQ rules and the exclusions).";
+      return;
+    }
+    theme.draw(els.profileChart, spec.traces, legendTitled(theme.layout(spec.layout)), { figure: "results-mean" });
+    els.profileNote.textContent = F.meanSettingsText() + ". Concentrations follow the run's BLQ rules and exclusions; the hover text gives n. " +
+      "Bars are absent where fewer than two values exist. " + exclusionNote();
   }
 
   // Small multiples on manually laid-out axes (a fixed grid of independent
@@ -522,7 +527,7 @@
     });
     delete layout.legend;
     layout.font = { family: layout.font.family, color: c.fg, size: 11 };
-    theme.draw(els.profileChart, traces, layout);
+    theme.draw(els.profileChart, traces, layout, { figure: "results-grid" });
     els.pager.hidden = pages <= 1;
     els.pagerLabel.textContent = "Page " + (state.gridPage + 1) + " of " + pages;
     els.prev.disabled = state.gridPage === 0;
@@ -532,6 +537,7 @@
 
   function renderProfiles() {
     els.pager.hidden = true;
+    els.meanControls.hidden = state.plot !== "mean";
     var plottable = state.raw ? state.profiles.filter(function (id) { return state.raw[id]; }) : [];
     if (plottable.length === 0) {
       // No raw points for any profile of this analysis (columns unmapped, or
@@ -635,7 +641,7 @@
       ? dropped + " zero or negative value" + (dropped === 1 ? " is" : "s are") + " not shown on the log scale."
       : "";
     layout.font = { family: layout.font.family, color: c.fg, size: 12 };
-    theme.draw(els.boxChart, traces, layout);
+    theme.draw(els.boxChart, traces, layout, { figure: "results-boxplots" });
   }
 
   // ---- shell ------------------------------------------------------------
@@ -826,6 +832,11 @@
   // Through renderProfiles, which also handles "the points are not there (any more)".
   els.prev.addEventListener("click", function () { state.gridPage -= 1; renderProfiles(); });
   els.next.addEventListener("click", function () { state.gridPage += 1; renderProfiles(); });
+
+  F.meanControls(els.meanControls, "rs-mean");
+  document.addEventListener("opnca:mean-settings", function () {
+    if (state.plot === "mean" && state.pane === "profiles" && state.results) { renderProfiles(); }
+  });
 
   document.addEventListener("opnca:results", function (event) { setResults(event.detail); });
   // Exclusions, mapping or data moved: refresh the plotted points and say so.

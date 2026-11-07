@@ -311,7 +311,19 @@ figures, which exist only there. One save writes:
   choices resolved, as the fit recorded them, so a methods section can be
   written from the record alone;
 - `results/opnca-parameters-wide.csv`, `results/opnca-parameters-long.csv`,
-  `results/opnca-summary.csv` and `results/figures/`;
+  `results/opnca-summary.csv`, `results/figures/` and, unless it is switched off in
+  the Save box, `results/opnca-mean-profiles.csv`, the table behind the mean
+  concentration-time figures. The figures are the profiles on linear and log axes,
+  a boxplot of each of the first six parameters, `mean-linear` and `mean-log`, and
+  any other figure drawn in the session that is ticked in the Save box (saved as
+  `fig-<name>`). The mean table comes from R, not the browser: it summarises the
+  concentrations the run's BLQ rules and exclusions let through, per group of the
+  selected grouping view and per time, on the time basis you choose (actual time, or
+  the nominal time column when one is mapped), as the arithmetic or geometric mean
+  with an SD, an SE or no error bars. There is no default time basis: the mean
+  figures are refused until one is chosen. `analysis-record.json` states the
+  choices (`mean_profiles`: time basis, statistic, error measure, BLQ treatment and
+  the substituted-value count), and `analysis.R` recomputes the table into `replay/`;
 - `artifacts.json`, listing every file with its media type, size and SHA-256;
 - `COMPLETE`, written last.
 
@@ -331,7 +343,7 @@ the first has finished. A save is refused
 when the analysis on screen is no longer the latest one (for example after an
 exclusion), when the input file has changed since the session started, and
 when the loaded dataset is not the session's own file. Figures are limited to
-eight, each a PNG or an SVG of at most 2 MiB. Without `output_dir` the route
+32, each a PNG or an SVG of at most 2 MiB. Without `output_dir` the route
 does not exist.
 
 A launcher whose publications pin a run's file hashes can make a saved run
@@ -386,8 +398,12 @@ It is disabled while the Data view's checks report an error.
 **Results**: the output of the last run: a per-profile parameter table with
 units (a dash marks a value that could not be calculated, with the reason on
 hover), summary statistics (n, mean, SD, CV%, median, range, geometric mean
-and CV%) split by the selected grouping view, profile plots (overlay, mean +/- SD, paged
-grid) and boxplots. Group summaries are the package's `summary(fit, by = )`, one
+and CV%) split by the selected grouping view, profile plots (overlay, mean, paged
+grid) and boxplots. The mean plot is R's mean concentration-time table, with the same
+time basis, statistic and error choices as the Export view. Every chart in the app has an
+**Export figure** button beside it (PNG or SVG, dark on white, at publication size), and
+the Export view lists each figure drawn in the session, so any of them can be downloaded
+there or saved with a run. Group summaries are the package's `summary(fit, by = )`, one
 per grouping view, returned with the rows by `POST /api/v1/analysis/calculate`
 (which accepts a `grouping` declaration; see `NEWS.md`).
 

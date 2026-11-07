@@ -211,8 +211,14 @@ The **Results** view has four tabs:
 * **Summary**: n, mean, SD, CV%, median, minimum, maximum, geometric mean and
   geometric CV% for every parameter, using sample SD and computing the
   geometric statistics on strictly positive values only.
-* **Profiles**: overlay, mean ± SD, or a grid of small panels (one per
-  subject, each on its own scale, paged) with a log-scale toggle.
+* **Profiles**: overlay, mean, or a grid of small panels (one per
+  subject, each on its own scale, paged) with a log-scale toggle. The mean is
+  calculated in R from the concentrations the run's BLQ rules and exclusions let
+  through, and you choose how it is formed: the time observations are pooled on
+  (actual time, or the nominal time column when one is mapped), the statistic
+  (arithmetic or geometric mean) and the error bars (SD, SE or none). The time
+  basis has no default, so the plot asks for it before drawing anything, since the
+  choice changes the numbers.
 * **Boxplots**: one panel per parameter, with every subject's value shown
   over the box; the parameters to draw can be chosen, and a log scale is
   available.
@@ -252,7 +258,7 @@ own n), and the plots split by dose in the same way.
 
 ![The Summary tab grouped by dose: one row per parameter and dose. The top dose has n = 2 for the half-life-based parameters because two of its subjects were not sampled long enough for a terminal phase.](img/results-grouped-summary.png)
 
-![The mean ± SD plot grouped by dose.](img/results-grouped-profiles.png)
+![The mean plot grouped by dose, with the time basis, statistic and error choices above it and the Export figure button below.](img/results-grouped-profiles.png)
 
 ### When a value could not be calculated
 
@@ -282,9 +288,15 @@ The **Export** view provides a finished run as files:
   is named after it (`opnca-summary-by-<view>-<date>.csv`). Figures follow the
   selected view too. Missing values are left
   blank, and text that a spreadsheet would read as a formula is neutralised.
-* Figure: the concentration-time profiles (linear or log) or a boxplot of
-  one parameter, redrawn at a fixed size as PNG or SVG. Excluded observations
-  are left out, and files are always dark-on-white whatever theme the app is in.
+* Figure: the concentration-time profiles (linear or log), the mean
+  concentration-time figure (with the same time basis, statistic and error
+  choices as on Results), a boxplot of one parameter, or any other figure drawn
+  in the session, redrawn at a fixed size as PNG or SVG. A figure that has not been
+  drawn yet is listed as such and cannot be chosen until its view has been opened.
+  Excluded observations are left out, and files are always dark-on-white whatever
+  theme the app is in. Every chart in the app also has an Export figure button
+  beside it, which downloads that chart as it is drawn, with the same grouping,
+  axis and selection.
 * Analysis record: a JSON file describing the run, including the column mapping
   (with the grouping views, the columns they use, the default and selected views
   and the number of groups), engine and BLQ method, the parameters, the terminal-phase rules (or null when
@@ -293,6 +305,13 @@ The **Export** view provides a finished run as files:
   user's copy of the data, recreates the exclusions, repeats the `opnca()` call
   and writes the wide table. If the data or exclusions change after the run, the
   view warns that the export is out of date.
+* Saved run: when the session was started with a run folder, the Save box writes
+  the whole run at once. Besides the tables and the record, it holds the mean
+  concentration-time figures (linear and log) with the table behind them,
+  `results/opnca-mean-profiles.csv`, which `analysis.R` recomputes, and any other
+  drawn figure ticked in the box. The record states the time basis, statistic,
+  error measure and BLQ treatment of the mean, so the figure can be described
+  without guessing.
 
 ![Once Morphometry or FIM has been run, their tables can be downloaded from the same view.](img/export-advanced.png)
 

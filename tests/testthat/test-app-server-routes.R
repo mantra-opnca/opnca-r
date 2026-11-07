@@ -650,3 +650,69 @@ test_that("each load moves load_id, and a payload carries the source", {
   fingerprint <- .opnca_route_dataset_fingerprint(fake_request(headers = valid_host()), response, PORT, env)
   expect_identical(fingerprint$data$load_id, second$data$load_id)
 })
+
+test_that("the first in-app exclusion is added to the mapped excluded column, never replacing it (opnca-r#49)", {
+  env <- profile_env()
+  env$data <- rbind(env$data, data.frame(
+    USUBJID = c("S2", "S2"), ACTUAL_TIME = c(0, 1), CONC = c(0, 6), DOSE = c(100, 100), ROUTE = c("oral", "oral"),
+    stringsAsFactors = FALSE
+  ))
+  env$data$PRE <- c(TRUE, FALSE, NA, FALSE)
+  exclude <- function(body) {
+    .opnca_route_dataset_exclude(fake_request(headers = valid_host()), fake_response(), body, PORT, env)
+  }
+
+  r1 <- exclude(list(id = "USUBJID", time = "ACTUAL_TIME", point_ids = "S2", point_times = 1,
+                     excluded = "PRE", source = "manual"))
+  expect_true(r1$ok)
+  # NA counts as not excluded; the preset row keeps its source, the in-app one has its own.
+  expect_identical(env$data$OPNCA_EXCLUDED, c(TRUE, FALSE, FALSE, TRUE))
+  expect_identical(env$data$OPNCA_EXCLUDED_BY, c("mapping", "", "", "manual"))
+  expect_identical(r1$data$by_source, list(manual = 1L, mapping = 1L))
+  expect_identical(.opnca_app_exclusion_seed_column(env), "PRE")
+
+  # Restoring never undoes a preset exclusion, and the response says so.
+  r2 <- exclude(list(id = "USUBJID", time = "ACTUAL_TIME", point_ids = c("S1", "S2"), point_times = c(0, 1),
+                     value = FALSE, source = "manual"))
+  expect_identical(r2$data$not_restorable, 1L)
+  expect_identical(env$data$OPNCA_EXCLUDED, c(TRUE, FALSE, FALSE, FALSE))
+  r3 <- exclude(list(id = "USUBJID", profiles = list("S1"), value = FALSE))
+  expect_identical(r3$data$not_restorable, 1L)
+  expect_true(env$data$OPNCA_EXCLUDED[1])
+  # Excluding a preset row again must not turn it into a restorable manual one.
+  exclude(list(id = "USUBJID", time = "ACTUAL_TIME", point_ids = "S1", point_times = 0, source = "manual"))
+  expect_identical(env$data$OPNCA_EXCLUDED_BY[1], "mapping")
+
+  listing <- .opnca_route_dataset_exclusions(
+    fake_request(headers = valid_host(), query = list(id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC")),
+    fake_response(), PORT, env
+  )
+  expect_identical(listing$data$mapped_column, "PRE")
+  expect_identical(listing$data$rows$source, "mapping")
+
+  # Restore all drops the app's columns; the preset column is the mapping again.
+  exclude(list(clear = TRUE))
+  expect_false("OPNCA_EXCLUDED" %in% names(env$data))
+  expect_null(.opnca_app_exclusion_seed_column(env))
+  expect_identical(env$data$PRE, c(TRUE, FALSE, NA, FALSE))
+})
+
+test_that("a named excluded column that is not in the data is a 400, and no column behaves as before (opnca-r#49)", {
+  env <- profile_env()
+  res <- fake_response()
+  bad <- .opnca_route_dataset_exclude(
+    fake_request(headers = valid_host()), res,
+    list(id = "USUBJID", time = "ACTUAL_TIME", point_ids = "S1", point_times = 1, excluded = "NOPE"), PORT, env
+  )
+  expect_false(bad$ok)
+  expect_identical(res$status, 400L)
+  expect_false("OPNCA_EXCLUDED" %in% names(env$data))
+
+  ok <- .opnca_route_dataset_exclude(
+    fake_request(headers = valid_host()), fake_response(),
+    list(id = "USUBJID", time = "ACTUAL_TIME", point_ids = "S1", point_times = 1), PORT, env
+  )
+  expect_true(ok$ok)
+  expect_identical(ok$data$not_restorable, 0L)
+  expect_null(.opnca_app_exclusion_seed_column(env))
+})

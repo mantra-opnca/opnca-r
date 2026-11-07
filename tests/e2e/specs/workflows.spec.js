@@ -713,6 +713,9 @@ test("results: the Dose view splits the table, statistics and plots, and None re
   await expect(page.locator("#rs-profile-chart .legend .traces")).toHaveCount(3);
   await healthy(page, monitor, "grouped overlay");
   await page.locator('[data-plot="mean"]').click();
+  // The mean is R's, and R is told the time basis (opnca-r#50): nothing is drawn until it is chosen.
+  await expect(page.locator("#rs-profile-note")).toContainText("Choose the time");
+  await page.locator("#rs-mean-time-basis").selectOption("actual");
   await expect(page.locator("#rs-profile-chart .legend .traces")).toHaveCount(3);
   await healthy(page, monitor, "grouped mean plot");
   await page.locator("#rs-tab-boxplots").click();
@@ -1380,6 +1383,7 @@ test("grouping views: extra columns, Dose and Route stay independent and combina
   await page.locator("#rs-group").selectOption("col:COHORT");
   await page.locator("#rs-tab-profiles").click();
   await page.locator('[data-plot="mean"]').click();
+  await page.locator("#rs-mean-time-basis").selectOption("actual");
   await expect(page.locator("#rs-profile-chart .legend .traces")).toHaveCount(2);
   await page.locator("#rs-tab-boxplots").click();
   await healthy(page, monitor, "grouped boxplots");

@@ -356,7 +356,7 @@
       yaxis2: { title: "Mean delta-GIC", overlaying: "y", side: "right", showgrid: false },
       margin: { t: 50, r: 70, b: 170, l: 64 },
       legend: { orientation: "h", x: 0, y: 1.14 }
-    }));
+    }), { figure: "fim-cohort" });
   }
 
   // Fitted curve and parameters of a structure other than the winner: from the
@@ -437,7 +437,7 @@
     theme.draw(chartDiv, traces, theme.layout({
       xaxis: { title: "Time" }, yaxis: logScale.axis(),
       legend: { orientation: "h", y: -0.3 }, margin: { t: 24, r: 16, b: 90, l: 64 }
-    }));
+    }), { figure: "fim-profile" });
     var top = (result.ranked_candidates || [])[0];
     chartNote.textContent = "The solid line is the engine's top structure" +
       (result.recommended_structure ? " (" + result.recommended_structure + ")" : "") +
@@ -546,7 +546,7 @@
                 title: { text: "Subjects whose best structure is...", font: { size: 13 } },
                 xaxis: { title: "Subjects", dtick: 1 }, yaxis: { title: { text: "" }, autorange: "reversed", automargin: true },
                 margin: { t: 40, r: 16, b: 50, l: 16 }, showlegend: false, height: Math.max(200, 60 + names.length * 38)
-              }));
+              }), { figure: "fim-winners" });
             }
             tableTab(result.subject_winners, "No subjects.")(body);
           }

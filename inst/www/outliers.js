@@ -200,7 +200,7 @@
     theme.draw(chartDiv, traces, theme.layout({
       xaxis: { title: "Time" }, yaxis: logScale.axis(),
       legend: { orientation: "h", y: -0.25 }, margin: { t: 24, r: 16, b: 90, l: 64 }
-    })).then(function () {
+    }), { figure: "outliers-review" }).then(function () {
       if (!review.clickBound && chartDiv.on) {
         review.clickBound = true;
         chartDiv.on("plotly_click", function (event) {
@@ -332,7 +332,7 @@
       ownSchemaChange = true;
       for (var i = 0; i < calls.length; i++) {
         await window.opncaApi.postJson("/api/v1/dataset/exclude", {
-          id: lastResult.idColumn, time: lastResult.timeColumn,
+          id: lastResult.idColumn, time: lastResult.timeColumn, excluded: mappedExcluded(),
           point_ids: calls[i].points.map(function (p) { return p.id; }),
           point_times: calls[i].points.map(function (p) { return p.time; }),
           value: calls[i].value, source: calls[i].source
@@ -692,11 +692,18 @@
     }
   });
 
+  // The column the session maps to `excluded`, so the server adds the first in-app
+  // exclusion to it instead of replacing it (opnca-r#49). Undefined when unmapped.
+  function mappedExcluded() {
+    var m = window.opncaMapping ? window.opncaMapping() : {};
+    return m.excluded || undefined;
+  }
+
   async function applyExclusions(payload, button) {
     try {
       window.opncaSetBusy(button, true);
       window.opncaSetStatus("Applying exclusions...");
-      var response = await window.opncaApi.postJson("/api/v1/dataset/exclude", payload);
+      var response = await window.opncaApi.postJson("/api/v1/dataset/exclude", Object.assign({ excluded: mappedExcluded() }, payload));
       // The synthetic column may be new (or newly created) - refresh the
       // shared schema so every tab's "Excluded" column selector, which
       // already auto-guesses this exact column name, actually offers it.

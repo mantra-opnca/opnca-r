@@ -539,6 +539,10 @@
     state.exclusions = data;
   }
 
+  // The source of rows the mapped `excluded` column flagged before the session
+  // (opnca-r#49): the app never restores these.
+  var MAPPING_SOURCE = "mapping";
+
   function sourceText(by) {
     var parts = Object.keys(by || {}).map(function (k) { return by[k] + " " + k; });
     return parts.join(", ");
@@ -550,7 +554,9 @@
   function exclusionCode(givenMapping, givenExclusions) {
     var m = givenMapping || mapping();
     var exclusions = givenExclusions || state.exclusions;
-    var rows = exclusions.rows;
+    // Rows the mapped `excluded` column flagged before the session are read from
+    // that column; only the app's own exclusions are listed by subject and time.
+    var rows = exclusions.rows.filter(function (r) { return r.source !== MAPPING_SOURCE; });
     var shown = rows.slice(0, 200);
     var q = function (v) { return JSON.stringify(String(v)); };
     var dn = window.opncaRCode.dataName();
@@ -565,11 +571,21 @@
     if (rows.length > shown.length) {
       lines.push("# ... " + (rows.length - shown.length) + " more exclusions are listed in the table above");
     }
-    lines.push(
-      "",
-      dn + "[[\"OPNCA_EXCLUDED\"]] <- paste(" + dn + "[[" + q(m.id) + "]], " + dn + "[[" + q(m.time) + "]]) %in%",
-      "  paste(excluded_points$id, excluded_points$time)"
-    );
+    var inApp = dn + "[[" + q(m.id) + "]], " + dn + "[[" + q(m.time) + "]]";
+    if (exclusions.mapped_column) {
+      lines.push(
+        "",
+        "# Rows the " + exclusions.mapped_column + " column excluded before the session stay excluded",
+        dn + "[[\"OPNCA_EXCLUDED\"]] <- (as.logical(" + dn + "[[" + q(exclusions.mapped_column) + "]]) %in% TRUE) |",
+        "  (paste(" + inApp + ") %in% paste(excluded_points$id, excluded_points$time))"
+      );
+    } else {
+      lines.push(
+        "",
+        dn + "[[\"OPNCA_EXCLUDED\"]] <- paste(" + inApp + ") %in%",
+        "  paste(excluded_points$id, excluded_points$time)"
+      );
+    }
     return lines.join("\n");
   }
 
@@ -606,11 +622,15 @@
       var tr = el("tr");
       [r.id, fmt(r.time, 6), fmt(r.concentration, 6), r.source].forEach(function (v) { tr.appendChild(el("td", null, v)); });
       var td = el("td");
-      var b = el("button", "ghost small-button", "Restore");
-      b.type = "button";
-      b.setAttribute("aria-label", "Restore " + r.id + " at time " + fmt(r.time, 6));
-      b.addEventListener("click", function () { mutatePoint(r.id, r.time, true); });
-      td.appendChild(b);
+      if (r.source === MAPPING_SOURCE) {
+        td.appendChild(el("span", "muted small", "set before the session"));
+      } else {
+        var b = el("button", "ghost small-button", "Restore");
+        b.type = "button";
+        b.setAttribute("aria-label", "Restore " + r.id + " at time " + fmt(r.time, 6));
+        b.addEventListener("click", function () { mutatePoint(r.id, r.time, true); });
+        td.appendChild(b);
+      }
       tr.appendChild(td);
       tbody.appendChild(tr);
     });
@@ -641,8 +661,12 @@
     state.mutating = true;
     setBusy(true);
     try {
-      await api.postJson("/api/v1/dataset/exclude", Object.assign({ id: m.id, time: m.time }, payload));
-      window.opncaSetStatus(message);
+      var sent = Object.assign({ id: m.id, time: m.time }, m.excluded ? { excluded: m.excluded } : {}, payload);
+      var res = await api.postJson("/api/v1/dataset/exclude", sent);
+      var pinned = res && res.not_restorable ? res.not_restorable : 0;
+      window.opncaSetStatus(pinned > 0
+        ? message + " " + pinned + " observation" + (pinned === 1 ? " was" : "s were") + " excluded before the session and cannot be restored here."
+        : message);
       // Adopt the exclusion column into the mapping and reload every view.
       await window.opncaRefreshSchema();
     } catch (err) {
@@ -679,7 +703,7 @@
         hovertemplate: id + "<br>t=%{x}, C=%{y}<extra></extra>"
       };
     });
-    theme.draw(els.chart, traces, theme.layout({ yaxis: { type: state.log ? "log" : "linear" }, showlegend: state.ids.length <= 12 }));
+    theme.draw(els.chart, traces, theme.layout({ yaxis: { type: state.log ? "log" : "linear" }, showlegend: state.ids.length <= 12 }), { figure: "profiles-overview" });
   }
 
   function drawProfile() {
@@ -748,7 +772,7 @@
           "<br>adj. R\u00b2 " + fmt(d.selected.adjusted_r2, 4) + " \u00b7 n = " + d.selected.n
       });
     }
-    theme.draw(els.chart, traces, theme.layout({ yaxis: { type: state.log ? "log" : "linear" }, annotations: annotations }))
+    theme.draw(els.chart, traces, theme.layout({ yaxis: { type: state.log ? "log" : "linear" }, annotations: annotations }), { figure: "profile-detail" })
       .then(bindPointClicks);
   }
 

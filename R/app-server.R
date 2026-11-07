@@ -85,6 +85,9 @@
   dataset_env$source_label <- label
   dataset_env$source <- source
   dataset_env$load_id <- (dataset_env$load_id %||% 0L) + 1L
+  # The column the in-app exclusions were seeded from belongs to the dataset it
+  # was seeded on (opnca-r#49).
+  dataset_env$exclusion_seed <- NULL
   invisible(dataset_env)
 }
 
@@ -1247,6 +1250,39 @@
 # a person reviewing the analysis can tell judgement calls from rules.
 .opnca_app_exclusion_source_column_name <- function() "OPNCA_EXCLUDED_BY"
 
+# The source of rows seeded from the mapped `excluded` column (opnca-r#49): a
+# preset or user-chosen column that flagged rows before any in-app exclusion.
+# These rows are never restored from inside the app.
+.opnca_app_exclusion_mapping_source <- function() "mapping"
+
+# The column the in-app exclusions were seeded from, or NULL: the one this
+# dataset was seeded from (see .opnca_app_set_dataset()).
+.opnca_app_exclusion_seed_column <- function(dataset_env) {
+  seed <- dataset_env$exclusion_seed
+  if (is.null(seed) || !identical(seed$load_id, dataset_env$load_id %||% 0L) ||
+    is.null(dataset_env$data[[seed$column]])) {
+    return(NULL)
+  }
+  seed$column
+}
+
+# The column to seed OPNCA_EXCLUDED from when the first in-app exclusion is made:
+# the `excluded` the request names (the Data view's resolved mapping), else the
+# launcher's preset when the dataset is the file it was launched with. NULL when
+# there is none, or when it is the app's own column.
+.opnca_app_exclusion_seed_request <- function(body, dataset_env, data) {
+  named <- body$excluded
+  if (is.character(named) && length(named) == 1L && !is.na(named) && nzchar(named)) {
+    return(named)
+  }
+  preset <- dataset_env$config$preset_mapping$excluded
+  from_file <- identical(dataset_env$source$kind, "file")
+  if (from_file && is.character(preset) && length(preset) == 1L && nzchar(preset) && !is.null(data[[preset]])) {
+    return(preset)
+  }
+  NULL
+}
+
 .opnca_app_exclusion_counts <- function(data) {
   col <- .opnca_app_exclusion_column_name()
   by_col <- .opnca_app_exclusion_source_column_name()
@@ -1280,18 +1316,20 @@
   col <- .opnca_app_exclusion_column_name()
   by_col <- .opnca_app_exclusion_source_column_name()
 
+  not_restorable <- 0L
   respond <- function(data) {
     dataset_env$data <- data
     counts <- .opnca_app_exclusion_counts(data)
     .opnca_ok_envelope(list(
       schema = .opnca_app_schema(data), excluded_count = counts$excluded_count,
-      by_source = counts$by_source, column = col
+      by_source = counts$by_source, column = col, not_restorable = not_restorable
     ))
   }
 
   if (isTRUE(body$clear)) {
     data[[col]] <- NULL
     data[[by_col]] <- NULL
+    dataset_env$exclusion_seed <- NULL
     return(respond(data))
   }
 
@@ -1317,8 +1355,26 @@
     ))
   }
 
+  # The first in-app exclusion adds to the exclusions the session started with
+  # (the mapped `excluded` column) instead of replacing them: the Data view
+  # points the `excluded` role at OPNCA_EXCLUDED from here on (opnca-r#49).
   if (is.null(data[[col]])) {
-    data[[col]] <- FALSE
+    seed_col <- .opnca_app_exclusion_seed_request(body, dataset_env, data)
+    if (!is.null(seed_col) && !identical(seed_col, col)) {
+      if (is.null(data[[seed_col]])) {
+        response$status <- 400L
+        return(.opnca_error_envelope(
+          "UNKNOWN_COLUMN",
+          paste0("Column(s) not found in the loaded dataset: ", seed_col)
+        ))
+      }
+      seeded <- as.logical(data[[seed_col]]) %in% TRUE
+      data[[col]] <- seeded
+      data[[by_col]] <- ifelse(seeded, .opnca_app_exclusion_mapping_source(), "")
+      dataset_env$exclusion_seed <- list(column = seed_col, load_id = dataset_env$load_id %||% 0L)
+    } else {
+      data[[col]] <- FALSE
+    }
   }
   data[[col]] <- as.logical(data[[col]])
   data[[col]][is.na(data[[col]])] <- FALSE
@@ -1329,10 +1385,19 @@
   data[[by_col]][is.na(data[[by_col]])] <- ""
 
   # `value = FALSE` restores (un-excludes) the given points/profiles;
-  # `source` records who excluded them.
+  # `source` records who excluded them. Rows the mapped column excluded keep
+  # that source and cannot be restored here: an in-app action never undoes an
+  # exclusion made before the session.
   value <- !identical(body$value, FALSE)
   source <- as.character(body$source %||% "rule")[1]
+  mapping_source <- .opnca_app_exclusion_mapping_source()
   mark <- function(rows) {
+    rows[is.na(rows)] <- FALSE
+    pinned <- rows & data[[col]] & data[[by_col]] == mapping_source
+    if (!value) {
+      not_restorable <<- not_restorable + sum(pinned)
+    }
+    rows <- rows & !pinned
     data[[col]][rows] <<- value
     data[[by_col]][rows] <<- if (value) source else ""
   }
@@ -1395,7 +1460,8 @@
     stringsAsFactors = FALSE
   )
   .opnca_ok_envelope(list(
-    excluded_count = counts$excluded_count, by_source = counts$by_source, rows = rows
+    excluded_count = counts$excluded_count, by_source = counts$by_source, rows = rows,
+    mapped_column = .opnca_app_exclusion_seed_column(dataset_env)
   ))
 }
 
@@ -1720,6 +1786,9 @@
     }),
     list("get", "api/v1/dataset/profiles", function(request, response) {
       .opnca_route_dataset_profiles(request, response, port, dataset_env)
+    }),
+    list("post", "api/v1/dataset/mean-profiles", function(request, response, body) {
+      .opnca_route_dataset_mean_profiles(request, response, body, port, dataset_env)
     }),
     list("get", "api/v1/dataset/exclusions", function(request, response) {
       .opnca_route_dataset_exclusions(request, response, port, dataset_env)
