@@ -1,3 +1,33 @@
+# opnca (development version)
+
+## Complete shutdown response (#47)
+
+* Fix: `POST api/v1/shutdown` could answer `202` and then close the connection with the body unread (curl exit 18). The server stopped in the same service cycle that ran the handler, before httpuv had written the response. It now stops about 0.3 s later, after at least one further cycle has sent it, so a client always receives the whole JSON body and `{"stopping": true}`. The process still exits within about a second or two. SIGINT and SIGTERM are unchanged. Measured on macOS with 40 launches each, 23 shutdowns were cut off before the change and none after; `OPNCA_SHUTDOWN_LOOPS=100` runs that count in the test suite.
+
+## macOS binaries load on every macOS that R supports (#45)
+
+* Fix: the release workflow set no `MACOSX_DEPLOYMENT_TARGET`, so the macOS binaries were built for the runner's own macOS (`libs/opnca.so` declared `minos 15.0`), and `library(opnca)` could not load them on macOS 13 or 14, which CRAN's R 4.6 supports. The macOS builds now read the minimum from R's own `libR.dylib` and build with it, so a newer R raises it without an edit to the workflow.
+* The release fails if the `opnca.so` inside a macOS asset needs a newer macOS than R does, and the verify job repeats the check on the installed library.
+* `BUILD-INFO.txt` records `macos_min` and `macos_r_min`, and each macOS entry of `manifest.json` carries `macos_min`, so a consumer can tell before installing whether a binary suits their machine. `schema_version` stays 1, since the field is additive. The manifest script refuses a macOS binary without it. The install article describes both.
+
+## Safer saves into a run folder (#46)
+
+* `opnca_serve()` saves hold an exclusive lock on the run folder (an atomic `.opnca-save.lock` directory, with no new dependency). Two sessions saving into one `output_dir` at the same moment used to both pass the "already saved?" check, and one could delete the other's staging folder or move its files between the other's renames, leaving a `COMPLETE` marker beside a mix of both saves' files. A save that finds the lock held is refused with 409 `SAVE_IN_PROGRESS` and can be tried again. A lock older than ten minutes belongs to a killed save and is taken over. With two real processes, the loser failed every time before, with the winner's `analysis.R` replaced by the loser's, and after the change exactly one saves.
+* Staging folders are named `.staging-<pid>-<random>`. A save removes its own and any older than ten minutes, and leaves another process's recent one alone, which may be a save in progress.
+* Changed: without overwrite, any existing `analysis.R`, `analysis-record.json`, `artifacts.json` or `results/` counts as occupied, where a stray `analysis.R` used to be replaced silently. A folder that holds some of them but no `COMPLETE` marker is refused with the new code 409 `INCOMPLETE_SAVE`, which names what is there and how to recover (remove those files, or choose to replace the run where that is allowed). It used to be `ALREADY_SAVED`, so a crashed save was refused for good as "already saved" although nothing had been saved. `ALREADY_SAVED` now means a `COMPLETE` marker exists.
+
+## Launcher sessions that choose nothing, continued (#46)
+
+* `opnca_serve()` gains `require_explicit_settings` (`serve.R`: `--require-explicit-settings`). It requires everything `require_blq_rules` requires and also the BLQ method: the method select starts on "choose..." unless the preset `mapping` supplies `blq_method`, Run analysis waits for it, and the calculation and the profile viewer's terminal fit answer 400 `SETTINGS_REQUIRED`, naming what is unset. The saved script and record state the method even when it is `"conventional"`. `require_blq_rules` on its own is unchanged and still lets `blq_method` default, so a launcher that presets only the three rules keeps working.
+* `opnca_serve()` gains `guess_roles` (`serve.R`: `--no-guess-roles`). With `FALSE`, no role is guessed from column names: a role the preset or the user has not chosen starts empty and is shown as "choose a column...", the LLOQ, BLQ and missing flag columns included. A required role that had no column used to show the first column of the data in its select, which the other views then read as the mapping; with guessing off it shows the empty choice.
+* Changed, for every session: a numeric BLQ or missing flag column that holds a number other than 0 or 1 is an error in the data check and in the calculation, since `as.logical(2)` is `TRUE` and a 2 would silently mean "BLQ". Logical and 0/1 columns are unchanged. `opnca()` itself still reads flags with `as.logical()`.
+* The outlier screening takes the three BLQ rules but never received them, so a session that required an explicit choice ran it on `screen_outliers()`'s defaults. It now answers 400 until the rules are chosen (the Outliers view takes them from the Analyze view and says so) and runs with the ones chosen. The Fisher information, morphometry and dose proportionality analyses have no BLQ rule or method argument, so they are not gated; `?opnca_serve` says why.
+
+## What a saved run states (#46)
+
+* `analysis-record.json` gains `effective_settings`: every argument `opnca()` was called with, defaults filled in and choices resolved, taken from the fit's own record. The integration rule, missingness policy, `iv_bolus_c0`, `aumc_linear_rule`, imputation and BLQ models and the full terminal-phase rules were in neither the record nor the script before, so a methods section could not be written from the record and a later change to a default of `opnca()` would have been invisible. `settings` is kept as the short form.
+* Changed: the saved `analysis.R` passes all of those options explicitly instead of only the ones that differ from the defaults. Re-running the call as written rebuilds the identical arguments, and the replay still reproduces the saved tables. The Analyze view's code is unchanged and still shows only what differs.
+
 # opnca 0.2.7
 
 ## Launcher security (#40)
