@@ -226,6 +226,7 @@
 .opnca_app_register_nca_export()
 .opnca_app_register_mean_export()
 .opnca_app_register_dose_proportionality_export()
+.opnca_app_register_bioequivalence_export()
 
 # ---- Figures -----------------------------------------------------------------
 
@@ -255,7 +256,9 @@
     f("dose-normalized", "Dose proportionality: dose-normalised exposure", "dose_proportionality", TRUE,
       "dose-proportionality-observations", "/dose_proportionality"),
     f("dose-elasticity", "Dose proportionality: local elasticity", "dose_proportionality", FALSE,
-      "dose-proportionality-elasticity-segments", "/dose_proportionality")
+      "dose-proportionality-elasticity-segments", "/dose_proportionality"),
+    f("be-forest", "Bioequivalence: ratio and interval against the limits", "bioequivalence", FALSE,
+      "bioequivalence-summary", "/bioequivalence")
   )
 }
 

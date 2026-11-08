@@ -41,7 +41,7 @@ function makeRng(seed) {
   return rng;
 }
 
-const VIEWS = ["data", "profiles", "codegen", "results", "export", "morphometry", "fim", "outliers", "dose-proportionality"];
+const VIEWS = ["data", "profiles", "codegen", "results", "export", "morphometry", "fim", "outliers", "dose-proportionality", "bioequivalence"];
 const VIEWPORTS = [[1280, 900], [1024, 768], [768, 1024], [390, 800]];
 const RULE_VALUES = {
   min_points: ["2", "3", "4", "5", "8", "20", "99", ""],

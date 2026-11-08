@@ -29,6 +29,7 @@
         <button type="button" class="tab-button" data-tab="fim" aria-selected="false"><span class="step" aria-hidden="true">&middot;</span>FIM</button>
         <p class="rail-heading">Statistical analyses</p>
         <button type="button" class="tab-button" data-tab="dose-proportionality" aria-selected="false"><span class="step" aria-hidden="true">&middot;</span>Dose proportionality</button>
+        <button type="button" class="tab-button" data-tab="bioequivalence" aria-selected="false"><span class="step" aria-hidden="true">&middot;</span>Bioequivalence</button>
       </nav>
       <div class="rail-foot">
         <button type="button" id="theme-toggle" class="ghost" aria-label="Switch color theme">Theme: auto</button>
@@ -1072,6 +1073,172 @@
     </div>
   </section>
 
+  <section id="panel-bioequivalence" class="tab-panel" hidden>
+    <h2 tabindex="-1">Bioequivalence</h2>
+    <p class="lede">Compares a test with a reference treatment from a crossover or parallel study: the geometric mean ratio of AUClast and Cmax, its confidence interval against the limits, and the optional joint, bootstrap and sensitivity analyses. The exposure of each profile comes from the same path as the NCA results, under the same BLQ and missing-data rules.</p>
+    <form id="be-form" class="column-form tool-form" novalidate>
+      <div class="form-error-summary" data-error-summary role="alert" hidden></div>
+      <div class="card runbar">
+        <button type="submit" id="be-run">Assess bioequivalence</button>
+        <p class="muted small">Calls <code>opnca_bioequivalence()</code> once on the loaded table. It decides nothing itself: the decisions, intervals and tables shown are what that call returns.</p>
+        <p id="be-blq-note" class="muted small" role="status" hidden></p>
+        <p id="be-exclusions" class="exclusion-note" aria-live="polite"></p>
+      </div>
+    <details class="tool-settings" open>
+      <summary>Columns <span class="muted small">- one row per sample, with the period and treatment of its profile</span></summary>
+      <fieldset>
+        <legend>Concentration-time table</legend>
+        <label>Subject ID <select name="id" data-role="id"></select></label>
+        <label>Time <select name="time" data-role="time"></select></label>
+        <label>Concentration <select name="concentration" data-role="concentration"></select></label>
+        <label>Dose <select name="dose" data-role="dose"></select></label>
+        <label title="Administration route of each profile. Accepted values (case-insensitive): iv-bolus, iv, bolus; iv-infusion, infusion; extravascular, ev, po, oral.">Route (required) <select name="route" data-role="route"><option value="">(choose the route column)</option></select></label>
+        <label>LLOQ <select name="lloq" data-role="lloq"><option value="">(none)</option></select></label>
+        <label>BLQ <select name="blq" data-role="blq"><option value="">(none)</option></select></label>
+        <label>Missing <select name="missing" data-role="missing"><option value="">(none)</option></select></label>
+        <label>Excluded <select name="excluded" data-role="excluded"><option value="">(none)</option></select></label>
+      </fieldset>
+      <fieldset>
+        <legend>Study design columns</legend>
+        <label>Period <select name="period" required aria-describedby="be-help-columns"><option value="">(choose the column)</option></select></label>
+        <label>Treatment <select name="treatment" required aria-describedby="be-help-columns"><option value="">(choose the column)</option></select></label>
+        <label>Sequence (optional) <select name="sequence" aria-describedby="be-help-columns"><option value="">(infer from the treatments)</option></select></label>
+        <label>Subject (optional) <select name="subject" aria-describedby="be-help-columns"><option value="">(use the subject ID)</option></select></label>
+        <p class="field-help" id="be-help-columns">The treatment codes R and T (REFERENCE and TEST are read the same way) are what the built-in designs compare. Choose a subject column only when the ID above combines the subject and the period. A sequence column is optional: without it each subject's sequence is the order of the treatments across periods.</p>
+      </fieldset>
+    </details>
+    <details class="tool-settings" open>
+      <summary>Design <span class="muted small">- read from the data, then chosen or built here</span></summary>
+      <div id="be-layout" class="be-layout" aria-live="polite"></div>
+      <fieldset>
+        <legend>Study design</legend>
+        <label>Design
+          <select name="design" aria-describedby="be-help-design">
+            <option value="2x2">2x2 crossover</option>
+            <option value="2x4">2x4 replicate crossover</option>
+            <option value="parallel">Parallel groups</option>
+            <option value="williams">Williams 4x4</option>
+            <option value="custom">Custom design (built from the data)</option>
+          </select>
+        </label>
+        <p class="field-help" id="be-help-design">A built-in design compares treatment T with R. A custom design lists the treatments and the sequences of treatments each subject followed; it is analysed with a general crossover model, and the joint test, the bootstrap and the sensitivity analysis are not available for it.</p>
+      </fieldset>
+      <fieldset class="cond-field be-wide" id="be-custom" data-active-when="design" data-active-values="custom" data-inactive-note="Choose Custom design above to build a design from the data.">
+        <legend>Custom design</legend>
+        <p class="field-help" id="be-help-custom">The draft below lists every order of treatments found in the data as a sequence. Edit it freely: each subject's order of treatments must match one sequence, in period order.</p>
+        <label>Design name <input type="text" name="design_name" value="Inferred design" aria-describedby="be-help-custom" /></label>
+        <label>Treatments, reference first <input type="text" name="design_treatments" placeholder="R, T" aria-describedby="be-help-treatments" /></label>
+        <p class="field-help" id="be-help-treatments">Treatment codes exactly as they appear in the treatment column (case matters), separated by commas.</p>
+        <label>Reference treatment <select name="design_reference"></select></label>
+        <div id="be-test-treatments" class="check-group" role="group" aria-label="Test treatments"></div>
+        <div id="be-sequences" class="be-sequences"></div>
+        <div class="button-row">
+          <button type="button" id="be-add-sequence" class="ghost">Add a sequence</button>
+          <button type="button" id="be-reset-design" class="ghost">Reset to the draft from the data</button>
+        </div>
+        <p id="be-design-check" class="field-help" aria-live="polite"></p>
+      </fieldset>
+    </details>
+    <details class="tool-settings">
+      <summary>Settings <span class="muted small">- the defaults are those of opnca_bioequivalence()</span></summary>
+      <details class="an-group" open>
+        <summary>Metrics, limits and confidence level</summary>
+      <fieldset>
+        <legend>Metrics</legend>
+        <label class="check-row"><input type="checkbox" name="be_metric" value="auclast" checked /> AUClast</label>
+        <label class="check-row"><input type="checkbox" name="be_metric" value="cmax" checked /> Cmax</label>
+        <p class="field-help">Bioequivalence is defined for these two metrics.</p>
+      </fieldset>
+      <fieldset>
+        <legend>Limits and confidence level</legend>
+        <label>Lower limit (ratio) <input type="number" step="any" min="0" name="lower_limit" value="0.8" required aria-describedby="be-help-limits" /></label>
+        <label>Upper limit (ratio) <input type="number" step="any" min="0" name="upper_limit" value="1.25" required aria-describedby="be-help-limits" /></label>
+        <label>Alpha <input type="number" step="any" min="0" name="alpha" value="0.05" required aria-describedby="be-help-limits" /></label>
+        <label>Difference-from-zero alpha <input type="number" step="any" min="0" max="1" name="rba_alpha" value="0.05" required aria-describedby="be-help-rba" /></label>
+        <p class="field-help" id="be-help-limits" aria-live="polite"></p>
+        <p class="field-help" id="be-help-rba">The conventional relative-bioavailability interval (a two-sided test of a difference from zero) is reported beside the equivalence test with its own alpha. It is a different question from equivalence and does not enter the decision.</p>
+      </fieldset>
+      </details>
+      <details class="an-group">
+        <summary>Further analyses <span class="muted small">- joint test, wild bootstrap, sensitivity</span></summary>
+      <fieldset class="cond-field be-wide" data-active-when="design" data-active-values="2x2,2x4,parallel,williams" data-inactive-note="Not available for a custom design.">
+        <legend>Joint test</legend>
+        <label class="check-row"><input type="checkbox" name="joint" aria-describedby="be-help-joint" /> Joint test of AUClast and Cmax</label>
+        <p class="field-help" id="be-help-joint">A bivariate test that evaluates AUClast and Cmax together, whichever metrics are ticked above.</p>
+      </fieldset>
+      <fieldset class="cond-field be-wide" data-active-when="design" data-active-values="2x2" data-inactive-note="The bootstrap and the sensitivity analysis are defined for the 2x2 crossover only.">
+        <legend>Bootstrap and sensitivity</legend>
+        <label class="check-row"><input type="checkbox" name="bootstrap" aria-describedby="be-help-bootstrap" /> Wild bootstrap interval</label>
+        <div class="cond-field" data-active-when="bootstrap" data-active-values="on" data-inactive-note="Used only when the bootstrap is ticked.">
+          <label>Replicates <input type="number" step="1" min="1" max="100000" name="bootstrap_replicates" value="1000" required aria-describedby="be-help-bootstrap" /></label>
+          <label>Seed <input type="number" step="1" name="bootstrap_seed" value="20260824" required aria-describedby="be-help-bootstrap" /></label>
+        </div>
+        <p class="field-help" id="be-help-bootstrap">A studentized wild bootstrap interval at the alpha above, compared with the limits. The seed fixes the resampling so a run can be repeated. Up to 100000 replicates.</p>
+        <label class="check-row"><input type="checkbox" name="sensitivity" aria-describedby="be-help-sensitivity" /> Sensitivity of the decision to each sample</label>
+        <p class="field-help" id="be-help-sensitivity">Reports the samples with the most leverage on the ratio and its interval. It follows the integration rule below.</p>
+      </fieldset>
+      </details>
+      <details class="an-group">
+        <summary>Exposure and engine <span class="muted small">- how each profile's AUClast and Cmax are obtained</span></summary>
+      <fieldset>
+        <legend>Exposure</legend>
+        <label>AUC integration
+          <select name="integration" aria-describedby="be-help-exposure">
+            <option value="linear-up-log-down">Linear up, log down</option>
+            <option value="linear">Linear</option>
+            <option value="log-down">Log down</option>
+          </select>
+        </label>
+        <label>Missing samples
+          <select name="missingness" aria-describedby="be-help-exposure">
+            <option value="exclude-and-bridge">Exclude and bridge the gap</option>
+            <option value="exclude-no-bridge">Exclude, do not bridge</option>
+          </select>
+        </label>
+        <label>IV bolus time-zero concentration
+          <select name="iv_bolus_c0" aria-describedby="be-help-exposure">
+            <option value="back-extrapolate">Back-extrapolate when there is no dose-time sample</option>
+            <option value="none">Do not add the dose-time area</option>
+          </select>
+        </label>
+        <p class="field-help" id="be-help-exposure">These are the same choices as in <code>opnca()</code>, and the per-profile exposure is computed by the same path. The BLQ rules and the unit labels come from the Analyze view. Multiple imputation is a model-assisted estimate and is not available here.</p>
+      </fieldset>
+      <fieldset>
+        <legend>Engine</legend>
+        <label>Engine
+          <select name="engine" aria-describedby="be-help-engine">
+            <option value="tensor">Tensor</option>
+            <option value="reference">Reference</option>
+          </select>
+        </label>
+        <p class="field-help" id="be-help-engine">The reference engine is an independent implementation used to cross-check the tensor engine. It applies to the table of ratios only; the joint, bootstrap and sensitivity results are always computed by the tensor engine. A TOST p-value is available for the 2x2 design with the tensor engine and for the Williams and custom designs.</p>
+      </fieldset>
+      </details>
+    </details>
+    <details class="tool-settings tool-code">
+      <summary>R code <span class="muted small">- exactly what runs</span></summary>
+      <div class="card-head"><span class="muted small">Copy it into a script to repeat this run.</span>
+        <button type="button" id="be-code-copy" class="ghost">Copy</button></div>
+      <pre id="be-code-output" aria-live="polite"></pre>
+    </details>
+    </form>
+    <p id="be-empty" class="muted empty-line">Load a crossover or parallel-group table with a period and a treatment column (the demo <code>be_2x2_sample.csv</code> is one), then assess it.</p>
+    <div id="be-result" hidden>
+      <div id="be-stale" class="banner banner-warn" hidden></div>
+      <p id="be-summary-line" class="muted"></p>
+      <div id="be-decisions" class="grid two dp-decisions"></div>
+      <div id="be-extra" class="grid two"></div>
+      <ul id="be-notes" class="muted small be-notes"></ul>
+      <div class="card">
+        <h3>Ratio and interval against the limits</h3>
+        <p class="muted small">The geometric mean ratio of test to reference with its equivalence confidence interval for each metric. The dashed lines are the limits and the dotted line is a ratio of 1. A bootstrap interval, when one was requested, is drawn beside it.</p>
+        <div id="be-chart-forest" class="rs-chart"></div>
+      </div>
+      <div id="be-tables" class="card"></div>
+    </div>
+  </section>
+
+
 
         <noscript>This app needs JavaScript enabled to run.</noscript>
       </main>
@@ -1104,6 +1271,7 @@
   <script src="fim.js"></script>
   <script src="outliers.js"></script>
   <script src="dose-proportionality.js"></script>
+  <script src="bioequivalence.js"></script>
   <script src="help.js"></script>
 </body>
 </html>

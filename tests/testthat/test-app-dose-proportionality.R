@@ -100,7 +100,8 @@ test_that("the dose-proportionality demo is offered and opens its view", {
   demos <- .opnca_route_datasets_demo_list(dp_req(), 4242L)$data$datasets
   expect_true("dose_proportionality_sample.csv" %in% demos$name)
   expect_identical(demos$view[demos$name == "dose_proportionality_sample.csv"], "dose-proportionality")
-  expect_identical(unique(demos$view[demos$name != "dose_proportionality_sample.csv"]), "")
+  other_views <- demos$view[!(demos$name %in% c("dose_proportionality_sample.csv", "be_2x2_sample.csv"))]
+  expect_identical(unique(other_views), "")
 })
 
 test_that("jobs come from one descriptor registry, and unknown kinds are named", {

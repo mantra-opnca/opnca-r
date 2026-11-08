@@ -205,6 +205,71 @@ test_that("dose proportionality is saved with its settings, described, and repla
   }
 })
 
+# The bioequivalence example as a saving session: one crossover table serves a calculation
+# and a bioequivalence analysis.
+be_manifest_session <- function() {
+  run <- tempfile("opnca-run-")
+  dir.create(file.path(run, "input"), recursive = TRUE)
+  csv <- file.path(run, "input", "analysis.csv")
+  file.copy(system.file("extdata", "be_2x2_sample.csv", package = "opnca"), csv)
+  s <- .opnca_serve_prepare(csv, port = 4242L, output_dir = run, context = list(analyte = "parent", run_id = "r-1"))
+  list(run = run, csv = csv, env = s$dataset_env)
+}
+
+test_that("a bioequivalence run is saved with its settings, described and shown as not replayed by analysis.R (#33)", {
+  skip_on_cran()
+  s <- be_manifest_session()
+  body <- list(joint = TRUE, integration = "linear", alpha = 0.1)
+  be <- .opnca_route_analysis_bioequivalence(req(), resp(), body, 4242L, s$env)
+  expect_true(be$ok, info = be$error$message)
+  calc <- .opnca_route_analysis_calculate(req(), resp(), list(
+    id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "DOSE", route = "ROUTE", metrics = list("cmax", "auclast")
+  ), 4242L, s$env)$data
+  out <- save_run(s, calc, names = c("fig-be-forest"))
+  expect_length(out$data$notes, 0L)
+
+  for (f in c("summary", "joint")) {
+    expect_true(file.exists(file.path(s$run, "results", paste0("bioequivalence-", f, ".csv"))), info = f)
+  }
+  expect_false(file.exists(file.path(s$run, "results", "bioequivalence-bootstrap.csv")))
+  summary <- csv_of(file.path(s$run, "results", "bioequivalence-summary.csv"))
+  direct <- opnca_bioequivalence(s$env$data, joint = TRUE, integration = "linear", alpha = 0.1)
+  expect_equal(summary$gmr, direct$summaries$gmr, tolerance = 1e-10)
+  expect_equal(summary$ci_lower, direct$summaries$ci_lower, tolerance = 1e-10)
+
+  rec <- read_record(s)
+  expect_equal(rec$bioequivalence$settings$alpha, 0.1)
+  expect_identical(rec$bioequivalence$settings$integration, "linear")
+  expect_identical(rec$bioequivalence$design$name, "2x2")
+
+  a <- by_path(read_manifest(s))
+  e <- a[["results/bioequivalence-summary.csv"]]
+  expect_identical(c(e$analysis, e$settings, e$subject_level), c("bioequivalence", "/bioequivalence", FALSE))
+  expect_false(isTRUE(e$replay$reproduced))
+  expect_true(nzchar(e$replay$reason))
+  forest <- a[["results/figures/fig-be-forest.png"]]
+  expect_identical(forest$title, "Bioequivalence: ratio and interval against the limits")
+  expect_identical(forest$table, "bioequivalence-summary")
+  replay_run(s)
+})
+
+test_that("a bioequivalence result from before the data changed is left out, with a note (#33)", {
+  skip_on_cran()
+  s <- be_manifest_session()
+  expect_true(.opnca_route_analysis_bioequivalence(req(), resp(), list(), 4242L, s$env)$ok)
+  ex <- .opnca_route_dataset_exclude(req(), resp(), list(
+    id = "USUBJID", time = "ACTUAL_TIME", point_ids = "be-01", point_times = 4, source = "manual"
+  ), 4242L, s$env)
+  expect_true(ex$ok)
+  calc <- .opnca_route_analysis_calculate(req(), resp(), list(
+    id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "DOSE", route = "ROUTE", metrics = list("cmax")
+  ), 4242L, s$env)$data
+  out <- save_run(s, calc)
+  expect_match(out$data$notes[[1L]], "bioequivalence result is out of date")
+  expect_false(any(grepl("bioequivalence", list.files(file.path(s$run, "results")))))
+  expect_null(read_record(s)$bioequivalence)
+})
+
 test_that("a dose-proportionality result from before the data changed is left out, with a note (#54)", {
   skip_on_cran()
   s <- manifest_session()

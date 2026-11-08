@@ -76,6 +76,15 @@
       ],
       tips: ["The model needs positive doses and exposures.", "Several observations from one subject are not independent; the SE method on the power model card says how that was handled."]
     },
+    bioequivalence: {
+      title: "Bioequivalence",
+      steps: [
+        "Load a crossover or parallel-group table (the demo be_2x2_sample.csv is one), check the period and treatment columns, and read the study design the data show.",
+        "Choose the design. A built-in design compares treatment T with R; a custom design lists the treatments and the sequence each subject followed, and is drafted from the orders found in the data.",
+        "Assess. Each metric shows the ratio, its interval against the limits and the decision the function returned; a value the core does not compute is marked not available, with the reason."
+      ],
+      tips: ["The BLQ rules and unit labels come from the Analyze view, so the exposure matches the NCA results.", "The bootstrap and the sensitivity analysis are for the 2x2 design; the joint test is not available for a custom design."]
+    },
     outliers: {
       title: "Outliers",
       steps: [

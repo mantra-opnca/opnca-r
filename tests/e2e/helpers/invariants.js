@@ -2,7 +2,7 @@
 // workflow specs (after every step of a journey) and the pseudo-random spec
 // (after every random action). Each returns a list of human-readable
 // problems; an empty list means healthy.
-const VIEWS = ["data", "profiles", "codegen", "results", "export", "morphometry", "fim", "outliers", "dose-proportionality"];
+const VIEWS = ["data", "profiles", "codegen", "results", "export", "morphometry", "fim", "outliers", "dose-proportionality", "bioequivalence"];
 
 // Wait for in-flight work to finish: no busy buttons, no loading overlay.
 // The profile viewer debounces rule edits by 350 ms, so give that a moment

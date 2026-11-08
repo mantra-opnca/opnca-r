@@ -60,6 +60,9 @@ const SHOTS = [
   { name: "results-group-by-columns", scheme: "light", width: 1280, height: 900, prepare: (p) => prepareGrouped(p, "summary") },
   { name: "dose-proportionality-setup", scheme: "light", width: 1280, height: 900, prepare: (p) => prepareDoseProportionality(p, "setup") },
   { name: "dose-proportionality-result", scheme: "light", width: 1280, height: 1900, prepare: (p) => prepareDoseProportionality(p, "run") },
+  { name: "bioequivalence-setup", scheme: "light", width: 1280, height: 1100, prepare: (p) => prepareBioequivalence(p, "setup") },
+  { name: "bioequivalence-result", scheme: "light", width: 1280, height: 2000, prepare: (p) => prepareBioequivalence(p, "run") },
+  { name: "bioequivalence-custom-design", scheme: "light", width: 1280, height: 1100, prepare: (p) => prepareBioequivalence(p, "custom") },
   { name: "fim-idle", scheme: "light", width: 1280, height: 640, prepare: (p) => prepareAdvanced(p, "fim", "idle") },
   { name: "fim-profile-compare", scheme: "light", width: 1280, height: 1500, prepare: (p) => prepareFimProfile(p, "compare") },
   { name: "morphometry-excluded", scheme: "light", width: 1280, height: 1000, prepare: (p) => prepareAdvanced(p, "morphometry", "excluded") },
@@ -182,6 +185,34 @@ async function prepareDoseProportionality(page, state) {
   }
   await page.locator("#dp-run").click();
   await page.waitForSelector("#dp-result:not([hidden]) #dp-chart-elasticity .main-svg", { timeout: 60000 });
+  await page.waitForTimeout(800);
+}
+
+// The bioequivalence demo is a two-period crossover, so it opens its own view.
+async function prepareBioequivalence(page, state) {
+  await page.locator('[data-demo="be_2x2_sample.csv"]').click();
+  await page.waitForSelector("#panel-bioequivalence:not([hidden])");
+  await page.waitForFunction(() => document.getElementById("be-layout").textContent.includes("6 subjects"));
+  await page.waitForTimeout(500);
+  const openAll = () => page.locator("#panel-bioequivalence details").evaluateAll((all) => all.forEach((d) => { d.open = true; }));
+  if (state === "setup") {
+    await openAll();
+    await page.waitForTimeout(300);
+    return;
+  }
+  if (state === "custom") {
+    await page.locator('#be-form select[name="design"]').selectOption("custom");
+    await openAll();
+    await page.waitForSelector("#be-sequences .be-seq-row");
+    await page.waitForTimeout(300);
+    return;
+  }
+  await page.locator('#be-form details.tool-settings').nth(2).evaluate((d) => { d.open = true; });
+  await page.locator('#be-form details.an-group').nth(1).evaluate((d) => { d.open = true; });
+  await page.locator('#be-form input[name="joint"]').check();
+  await page.locator('#be-form input[name="bootstrap"]').check();
+  await page.locator("#be-run").click();
+  await page.waitForSelector("#be-result:not([hidden]) #be-chart-forest .main-svg", { timeout: 60000 });
   await page.waitForTimeout(800);
 }
 

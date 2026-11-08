@@ -231,7 +231,9 @@ rules are chosen on the Analyze view, and runs with those. The other analyses
 have no BLQ rule or method to choose and are not gated: the Fisher information
 and morphometry read the LLOQ and BLQ columns themselves and take no rule
 arguments, and dose proportionality works on metric values that are already
-computed.
+computed. Bioequivalence takes the three BLQ rules as well (its BLQ method is
+not an argument), so in a session that requires them it answers 400 until they
+are chosen on the Analyze view, and runs with those.
 
 `guess_roles = FALSE` (`--no-guess-roles`) goes further for the column roles: a
 role the preset `mapping` or the user has not chosen starts empty, shown as
@@ -495,6 +497,44 @@ on the power model card says how they were handled. Exclusions made elsewhere
 in the app do not apply to this table. The three tables are published to the
 Export view.
 
+**Bioequivalence**: runs [opnca_bioequivalence()] on the loaded
+concentration-time table (`POST /api/v1/analysis/bioequivalence`, synchronously,
+because every option, including 20,000 bootstrap replicates, takes a fraction of
+a second). The subject, time, concentration, dose and route columns, the optional
+LLOQ, BLQ, missing and excluded columns, the BLQ rules and the unit labels come
+from the Data and Analyze views, so the exposure of each profile is computed by
+the same path as the NCA results and the app never integrates a concentration
+itself. The period and treatment columns, and optionally a sequence and a
+subject column, are chosen on the view. The AUC integration rule, the
+missing-sample rule, the IV-bolus time-zero rule and the engine are set there as
+well, because Analyze has no such controls. The Design section reads the study
+from the data (which treatments each subject received in which period, `POST
+/api/v1/analysis/bioequivalence/design`) and says which built-in design the
+layout fits. The 2x2, 2x4, parallel and Williams designs compare treatment T
+with R, and a design that does not fit the data is refused at the field with the
+reason. **Custom design** drafts a design from the orders of treatments found in
+the data: edit the treatments, the reference, the test treatments and the
+sequences, and the form states how many subjects follow each sequence and
+refuses a design that leaves some subjects without one. The design is written
+to a design file for the run, and the R code shown repeats that file. The joint
+test is not available for a custom design, and the bootstrap and the sensitivity
+analysis are defined for the 2x2 design only.
+
+Each metric has a decision card with the ratio, its interval, the limits and the
+decision the function returned (a pass or a fail is never decided in the
+browser), and the conventional difference-from-zero interval is kept apart from
+the equivalence test. A forest plot draws the returned ratios and intervals
+against the limits, with the bootstrap interval beside it when one was
+requested, and the tables hold the summary, the joint test, the bootstrap, the
+sensitivity and the design file. A value the core does not compute is shown as
+not available with the reason, not as a number: the TOST p-value of the parallel
+and 2x4 designs, and of any run on the reference engine except Williams and
+custom designs, is a fixed placeholder in the core, and the decision of those
+runs rests on the confidence interval. The tables are published to the Export
+view, and a saved run holds them with the settings (analysis.R does not rebuild
+them, and the table list says so). Multiple imputation is not offered, because
+it is a model-assisted estimate available only in `opnca()`.
+
 ## Long-running analyses
 
 FIM and outlier screening run in a separate worker process, so the app stays
@@ -508,12 +548,13 @@ because the engine does not report how far along it is.
 
 The app is a local convenience over exported functions, not a different
 analysis engine: each view calls the function it names and displays what it
-returns. Bioequivalence ([opnca_bioequivalence()]), concentration-QTc
-([opnca_cqt()]), metabolite and unbound PK ([opnca_metabolite()]) and optimal
-sampling design ([opnca_sampling_design()]) have no view yet and are available
-from the console only (planned in
-[#33](https://github.com/mantra-opnca/opnca-r/issues/33),
+returns. Concentration-QTc ([opnca_cqt()]), metabolite and unbound PK
+([opnca_metabolite()]) and optimal sampling design ([opnca_sampling_design()])
+have no view yet and are available from the console only (planned in
 [#34](https://github.com/mantra-opnca/opnca-r/issues/34),
 [#35](https://github.com/mantra-opnca/opnca-r/issues/35) and
 [#36](https://github.com/mantra-opnca/opnca-r/issues/36)). The Analyze view's
-"Run analysis" covers `opnca()` itself and not these other entry points.
+"Run analysis" covers `opnca()` itself and not these other entry points. The
+bioequivalence view has no input for a design file by path: it builds the design
+from the data, and a design file that exists already is used from the console
+with `design_file =`.

@@ -9,8 +9,8 @@
 # own framing).
 #
 # Deliberately out of v1 scope (see vignette("a09-interactive-app")): a
-# live-run route for opnca() itself, and any bioequivalence or
-# sampling-design visualization (outlier screening was added in issue #5).
+# live-run route for opnca() itself, and any sampling-design visualization
+# (outlier screening was added in issue #5, bioequivalence in issue #33).
 
 `%||%` <- function(x, default) if (is.null(x) || (is.character(x) && length(x) == 1L && !nzchar(x))) default else x
 
@@ -24,10 +24,10 @@
 
 # Demo datasets bundled for the app: the concentration-time "profile" CSVs
 # from inst/extdata, and the dose-proportionality metric table, which has its
-# own view (see .opnca_app_demo_view()). The other bundled fixtures
-# (bioequivalence, C-QTc, metabolite, sampling-design priors) are shaped for
-# analyses the app does not cover yet (the vignette's "Features not available
-# in the app" lists them).
+# own view (see .opnca_app_demo_view()), and the two-period crossover for the
+# bioequivalence view. The other bundled fixtures (C-QTc, metabolite,
+# sampling-design priors) are shaped for analyses the app does not cover yet
+# (the vignette's "Features not available in the app" lists them).
 .opnca_app_demo_datasets <- function() {
   list(
     "theoph_sample.csv" = "Theophylline (oral, single dose)",
@@ -35,14 +35,18 @@
     "cohort_sample.csv" = "Synthetic cohort (mixed profiles)",
     "ascending_dose_sample.csv" = "Synthetic ascending-dose study (10-200 mg, 5 cohorts)",
     "multidose_sample.csv" = "Synthetic multiple-dose regimen (Day 1 and steady state, tau = 12 h)",
-    "dose_proportionality_sample.csv" = "Dose-proportionality table (exposure by dose, 5-100 mg)"
+    "dose_proportionality_sample.csv" = "Dose-proportionality table (exposure by dose, 5-100 mg)",
+    "be_2x2_sample.csv" = "Bioequivalence: two-period crossover (6 subjects, reference and test)"
   )
 }
 
 # The view a demo is for, when it is not a concentration-time dataset: it is
 # opened after loading, because the Analyze and Profiles views do not apply to it.
 .opnca_app_demo_view <- function(file) {
-  views <- list("dose_proportionality_sample.csv" = "dose-proportionality")
+  views <- list(
+    "dose_proportionality_sample.csv" = "dose-proportionality",
+    "be_2x2_sample.csv" = "bioequivalence"
+  )
   views[[file]] %||% ""
 }
 
@@ -1858,6 +1862,12 @@
     list("post", "api/v1/analysis/dose-proportionality", function(request, response, body) {
       .opnca_route_analysis_dose_proportionality(request, response, body, port, dataset_env)
     }),
+    list("post", "api/v1/analysis/bioequivalence", function(request, response, body) {
+      .opnca_route_analysis_bioequivalence(request, response, body, port, dataset_env)
+    }),
+    list("post", "api/v1/analysis/bioequivalence/design", function(request, response, body) {
+      .opnca_route_analysis_bioequivalence_design(request, response, body, port, dataset_env)
+    }),
     list("post", "api/v1/jobs", function(request, response, body) {
       .opnca_route_job_start(request, response, body, port, dataset_env, job_env)
     }),
@@ -1885,7 +1895,9 @@
                              config = list()) {
   plumber2::register_serializer(
     "json",
-    function(...) reqres::format_json(..., auto_unbox = TRUE, null = "null"),
+    # digits = NA keeps every digit: the default of four decimals would send a TOST p-value
+    # of 0.00004 as 0 (as the exports already do, which write digits = NA).
+    function(...) reqres::format_json(..., auto_unbox = TRUE, null = "null", digits = NA),
     mime_type = "application/json",
     default = TRUE
   )

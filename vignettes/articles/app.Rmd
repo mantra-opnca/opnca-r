@@ -532,6 +532,46 @@ reason, and never as zero. Every table can be downloaded from the Export view.
 The app calls `opnca_dose_proportionality()` once and displays what it returns.
 It does not refit the model or apply a decision rule of its own.
 
+## 10. Assess bioequivalence
+
+![Bioequivalence at rest: the columns of the demo crossover, the study design read from the data, and the settings. Each setting starts at the default of `opnca_bioequivalence()`.](img/bioequivalence-setup.png)
+
+This view compares a test with a reference treatment in a crossover or
+parallel-group study. The demo `be_2x2_sample.csv` is a two-period crossover with
+six subjects, and loading it opens the view. The concentration-time columns, the
+BLQ rules and the unit labels come from the Data and Analyze views, so the
+exposure is the one the NCA results use. Choose the period and treatment columns,
+read the study design the data show, choose the design, and press
+**Assess bioequivalence**. The R code below the settings is the call that runs.
+
+The Design section states what it finds: how many subjects, the orders of
+treatments and which built-in design the layout fits. A design that does not fit
+the data is refused at the field, with the reason. For anything else, such as a
+three-period partial replicate or treatment codes other than R and T, choose
+**Custom design**. The form drafts the design from the orders of treatments in
+the data, one sequence for each order, and the sequences can be edited. Each
+sequence states how many subjects follow it, and a design that leaves some
+subjects without a sequence is refused before the run.
+
+![A custom design drafted from the data: one sequence for each order of treatments, the number of subjects that follow it, and the R code that writes the design file.](img/bioequivalence-custom-design.png)
+
+![After a run with the joint test and the bootstrap: a decision card for each metric, the joint and bootstrap cards, the forest plot and the tables.](img/bioequivalence-result.png)
+
+Each metric has a decision card with the geometric mean ratio, its confidence
+interval, the limits and the decision returned by `opnca_bioequivalence()`. The
+difference-from-zero interval is shown apart from the equivalence test, because
+it answers a different question. The forest plot draws the returned ratios and
+intervals against the limits. The joint test, the wild bootstrap and the
+sensitivity analysis are optional; the bootstrap and the sensitivity analysis
+are defined for the 2x2 design, and the joint test is not available for a custom
+design. Values the core does not compute, such as the TOST p-value of a parallel
+or replicate design, are shown as not available with the reason, and the
+decision of those runs rests on the interval.
+
+The app calls `opnca_bioequivalence()` once and displays what it returns. It
+does not integrate a concentration, decide equivalence or compute an interval of
+its own.
+
 ## Getting around
 
 ![The help drawer explains the current view; `?` opens it from anywhere.](img/help-drawer.png)

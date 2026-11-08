@@ -36,7 +36,8 @@ window.opncaFigures = (function () {
     { id: "fim-compare-scatter", label: "Compare models: condition number against criterion", where: "Fisher information > Compare models" },
     { id: "dose-power", label: "Dose proportionality: power model", where: "Dose proportionality" },
     { id: "dose-normalized", label: "Dose proportionality: dose-normalised exposure", where: "Dose proportionality" },
-    { id: "dose-elasticity", label: "Dose proportionality: local elasticity", where: "Dose proportionality" }
+    { id: "dose-elasticity", label: "Dose proportionality: local elasticity", where: "Dose proportionality" },
+    { id: "be-forest", label: "Bioequivalence: ratio and interval against the limits", where: "Bioequivalence" }
   ];
   var figures = {};
   CATALOG.forEach(function (f) { figures[f.id] = { id: f.id, label: f.label, where: f.where, listed: f.listed !== false, spec: null }; });

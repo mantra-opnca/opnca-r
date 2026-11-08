@@ -43,11 +43,13 @@ vanilla-JS/HTML frontend) for browsing concentration-time profiles,
 generating an \code{\link[=opnca]{opnca()}} call from a form, screening for outliers
 (\code{\link[=screen_outliers]{screen_outliers()}}), and visualizing cohort morphometry
 (\code{\link[=opnca_morphometry]{opnca_morphometry()}}), FIM compartmental-analysis (\code{\link[=opnca_fim]{opnca_fim()}}) and
-dose-proportionality (\code{\link[=opnca_dose_proportionality]{opnca_dose_proportionality()}}) results. Each view
-calls the exported function it names and displays what it returns; the app
-is a local convenience over the package, not a different analysis engine.
-Bioequivalence, concentration-QTc, metabolite and sampling-design analyses
-have no view yet. See \code{vignette("a09-interactive-app")}.
+dose-proportionality (\code{\link[=opnca_dose_proportionality]{opnca_dose_proportionality()}}) results, and for
+assessing bioequivalence (\code{\link[=opnca_bioequivalence]{opnca_bioequivalence()}}) with a built-in or a
+custom design drawn from the data. Each view calls the exported function it
+names and displays what it returns; the app is a local convenience over the
+package, not a different analysis engine. Concentration-QTc, metabolite and
+sampling-design analyses have no view yet. See
+\code{vignette("a09-interactive-app")}.
 }
 \details{
 This is a personal, single-user visualization helper, not a hosted
