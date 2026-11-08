@@ -1,3 +1,13 @@
+# opnca (development version)
+
+## Caller-declared unit labels (#32)
+
+* New `opnca_units(concentration = "ng/mL", time = "h", dose = "mg")` declares the labels printed beside results, and a `units = opnca_units()` argument on `opnca()`, `opnca_tensors()` (and so `write_opnca_tensors()`), `screen_outliers()`, `opnca_bioequivalence()`, `validate_engines()` and `opnca_morphometry()`. `terminal_candidates()` reuses the fit's labels. Labels only: nothing is converted or rescaled, nothing is inferred from column names, values, R classes or unit columns such as `PCSTRESU`, and a dataset must use one consistent unit per role. The defaults reproduce the previous `ng/mL`, `h` and `mg`, and calls without `units` behave as before.
+* A label is a single string: trimmed, not empty, no control characters or newlines, at most 64 characters, with case and Unicode such as `µg/L` kept. A plain list is accepted only if it names exactly `concentration`, `time` and `dose`; positional, partial or extra elements are rejected. Invalid labels fail in R before the Rust call, with a message naming the label, and the Rust bridge validates them again with the core's rule.
+* Derived labels are composed by the core from the three labels (Cmax `C`, AUC `C*T`, lambda-z `1/T`, clearance `D/(C*T)`, volume `D/C`, dose-normalised Cmax `C/D`, and so on). Changing only the labels leaves every estimate and `plan_hash` unchanged and changes `input_hash`. Tensor, rolling-reference and refit-reference engines, chunked runs, censored-lognormal rows and multiple-imputation rows all carry the same labels, and `summary()` still keeps rows with different labels apart. `opnca_tensors()` records the labels in `metadata$units`, its print method and the written manifest.
+* App: the Data view has a Unit labels section (three text inputs, defaulting to the current labels, remembered per dataset). The labels travel with every calculation, terminal-fit, outlier and morphometry request, appear in the Analyze view's generated code (`units = opnca_units(...)`, only when they differ from the defaults), in the saved `analysis.R` (written out like every other option) and `analysis-record.json`, and in chart axis titles once changed.
+* The vendored core crates are re-synced from opnca at the commit recorded in `src/rust/UPSTREAM` (shared `UnitSpecification` validation, `batch_from_columns_with_units`, `unit_for` labels for `C0`, `Tlag` and `AucPartial`).
+
 # opnca 0.2.9
 
 ## Release workflow skips its verify jobs when nothing is built

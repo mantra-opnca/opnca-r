@@ -631,6 +631,18 @@ select.needs-attention {
   border-color: var(--danger);
 }
 
+.unit-labels {
+  margin-top: var(--space-4);
+}
+
+.unit-labels input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.unit-labels .error {
+  color: var(--danger);
+}
+
 .badge {
   display: inline-block;
   padding: 0.1rem 0.6rem;

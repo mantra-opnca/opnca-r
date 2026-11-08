@@ -125,6 +125,17 @@
                 <p class="muted small">A BLQ flag or LLOQ column changes how observations below the limit are handled: the rules are set on the Analyze view. Columns are adopted automatically only when one conventional name (for example <code>LLOQ</code>, <code>BLQ</code>, <code>NOMINAL_TIME</code>) matches.</p>
               </details>
             </form>
+            <fieldset id="unit-labels" class="unit-labels">
+              <legend>Unit labels <span class="muted small">(labels only)</span></legend>
+              <p class="muted small">The units your data are already in. opnca converts nothing and reads no unit from a column or a value: these words are only shown beside results and written to the record and the generated code. Use one consistent unit per column, and keep the dose and concentration conventions compatible before reading clearance, volume or dose-normalised values.</p>
+              <div class="mapping-grid">
+                <label>Concentration <input type="text" id="unit-concentration" value="ng/mL" maxlength="64" autocomplete="off" spellcheck="false" /></label>
+                <label>Time <input type="text" id="unit-time" value="h" maxlength="64" autocomplete="off" spellcheck="false" /></label>
+                <label>Dose <input type="text" id="unit-dose" value="mg" maxlength="64" autocomplete="off" spellcheck="false" /></label>
+              </div>
+              <p class="muted small" id="unit-labels-note" role="status" aria-live="polite"></p>
+              <button type="button" id="unit-labels-reset" class="ghost" hidden>Restore the defaults</button>
+            </fieldset>
             <fieldset id="group-by" class="group-by">
               <legend>Grouping <span class="muted small">(optional)</span></legend>
               <p class="muted small">Profile metadata such as cohort or arm. Each value must be constant within a profile, and a blank or NA value is shown as its own (missing) group. Grouping never changes a parameter, and the mapped Dose and Route are available as views without being added here.</p>
@@ -962,6 +973,7 @@
   <script src="code-block.js"></script>
   <script src="grouping.js"></script>
   <script src="data-view.js"></script>
+  <script src="units.js"></script>
   <script src="profile-selector.js"></script>
   <script src="table-render.js"></script>
   <script src="r-code.js"></script>

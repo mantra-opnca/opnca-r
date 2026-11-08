@@ -348,6 +348,11 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 #'   `profile_id`, as text, and [summary.opnca_fit()] summarises the results by their
 #'   full combination. Names relabel a column (`c(COHORT = "GROUP:COHORT")`). See the
 #'   "Grouping" section.
+#' @param units Caller-declared unit labels, created with [opnca_units()]: the
+#'   concentration, time and dose labels printed beside results (default `ng/mL`, `h`,
+#'   `mg`). Labels only: nothing is converted or rescaled, so supply every value of a
+#'   role in one consistent unit. See [opnca_units()] for the rules and for what the
+#'   labels do not do.
 #' @section Grouping:
 #' A grouping value must be constant within a profile; a value that changes within a
 #' profile stops the call, since it usually means `id` does not separate the profiles
@@ -464,7 +469,9 @@ opnca <- function(data,
                    route_require_identifiable_systemic_volume = TRUE,
                    max_memory_mb = 512,
                    chunk_size = NULL,
-                   group_by = NULL) {
+                   group_by = NULL,
+                   units = opnca_units()) {
+  units <- .opnca_check_units(units)
   engine <- match.arg(engine)
   reference_terminal <- match.arg(reference_terminal)
   exposure_engine <- match.arg(exposure_engine)
@@ -550,7 +557,10 @@ opnca <- function(data,
     imputation_sensitivity_shifts = imputation$sensitivity_shifts,
     imputation_max_iterations = imputation$max_iterations,
     max_memory_mb = max_memory_mb_val,
-    chunk_size = chunk_size_val
+    chunk_size = chunk_size_val,
+    concentration_unit = units$concentration,
+    time_unit = units$time,
+    dose_unit = units$dose
   )
 
   .opnca_warn_leading_area(results)
@@ -577,7 +587,8 @@ opnca <- function(data,
           route_require_identifiable_systemic_volume,
         max_memory_mb = max_memory_mb,
         chunk_size = chunk_size,
-        group_by = group_by
+        group_by = group_by,
+        units = units
       )
     ),
     class = "opnca_fit"
@@ -666,6 +677,7 @@ terminal_candidates <- function(x) UseMethod("terminal_candidates")
 #' @export
 terminal_candidates.opnca_fit <- function(x) {
   a <- x$call_args
+  units <- .opnca_check_units(if (is.null(a$units)) opnca_units() else a$units)
   lloq_vec <- if (is.null(a$lloq)) NULL else as.double(a$data[[a$lloq]])
   as.data.frame(rust_terminal_candidates(
     ids = .opnca_profile_ids(a$data, a$id),
@@ -675,7 +687,10 @@ terminal_candidates.opnca_fit <- function(x) {
     route = as.character(a$data[[a$route]]),
     lloq = lloq_vec,
     reference_terminal = a$reference_terminal,
-    terminal_exclude_tmax = a$terminal$exclude_tmax
+    terminal_exclude_tmax = a$terminal$exclude_tmax,
+    concentration_unit = units$concentration,
+    time_unit = units$time,
+    dose_unit = units$dose
   ), stringsAsFactors = FALSE)
 }
 
@@ -691,6 +706,11 @@ terminal_candidates.opnca_fit <- function(x) {
 #' @param engines Accepted for symmetry with [benchmark_opnca()] but not used: both
 #'   engines are always compared, since there is nothing else to validate against.
 #' @param compatibility `"pknca"` (default) or `"sign-first"`.
+#' @param units Caller-declared unit labels, created with [opnca_units()]: the
+#'   concentration, time and dose labels printed beside results (default `ng/mL`, `h`,
+#'   `mg`). Labels only: nothing is converted or rescaled, so supply every value of a
+#'   role in one consistent unit. See [opnca_units()] for the rules and for what the
+#'   labels do not do.
 #' @examples
 #' theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
 #' comparison <- validate_engines(theoph)
@@ -704,7 +724,9 @@ validate_engines <- function(data,
                               route = "ROUTE",
                               lloq = NULL,
                               engines = c("tensor", "reference"),
-                              compatibility = "pknca") {
+                              compatibility = "pknca",
+                              units = opnca_units()) {
+  units <- .opnca_check_units(units)
   .opnca_check_route(data, route, id, time)
   lloq_vec <- if (is.null(lloq)) NULL else as.double(data[[lloq]])
   as.data.frame(rust_validate_engines(
@@ -714,7 +736,10 @@ validate_engines <- function(data,
     dose = as.double(data[[dose]]),
     route = as.character(data[[route]]),
     lloq = lloq_vec,
-    compatibility = compatibility
+    compatibility = compatibility,
+    concentration_unit = units$concentration,
+    time_unit = units$time,
+    dose_unit = units$dose
   ), stringsAsFactors = FALSE)
 }
 
@@ -862,6 +887,11 @@ point_outlier_rules <- function(zscore = 3.0,
 #'   `auclast` used here includes the back-extrapolated dose-time segment by default.
 #'   Releases before 0.2.5 omitted that area.
 #' @param engine Execution engine: `"tensor"` (default) or `"reference"`.
+#' @param units Caller-declared unit labels, created with [opnca_units()]: the
+#'   concentration, time and dose labels printed beside results (default `ng/mL`, `h`,
+#'   `mg`). Labels only: nothing is converted or rescaled, so supply every value of a
+#'   role in one consistent unit. See [opnca_units()] for the rules and for what the
+#'   labels do not do.
 #' @return An `opnca_be` object. Use `as.data.frame()` or `print()` to inspect.
 #' @examples
 #' be <- read.csv(system.file("extdata", "be_2x2_sample.csv", package = "opnca"))
@@ -901,7 +931,9 @@ opnca_bioequivalence <- function(data,
                                  missingness = c("exclude-and-bridge", "exclude-no-bridge"),
                                  integration = c("linear-up-log-down", "linear", "log-down"),
                                  iv_bolus_c0 = c("back-extrapolate", "none"),
-                                 engine = c("tensor", "reference")) {
+                                 engine = c("tensor", "reference"),
+                                 units = opnca_units()) {
+  units <- .opnca_check_units(units)
   design <- match.arg(design)
   engine <- match.arg(engine)
   missingness <- match.arg(missingness)
@@ -956,7 +988,10 @@ opnca_bioequivalence <- function(data,
     bootstrap_replicates = as.integer(bootstrap_replicates),
     bootstrap_seed = as.double(bootstrap_seed),
     sensitivity = isTRUE(sensitivity),
-    engine = engine
+    engine = engine,
+    concentration_unit = units$concentration,
+    time_unit = units$time,
+    dose_unit = units$dose
   )
 
   structure(
@@ -968,7 +1003,7 @@ opnca_bioequivalence <- function(data,
       call_args = list(
         design = design, design_file = design_file, engine = engine, metrics = metrics,
         alpha = alpha, lower_limit = lower_limit, upper_limit = upper_limit, rba_alpha = rba_alpha,
-        integration = integration, missingness = missingness
+        integration = integration, missingness = missingness, units = units
       )
     ),
     class = "opnca_be"
@@ -1063,6 +1098,11 @@ print.opnca_be <- function(x, ...) {
 #'   [opnca_bioequivalence()]'s GMR decision sensitivity, this requires no crossover
 #'   design and works on any batch, including a single-arm cohort.
 #' @param engine Execution engine: `"tensor"` (default) or `"reference"`.
+#' @param units Caller-declared unit labels, created with [opnca_units()]: the
+#'   concentration, time and dose labels printed beside results (default `ng/mL`, `h`,
+#'   `mg`). Labels only: nothing is converted or rescaled, so supply every value of a
+#'   role in one consistent unit. See [opnca_units()] for the rules and for what the
+#'   labels do not do.
 #' @return An `opnca_outliers` object. Use `as.data.frame()` or `print()` to inspect.
 #' @examples
 #' cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
@@ -1094,7 +1134,9 @@ screen_outliers <- function(data,
                             run_metric = TRUE,
                             loto_sensitivity = TRUE,
                             bias_sensitivity = TRUE,
-                            engine = c("tensor", "reference")) {
+                            engine = c("tensor", "reference"),
+                            units = opnca_units()) {
+  units <- .opnca_check_units(units)
   engine <- match.arg(engine)
   scale <- match.arg(scale)
   integration <- match.arg(integration)
@@ -1135,7 +1177,10 @@ screen_outliers <- function(data,
     run_metric = isTRUE(run_metric),
     loto_sensitivity = isTRUE(loto_sensitivity),
     bias_sensitivity = isTRUE(bias_sensitivity),
-    engine = engine
+    engine = engine,
+    concentration_unit = units$concentration,
+    time_unit = units$time,
+    dose_unit = units$dose
   )
 
   structure(
@@ -1147,7 +1192,7 @@ screen_outliers <- function(data,
       bias_sensitivity = if (length(raw_res$bias_sensitivity) > 0) as.data.frame(raw_res$bias_sensitivity, stringsAsFactors = FALSE) else NULL,
       call_args = list(
         engine = engine, scale = scale, trajectory_quantile = trajectory_quantile, metrics = metrics,
-        integration = integration, missingness = missingness
+        integration = integration, missingness = missingness, units = units
       )
     ),
     class = "opnca_outliers"
@@ -1226,6 +1271,11 @@ print.opnca_outliers <- function(x, ...) {
 #' @param cohort_evidence_threshold Evidence threshold for confirming secondary features (default 0.20).
 #' @param blq_penalty_weight Weight applied to one-sided Tobit barrier penalty (default 1.0).
 #' @param dense_points Number of evaluation points per profile for continuous curves (default 100).
+#' @param units Caller-declared unit labels, created with [opnca_units()]: the
+#'   concentration, time and dose labels printed beside results (default `ng/mL`, `h`,
+#'   `mg`). Labels only: nothing is converted or rescaled, so supply every value of a
+#'   role in one consistent unit. See [opnca_units()] for the rules and for what the
+#'   labels do not do.
 #' @return An `opnca_morphometry` object containing:
 #'   \item{exposures}{A data frame of observed vs reconstructed NCA parameters with 90% credible intervals.}
 #'   \item{curves}{A data frame of dense continuous trajectories with 90% uncertainty ribbons.}
@@ -1259,7 +1309,9 @@ opnca_morphometry <- function(data,
                               spike_z_threshold = 3.5,
                               cohort_evidence_threshold = 0.20,
                               blq_penalty_weight = 1.0,
-                              dense_points = 100L) {
+                              dense_points = 100L,
+                              units = opnca_units()) {
+  units <- .opnca_check_units(units)
   .opnca_check_route(data, route, id, time)
   raw_res <- rust_morphometry(
     ids = as.character(data[[id]]),
@@ -1283,7 +1335,10 @@ opnca_morphometry <- function(data,
     spike_z_threshold = as.double(spike_z_threshold),
     cohort_evidence_threshold = as.double(cohort_evidence_threshold),
     blq_penalty_weight = as.double(blq_penalty_weight),
-    dense_points = as.integer(dense_points)
+    dense_points = as.integer(dense_points),
+    concentration_unit = units$concentration,
+    time_unit = units$time,
+    dose_unit = units$dose
   )
 
   structure(
@@ -1295,7 +1350,8 @@ opnca_morphometry <- function(data,
         base_smoothing_penalty = base_smoothing_penalty,
         correlation_length_scale = correlation_length_scale,
         mcmc_draws = mcmc_draws,
-        assay_cv = assay_cv
+        assay_cv = assay_cv,
+        units = units
       )
     ),
     class = "opnca_morphometry"

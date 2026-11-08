@@ -146,6 +146,169 @@ mod tests {
         );
     }
 
+    /// Every `MetricId`. Pair with `expected_unit`, whose exhaustive `match` (no wildcard)
+    /// stops compiling when a variant is added, so a new metric must state its unit here.
+    const ALL_METRICS: [MetricId; 38] = [
+        MetricId::Cmax,
+        MetricId::Tmax,
+        MetricId::Cmin,
+        MetricId::Tmin,
+        MetricId::Clast,
+        MetricId::Tlast,
+        MetricId::C0,
+        MetricId::Tlag,
+        MetricId::AucLast,
+        MetricId::AucPartial,
+        MetricId::AucTau,
+        MetricId::AumcLast,
+        MetricId::LambdaZ,
+        MetricId::HalfLife,
+        MetricId::AucInfObs,
+        MetricId::AucInfPred,
+        MetricId::PctAucExtrapolated,
+        MetricId::AumcInfObs,
+        MetricId::AumcInfPred,
+        MetricId::TerminalSpan,
+        MetricId::NumberTerminalHalfLives,
+        MetricId::Cl,
+        MetricId::Vz,
+        MetricId::ClOverF,
+        MetricId::VzOverF,
+        MetricId::MrtInf,
+        MetricId::Vss,
+        MetricId::MrtSystem,
+        MetricId::Cavgss,
+        MetricId::FluctuationPct,
+        MetricId::SwingPct,
+        MetricId::PeakTroughRatio,
+        MetricId::RaccAuc,
+        MetricId::AmountExcreted,
+        MetricId::FractionExcreted,
+        MetricId::RenalClearance,
+        MetricId::CmaxDoseNormalized,
+        MetricId::AucLastDoseNormalized,
+    ];
+
+    /// The issue-71 unit patterns, written independently of `unit_for`.
+    fn expected_unit(metric: MetricId, c: &str, t: &str, d: &str) -> String {
+        use MetricId::*;
+        match metric {
+            Cmax | Cmin | Clast | C0 | Cavgss => c.to_string(),
+            Tmax | Tmin | Tlast | Tlag | HalfLife | TerminalSpan | MrtInf | MrtSystem => {
+                t.to_string()
+            }
+            AucLast | AucPartial | AucTau | AucInfObs | AucInfPred => format!("{c}*{t}"),
+            AumcLast | AumcInfObs | AumcInfPred => format!("{c}*{t}^2"),
+            LambdaZ => format!("1/{t}"),
+            Cl | ClOverF | RenalClearance => format!("{d}/({c}*{t})"),
+            Vz | VzOverF | Vss => format!("{d}/{c}"),
+            CmaxDoseNormalized => format!("{c}/{d}"),
+            AucLastDoseNormalized => format!("{c}*{t}/{d}"),
+            PctAucExtrapolated | FluctuationPct | SwingPct => "%".to_string(),
+            AmountExcreted => d.to_string(),
+            PeakTroughRatio | RaccAuc | FractionExcreted | NumberTerminalHalfLives => String::new(),
+        }
+    }
+
+    fn batch_with_units(c: &str, t: &str, d: &str) -> BatchInput {
+        let mut batch = sample_batch();
+        batch.metadata.units = UnitSpecification::new(c, t, d).unwrap();
+        batch
+    }
+
+    #[test]
+    fn unit_for_covers_every_metric_for_default_and_custom_labels() {
+        let mut seen = std::collections::HashSet::new();
+        for metric in ALL_METRICS {
+            assert!(
+                seen.insert(format!("{metric:?}")),
+                "{metric:?} listed twice"
+            );
+        }
+        assert_eq!(seen.len(), 38);
+        for (c, t, d) in [
+            ("ng/mL", "h", "mg"),
+            ("µg/L", "min", "mg/kg"),
+            ("nmol/L", "day", "µg/kg"),
+        ] {
+            let batch = batch_with_units(c, t, d);
+            for metric in ALL_METRICS {
+                assert_eq!(
+                    unit_for(metric, &batch),
+                    expected_unit(metric, c, t, d),
+                    "{metric:?} with ({c}, {t}, {d})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unit_for_default_strings_are_unchanged() {
+        let batch = batch_with_units("ng/mL", "h", "mg");
+        for (metric, expected) in [
+            (MetricId::Cmax, "ng/mL"),
+            (MetricId::AucLast, "ng/mL*h"),
+            (MetricId::AumcLast, "ng/mL*h^2"),
+            (MetricId::LambdaZ, "1/h"),
+            (MetricId::Cl, "mg/(ng/mL*h)"),
+            (MetricId::Vz, "mg/ng/mL"),
+            (MetricId::C0, "ng/mL"),
+            (MetricId::Tlag, "h"),
+            (MetricId::AucPartial, "ng/mL*h"),
+            (MetricId::PctAucExtrapolated, "%"),
+            (MetricId::FractionExcreted, ""),
+        ] {
+            assert_eq!(unit_for(metric, &batch), expected, "{metric:?}");
+        }
+    }
+
+    #[test]
+    fn labels_change_input_hash_but_not_plan_hash_or_numbers() {
+        let default = batch_with_units("ng/mL", "h", "mg");
+        let custom = batch_with_units("nmol/L", "day", "µg/kg");
+        assert_ne!(compute_input_hash(&default), compute_input_hash(&custom));
+        // Whitespace around a label is trimmed before it is stored, so it cannot fork the hash.
+        assert_eq!(
+            compute_input_hash(&custom),
+            compute_input_hash(&batch_with_units(" nmol/L ", "day ", " µg/kg"))
+        );
+
+        let plan = sample_plan(vec![MetricId::Cmax, MetricId::AucLast, MetricId::Tmax]);
+        let on = |batch: &BatchInput| {
+            let tensor = TensorEngine::new(NdarrayBackend)
+                .execute(batch, &plan)
+                .unwrap();
+            let reference =
+                ReferenceEngine::new(ReferenceTerminalMode::RollingSufficientStatistics)
+                    .execute(batch, &plan)
+                    .unwrap();
+            let refit = ReferenceEngine::new(ReferenceTerminalMode::RefitEachSuffix)
+                .execute(batch, &plan)
+                .unwrap();
+            (tensor, reference, refit)
+        };
+        let (td, rd, fd) = on(&default);
+        let (tc, rc, fc) = on(&custom);
+        for (d_rows, c_rows) in [(&td, &tc), (&rd, &rc), (&fd, &fc)] {
+            for (d, c) in d_rows.iter().flatten().zip(c_rows.iter().flatten()) {
+                assert_eq!(d.value, c.value, "{:?}", d.metric);
+                assert_eq!(d.status, c.status);
+                assert_eq!(d.provenance.plan_hash, c.provenance.plan_hash);
+                assert_ne!(d.provenance.input_hash, c.provenance.input_hash);
+            }
+        }
+        // Tensor and both reference terminal modes label the same batch identically.
+        for (t, (r, f)) in tc
+            .iter()
+            .flatten()
+            .zip(rc.iter().flatten().zip(fc.iter().flatten()))
+        {
+            assert_eq!(t.unit, r.unit);
+            assert_eq!(t.unit, f.unit);
+        }
+        assert_eq!(tc[0][1].unit, "nmol/L*day");
+    }
+
     fn sample_plan(metrics: Vec<MetricId>) -> ExecutionPlan {
         ExecutionPlan {
             metrics,

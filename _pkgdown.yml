@@ -49,6 +49,7 @@ reference:
     desc: "Run and inspect the primary batch-level NCA engine."
     contents:
       - opnca
+      - opnca_units
       - diagnostics
       - terminal_candidates
       - terminal_rules

@@ -43,11 +43,130 @@ pub enum Route {
 
 /// Minimal unit bookkeeping. Full unit-consistency checking (spec §11.10) is not a
 /// Phase 1 deliverable; this only carries the labels through.
+///
+/// The three fields are opaque, caller-declared **display labels** (issue #71). They are
+/// never parsed, converted or checked for dimensional validity: the caller is responsible
+/// for supplying every value of a role in one consistent unit. A different label changes
+/// `input_hash` but never an estimate or the `plan_hash`. Build one from user input with
+/// [`UnitSpecification::new`], which applies [`validate_unit_label`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnitSpecification {
     pub concentration: String,
     pub time: String,
     pub dose: String,
+}
+
+/// Default concentration label of the direct CSV/NCA path.
+pub const DEFAULT_CONCENTRATION_UNIT: &str = "ng/mL";
+/// Default time label of the direct CSV/NCA path.
+pub const DEFAULT_TIME_UNIT: &str = "h";
+/// Default dose label of the direct CSV/NCA path.
+pub const DEFAULT_DOSE_UNIT: &str = "mg";
+/// Longest accepted unit label, in Unicode scalar values (`char`s) after trimming.
+pub const MAX_UNIT_LABEL_CHARS: usize = 64;
+
+impl Default for UnitSpecification {
+    fn default() -> Self {
+        Self {
+            concentration: DEFAULT_CONCENTRATION_UNIT.to_string(),
+            time: DEFAULT_TIME_UNIT.to_string(),
+            dose: DEFAULT_DOSE_UNIT.to_string(),
+        }
+    }
+}
+
+/// Why a unit label was rejected by [`validate_unit_label`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnitLabelError {
+    /// Empty, or only whitespace, after trimming.
+    Empty,
+    /// Contains a control character (including a newline or tab).
+    ControlCharacter,
+    /// Longer than [`MAX_UNIT_LABEL_CHARS`] characters after trimming.
+    TooLong { chars: usize },
+}
+
+impl std::fmt::Display for UnitLabelError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Empty => write!(f, "must not be empty or whitespace-only"),
+            Self::ControlCharacter => {
+                write!(f, "must not contain control characters or newlines")
+            }
+            Self::TooLong { chars } => write!(
+                f,
+                "is {chars} characters long; the limit is {MAX_UNIT_LABEL_CHARS}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for UnitLabelError {}
+
+/// A unit label rejected for a particular role (`concentration`, `time` or `dose`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnitSpecificationError {
+    pub role: &'static str,
+    pub reason: UnitLabelError,
+}
+
+impl std::fmt::Display for UnitSpecificationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "invalid {} unit label: it {}. Unit labels are free text shown next to results \
+             (for example `ng/mL`, `µg/L`, `h`, `day`, `mg/kg`); they are not parsed or converted",
+            self.role, self.reason
+        )
+    }
+}
+
+impl std::error::Error for UnitSpecificationError {}
+
+/// Validate one caller-declared unit label and return it trimmed.
+///
+/// The rules are deliberately minimal and predictable: leading and trailing whitespace is
+/// trimmed; an empty result, any control character (newline, tab, NUL, ...) or more than
+/// [`MAX_UNIT_LABEL_CHARS`] characters is rejected. Case and Unicode (such as `µ`) are
+/// preserved, and the spelling is never canonicalised or checked for dimensional meaning.
+pub fn validate_unit_label(label: &str) -> Result<String, UnitLabelError> {
+    let trimmed = label.trim();
+    if trimmed.is_empty() {
+        return Err(UnitLabelError::Empty);
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(UnitLabelError::ControlCharacter);
+    }
+    let chars = trimmed.chars().count();
+    if chars > MAX_UNIT_LABEL_CHARS {
+        return Err(UnitLabelError::TooLong { chars });
+    }
+    Ok(trimmed.to_string())
+}
+
+impl UnitSpecification {
+    /// Build a specification from caller-declared labels, validating each with
+    /// [`validate_unit_label`]. This is the one entry point CLI and programmatic callers use.
+    pub fn new(
+        concentration: &str,
+        time: &str,
+        dose: &str,
+    ) -> Result<Self, UnitSpecificationError> {
+        let check = |role: &'static str, label: &str| {
+            validate_unit_label(label).map_err(|reason| UnitSpecificationError { role, reason })
+        };
+        Ok(Self {
+            concentration: check("concentration", concentration)?,
+            time: check("time", time)?,
+            dose: check("dose", dose)?,
+        })
+    }
+
+    /// Re-run the label validation on an existing specification (defence in depth for
+    /// specifications built field by field), returning the normalised copy.
+    pub fn validated(&self) -> Result<Self, UnitSpecificationError> {
+        Self::new(&self.concentration, &self.time, &self.dose)
+    }
 }
 
 /// How the dense batch tensors are laid out in memory. Phase 1 only supports the
@@ -704,5 +823,84 @@ mod tests {
             round_tripped.metadata.profile_ids,
             batch.metadata.profile_ids
         );
+    }
+
+    #[test]
+    fn unit_specification_default_is_the_historical_labels() {
+        let d = UnitSpecification::default();
+        assert_eq!(
+            (d.concentration.as_str(), d.time.as_str(), d.dose.as_str()),
+            ("ng/mL", "h", "mg")
+        );
+        // The serde shape is pinned: `input_hash` hashes it.
+        assert_eq!(
+            serde_json::to_string(&d).unwrap(),
+            r#"{"concentration":"ng/mL","time":"h","dose":"mg"}"#
+        );
+    }
+
+    #[test]
+    fn unit_label_is_trimmed_and_keeps_case_and_unicode() {
+        assert_eq!(validate_unit_label("  µg/L \t").as_deref(), Ok("µg/L"));
+        assert_eq!(validate_unit_label("Day").as_deref(), Ok("Day"));
+        assert_eq!(validate_unit_label("nmol/L").as_deref(), Ok("nmol/L"));
+        // No canonicalisation: odd spellings pass through untouched.
+        assert_eq!(validate_unit_label("MG/kg").as_deref(), Ok("MG/kg"));
+        assert_eq!(validate_unit_label("ng / mL").as_deref(), Ok("ng / mL"));
+    }
+
+    #[test]
+    fn unit_label_rejects_empty_control_and_overlong() {
+        assert_eq!(validate_unit_label(""), Err(UnitLabelError::Empty));
+        assert_eq!(validate_unit_label(" \t "), Err(UnitLabelError::Empty));
+        assert_eq!(
+            validate_unit_label("mg\nL"),
+            Err(UnitLabelError::ControlCharacter)
+        );
+        assert_eq!(
+            validate_unit_label("m\u{0}g"),
+            Err(UnitLabelError::ControlCharacter)
+        );
+        assert_eq!(
+            validate_unit_label("a\tb"),
+            Err(UnitLabelError::ControlCharacter)
+        );
+        // The limit counts characters, not bytes, and applies after trimming.
+        let at_limit = "µ".repeat(MAX_UNIT_LABEL_CHARS);
+        assert!(validate_unit_label(&at_limit).is_ok());
+        assert_eq!(
+            validate_unit_label(&format!(" {at_limit} ")).as_deref(),
+            Ok(at_limit.as_str())
+        );
+        let over = "µ".repeat(MAX_UNIT_LABEL_CHARS + 1);
+        assert_eq!(
+            validate_unit_label(&over),
+            Err(UnitLabelError::TooLong {
+                chars: MAX_UNIT_LABEL_CHARS + 1
+            })
+        );
+    }
+
+    #[test]
+    fn unit_specification_new_names_the_failing_role() {
+        let ok = UnitSpecification::new(" nmol/L ", "day", "µg/kg").unwrap();
+        assert_eq!(ok.concentration, "nmol/L");
+        assert_eq!(ok.dose, "µg/kg");
+        for (args, role) in [
+            (("", "h", "mg"), "concentration"),
+            (("ng/mL", "  ", "mg"), "time"),
+            (("ng/mL", "h", "m\ng"), "dose"),
+        ] {
+            let err = UnitSpecification::new(args.0, args.1, args.2).unwrap_err();
+            assert_eq!(err.role, role);
+            assert!(err.to_string().contains(role), "{err}");
+        }
+        // `validated` re-checks a field-by-field specification.
+        let bad = UnitSpecification {
+            concentration: String::new(),
+            time: "h".into(),
+            dose: "mg".into(),
+        };
+        assert_eq!(bad.validated().unwrap_err().role, "concentration");
     }
 }

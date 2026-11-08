@@ -64,6 +64,15 @@ previous one. Once a dataset is loaded, the view provides:
   are adopted automatically only when exactly one conventional name (such as
   `LLOQ` or `BLQ`) is present and no other role uses it. Once a BLQ or LLOQ
   column is mapped, the Analyze view shows the three BLQ rules.
+* Unit labels, below the column mapping: three text inputs for the concentration,
+  time and dose labels, defaulting to `ng/mL`, `h` and `mg`. They declare the units
+  your data are already in and are labels only: the app converts nothing and reads
+  no unit from a column or a value, so use one consistent unit per column. The labels
+  are remembered with the mapping for that dataset, are sent with every calculation,
+  terminal-fit, outlier and morphometry request, appear in the results tables, the
+  chart axis titles (once changed), the Analyze view's generated code
+  (`units = opnca_units(...)`, shown only when they differ from the defaults), the
+  saved `analysis.R` (which states every option) and the analysis record. Changing only the labels never changes an estimate.
 * Optional grouping views. *Additional grouping columns* (a searchable list; the
   chosen columns show as removable chips) declare profile metadata such as
   `COHORT` or `ARM` that results can be viewed by. They are not part of the

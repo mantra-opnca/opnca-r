@@ -157,7 +157,8 @@
     var m = mapping();
     var body = {
       id: m.id, time: m.time, concentration: m.concentration, dose: m.dose, route: m.route,
-      terminal: currentRules()
+      terminal: currentRules(),
+      units: window.opncaUnits ? window.opncaUnits() : undefined
     };
     if (m.excluded) {
       body.excluded = m.excluded;

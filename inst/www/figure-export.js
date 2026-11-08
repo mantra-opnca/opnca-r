@@ -11,6 +11,11 @@
 // here so Results and Export share one set (meanSettings).
 window.opncaFigures = (function () {
   var theme = window.opncaPlotTheme;
+  // The unit labels of the run on screen (not the live inputs), for chart axis titles.
+  function runUnits() {
+    var r = window.opncaResults;
+    return r && r.config && r.config.units ? r.config.units : null;
+  }
 
   // The figures the app can draw, whether or not they have been drawn yet: the Export
   // view lists the others as "not drawn yet" and says where to draw them. `listed: false`
@@ -325,11 +330,11 @@ window.opncaFigures = (function () {
         hovertemplate: "t=%{x}<br>mean=%{y}<br>n=%{customdata}<extra></extra>"
       };
     });
-    var xTitle = response.time_basis === "nominal" ? "Nominal time" : "Time";
+    var xTitle = theme.axisTitle(response.time_basis === "nominal" ? "Nominal time" : "Time", "time", runUnits());
     return {
       traces: traces,
       layout: {
-        xaxis: { title: xTitle }, yaxis: { title: "Concentration", type: log ? "log" : "linear" },
+        xaxis: { title: xTitle }, yaxis: { title: theme.axisTitle("Concentration", "concentration", runUnits()), type: log ? "log" : "linear" },
         showlegend: grouped, legend: legendTitle ? { title: { text: legendTitle } } : {}
       }
     };

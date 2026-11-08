@@ -367,6 +367,18 @@
   NULL
 }
 
+# The caller-declared unit labels of a request (opnca-r#32): the optional `units` object
+# {concentration, time, dose}. Absent means opnca()'s defaults; anything present must name all
+# three roles and pass the same validation as opnca_units(), so a bad label is a clear error
+# before any calculation. Labels only: nothing is converted.
+.opnca_app_units <- function(body) {
+  value <- (body %||% list())[["units"]]
+  if (is.null(value)) {
+    return(opnca_units())
+  }
+  .opnca_check_units(value)
+}
+
 .opnca_app_observation_args <- function(data, body) {
   roles <- c("nominal_time", "infusion_duration", "lloq", "blq", "missing")
   cols <- list()
@@ -439,6 +451,7 @@
   blq_method <- body$blq_method %||% "conventional"
   tau <- .opnca_app_tau_arg(data, body)
   observation <- .opnca_app_observation_args(data, body)
+  units <- .opnca_app_units(body)
   plan <- .opnca_app_grouping_plan(data, body, col_args)
   group_by <- plan$union
 
@@ -451,7 +464,8 @@
       tau = tau,
       metrics = metrics, engine = engine, model = blq_model(blq_method),
       terminal = .opnca_app_build_terminal_rules(body$terminal),
-      group_by = if (length(group_by)) group_by else NULL
+      group_by = if (length(group_by)) group_by else NULL,
+      units = units
     ),
     observation
   ))
@@ -675,7 +689,8 @@
       metrics = c("lambda_z", "half_life", "terminal_span", "pct_auc_extrapolated"),
       engine = body$engine %||% "tensor",
       model = blq_model(body$blq_method %||% "conventional"),
-      terminal = terminal
+      terminal = terminal,
+      units = .opnca_app_units(body)
     ),
     observation
   ))
@@ -1550,6 +1565,12 @@
     ))
   }
 
+  units <- tryCatch(.opnca_app_units(body), error = function(e) e)
+  if (inherits(units, "error")) {
+    response$status <- 400L
+    return(.opnca_error_envelope("INVALID_UNITS", conditionMessage(units)))
+  }
+  args$units <- units
   result <- tryCatch(do.call(opnca_morphometry, c(list(data = data), args)), error = function(e) e)
   if (inherits(result, "error")) {
     response$status <- 422L
@@ -1694,6 +1715,11 @@
   }
 
   args$rules <- .opnca_app_build_outlier_rules(body)
+  units <- tryCatch(.opnca_app_units(body), error = function(e) e)
+  if (inherits(units, "error")) {
+    return(fail(400L, .opnca_error_envelope("INVALID_UNITS", conditionMessage(units))))
+  }
+  args$units <- units
   post <- function(result) {
     list(
       observation_outliers = result$observation_outliers,

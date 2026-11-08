@@ -25,7 +25,8 @@ opnca_tensors(
   engine = c("tensor", "reference"),
   stage = c("both", "input", "prepared"),
   fields = NULL,
-  output = NULL
+  output = NULL,
+  units = opnca_units()
 )
 
 \method{print}{opnca_analysis_tensors}(x, ...)
@@ -79,6 +80,12 @@ portable export - the same uncompressed \code{.npz} (named \code{f64}/\code{bool
 \code{prepared__concentration}, no pickled arrays) and \verb{<stem>.manifest.json} that
 \verb{opnca tensors} writes - in addition to returning the R object. The manifest from R
 has no input-file path or checksum, since R passes a data frame rather than a file.}
+
+\item{units}{Caller-declared unit labels, created with \code{\link[=opnca_units]{opnca_units()}}: the
+concentration, time and dose labels printed beside results (default \code{ng/mL}, \code{h},
+\code{mg}). Labels only: nothing is converted or rescaled, so supply every value of a
+role in one consistent unit. See \code{\link[=opnca_units]{opnca_units()}} for the rules and for what the
+labels do not do.}
 
 \item{x}{An \code{opnca_analysis_tensors} object.}
 

@@ -192,6 +192,7 @@ fn tensor_engine_chunked_execution_matches_unlimited() {
     let baseline = gather::gather_tensor_chunked(
         &engine,
         &cols,
+        &Default::default(),
         &metrics,
         &integration,
         &terminal,
@@ -209,6 +210,7 @@ fn tensor_engine_chunked_execution_matches_unlimited() {
         let candidate = gather::gather_tensor_chunked(
             &engine,
             &cols,
+            &Default::default(),
             &metrics,
             &integration,
             &terminal,
@@ -264,6 +266,7 @@ fn reference_engine_chunked_execution_matches_unlimited() {
     let baseline = gather::gather_reference_chunked(
         &engine,
         &cols,
+        &Default::default(),
         &metrics,
         &integration,
         &terminal,
@@ -280,6 +283,7 @@ fn reference_engine_chunked_execution_matches_unlimited() {
         let candidate = gather::gather_reference_chunked(
             &engine,
             &cols,
+            &Default::default(),
             &metrics,
             &integration,
             &terminal,
@@ -354,6 +358,7 @@ fn censored_likelihood_chunked_execution_matches_unlimited() {
     let baseline = gather::gather_tensor_censored_chunked(
         &engine,
         &cols,
+        &Default::default(),
         &metrics,
         &integration,
         &terminal,
@@ -370,6 +375,7 @@ fn censored_likelihood_chunked_execution_matches_unlimited() {
         let candidate = gather::gather_tensor_censored_chunked(
             &engine,
             &cols,
+            &Default::default(),
             &metrics,
             &integration,
             &terminal,
@@ -386,5 +392,129 @@ fn censored_likelihood_chunked_execution_matches_unlimited() {
             &candidate,
             &format!("CensoredLikelihood chunk_size={chunk_size}"),
         );
+    }
+}
+
+/// Caller-declared unit labels (issue #71) must survive chunking on every engine and
+/// terminal mode, and must never change a number.
+#[test]
+fn declared_unit_labels_survive_chunking_on_every_engine() {
+    use opnca_types::UnitSpecification;
+
+    let cols = sample_raw_columns();
+    let metrics = standard_metrics();
+    let integration = IntegrationPolicy {
+        method: IntegrationMethod::LinearUpLogDown,
+        bridge_missing: true,
+        actual_time_required: true,
+        aumc_linear_rule: opnca_policy::AumcLinearRule::default(),
+        iv_bolus_c0: opnca_policy::IvBolusC0Policy::default(),
+    };
+    let terminal = TerminalSelectionPolicy {
+        min_points: 3,
+        adjusted_r2_tolerance: 1e-4,
+        exclude_tmax: false,
+        require_positive_lambda: true,
+        min_adjusted_r2: None,
+        min_half_life_span: None,
+        max_auc_extrapolated_pct: None,
+        estimator: TerminalEstimator::Ols,
+        compatibility: CompatibilityMode::Pknca,
+    };
+    let route = RoutePolicy {
+        require_identifiable_systemic_volume: true,
+    };
+    let blq = BlqPolicy {
+        predose: BlqSubstitution::Zero,
+        postdose: BlqSubstitution::Exclude,
+        terminal: BlqSubstitution::Exclude,
+    };
+    let missingness = MissingnessPolicy::ExcludeAndBridge;
+    let custom = UnitSpecification::new("µg/L", "min", "mg/kg").unwrap();
+    let tensor = TensorEngine::new(NdarrayBackend);
+
+    let run_tensor = |units: &UnitSpecification, mem: &MemoryPolicy| {
+        gather::gather_tensor_chunked(
+            &tensor,
+            &cols,
+            units,
+            &metrics,
+            &integration,
+            &terminal,
+            &route,
+            &blq,
+            missingness,
+            mem,
+        )
+        .unwrap()
+    };
+    let run_reference = |mode: ReferenceTerminalMode, mem: &MemoryPolicy| {
+        gather::gather_reference_chunked(
+            &ReferenceEngine::new(mode),
+            &cols,
+            &custom,
+            &metrics,
+            &integration,
+            &terminal,
+            &route,
+            &blq,
+            missingness,
+            "reference",
+            mem,
+        )
+        .unwrap()
+    };
+
+    let default_baseline = run_tensor(&UnitSpecification::default(), &MemoryPolicy::unlimited());
+    let custom_baseline = run_tensor(&custom, &MemoryPolicy::unlimited());
+
+    // Labels are the only difference between the default and custom runs.
+    for (d, c) in default_baseline
+        .iter()
+        .flatten()
+        .zip(custom_baseline.iter().flatten())
+    {
+        assert_eq!(d.value.map(f64::to_bits), c.value.map(f64::to_bits));
+        assert_eq!(d.status, c.status);
+        assert_eq!(d.provenance.plan_hash, c.provenance.plan_hash);
+        assert_ne!(d.provenance.input_hash, c.provenance.input_hash);
+    }
+    let auc = custom_baseline[0]
+        .iter()
+        .find(|r| r.metric == MetricId::AucLast)
+        .unwrap();
+    assert_eq!(auc.unit, "µg/L*min");
+    let cl = custom_baseline[0]
+        .iter()
+        .find(|r| r.metric == MetricId::Cl)
+        .unwrap();
+    assert_eq!(cl.unit, "mg/kg/(µg/L*min)");
+
+    for chunk_size in [1, 5, 7] {
+        let mem = MemoryPolicy::with_chunk_size(chunk_size);
+        assert_results_identical(
+            &custom_baseline,
+            &run_tensor(&custom, &mem),
+            &format!("tensor, chunk_size={chunk_size}"),
+        );
+        for mode in [
+            ReferenceTerminalMode::RollingSufficientStatistics,
+            ReferenceTerminalMode::RefitEachSuffix,
+        ] {
+            let unchunked = run_reference(mode, &MemoryPolicy::unlimited());
+            assert_results_identical(
+                &unchunked,
+                &run_reference(mode, &mem),
+                &format!("reference {mode:?}, chunk_size={chunk_size}"),
+            );
+            // Same labels as the tensor engine for the same batch.
+            for (t, r) in custom_baseline
+                .iter()
+                .flatten()
+                .zip(unchunked.iter().flatten())
+            {
+                assert_eq!(t.unit, r.unit, "{:?}", t.metric);
+            }
+        }
     }
 }

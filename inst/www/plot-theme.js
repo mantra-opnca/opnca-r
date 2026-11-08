@@ -35,6 +35,12 @@ window.opncaPlotTheme = (function () {
     return target;
   }
 
+  // An axis title with the declared unit label (opnca-r#32): "Time (day)" once the labels
+  // were changed on the Data view, plain "Time" at the defaults, as it always read.
+  function axisTitle(text, role, units) {
+    return text + (window.opncaUnitSuffix && role ? window.opncaUnitSuffix(role, units) : "");
+  }
+
   function layout(extra) {
     var c = colors();
     var axis = {
@@ -49,8 +55,8 @@ window.opncaPlotTheme = (function () {
       plot_bgcolor: "rgba(0,0,0,0)",
       font: { family: css("--font") || "system-ui, sans-serif", color: c.fg, size: 13 },
       margin: { t: 24, r: 16, b: 48, l: 64 },
-      xaxis: merge({ title: { text: "Time", standoff: 8 } }, axis),
-      yaxis: merge({ title: { text: "Concentration", standoff: 8 } }, axis),
+      xaxis: merge({ title: { text: axisTitle("Time", "time"), standoff: 8 } }, axis),
+      yaxis: merge({ title: { text: axisTitle("Concentration", "concentration"), standoff: 8 } }, axis),
       legend: { orientation: "h", y: -0.22, font: { color: c.fg } },
       hoverlabel: { bgcolor: c.surface, bordercolor: c.border, font: { color: c.fg } }
     };
@@ -138,12 +144,12 @@ window.opncaPlotTheme = (function () {
     return {
       isLog: function () { return on; },
       axis: function (extra) {
-        var a = { title: { text: "Concentration", standoff: 8 }, type: on ? "log" : "linear" };
+        var a = { title: { text: axisTitle("Concentration", "concentration"), standoff: 8 }, type: on ? "log" : "linear" };
         Object.keys(extra || {}).forEach(function (k) { a[k] = extra[k]; });
         return a;
       }
     };
   }
 
-  return { colors: colors, layout: layout, config: config, palette: PALETTE, draw: draw, clear: clear, logToggle: logToggle };
+  return { colors: colors, layout: layout, axisTitle: axisTitle, config: config, palette: PALETTE, draw: draw, clear: clear, logToggle: logToggle };
 })();

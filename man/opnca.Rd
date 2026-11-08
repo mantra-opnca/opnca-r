@@ -37,7 +37,8 @@ opnca(
   route_require_identifiable_systemic_volume = TRUE,
   max_memory_mb = 512,
   chunk_size = NULL,
-  group_by = NULL
+  group_by = NULL,
+  units = opnca_units()
 )
 
 \method{as.data.frame}{opnca_fit}(x, ...)
@@ -152,6 +153,12 @@ profile but is not part of its identity. The values are returned after
 \code{profile_id}, as text, and \code{\link[=summary.opnca_fit]{summary.opnca_fit()}} summarises the results by their
 full combination. Names relabel a column (\code{c(COHORT = "GROUP:COHORT")}). See the
 "Grouping" section.}
+
+\item{units}{Caller-declared unit labels, created with \code{\link[=opnca_units]{opnca_units()}}: the
+concentration, time and dose labels printed beside results (default \code{ng/mL}, \code{h},
+\code{mg}). Labels only: nothing is converted or rescaled, so supply every value of a
+role in one consistent unit. See \code{\link[=opnca_units]{opnca_units()}} for the rules and for what the
+labels do not do.}
 
 \item{x}{An \code{opnca_fit} object.}
 

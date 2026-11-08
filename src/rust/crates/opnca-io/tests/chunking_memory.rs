@@ -121,6 +121,7 @@ fn chunking_strictly_bounds_peak_heap_allocation() {
     let res_unlimited = gather::gather_tensor_chunked(
         &engine,
         &cols,
+        &Default::default(),
         &metrics,
         &integration,
         &terminal,
@@ -139,6 +140,7 @@ fn chunking_strictly_bounds_peak_heap_allocation() {
     let res_chunked = gather::gather_tensor_chunked(
         &engine,
         &cols,
+        &Default::default(),
         &metrics,
         &integration,
         &terminal,
@@ -245,9 +247,12 @@ fn tensor_working_memory_scales_proportionally_with_chunk_size() {
 
     // 2. Measure peak memory during chunked tensor sub-batch execution (size = 50)
     let single_chunk_batch = {
-        let mut batches =
-            opnca_io::input::batch_from_columns_chunked(&cols, &MemoryPolicy::with_chunk_size(50))
-                .expect("chunked batch creation failed");
+        let mut batches = opnca_io::input::batch_from_columns_chunked(
+            &cols,
+            &MemoryPolicy::with_chunk_size(50),
+            &Default::default(),
+        )
+        .expect("chunked batch creation failed");
         assert_eq!(batches.len(), 40);
         batches.swap_remove(0)
     };

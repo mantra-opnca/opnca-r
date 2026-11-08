@@ -151,6 +151,12 @@ uncompressed `.npz` of named, non-pickled arrays (`input__concentration`,
 coordinates, units, layout, policies and per-profile provenance. It is the same file
 that `opnca tensors` writes; there is no separate R-side format.
 
+The `units` entry holds the concentration, time and dose labels. They are `ng/mL`,
+`h` and `mg` unless you declare others with `units = opnca_units(...)`, for example
+`opnca_tensors(data, units = opnca_units("nmol/L", "day", "µg/kg"))`; the printed
+object, `metadata$units` and the written manifest all show the declared labels. They
+are labels only, so the arrays are never rescaled.
+
 ```{r export}
 f <- tempfile(fileext = ".npz")
 paths <- write_opnca_tensors(x, f)

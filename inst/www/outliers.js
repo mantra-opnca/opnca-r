@@ -198,7 +198,7 @@
       }
     });
     theme.draw(chartDiv, traces, theme.layout({
-      xaxis: { title: "Time" }, yaxis: logScale.axis(),
+      xaxis: { title: theme.axisTitle("Time", "time") }, yaxis: logScale.axis(),
       legend: { orientation: "h", y: -0.25 }, margin: { t: 24, r: 16, b: 90, l: 64 }
     }), { figure: "outliers-review" }).then(function () {
       if (!review.clickBound && chartDiv.on) {
@@ -468,7 +468,8 @@
         { name: "run_metric", value: !config.run_metric ? true : null, raw: "FALSE" },
         { name: "loto_sensitivity", value: !config.loto_sensitivity ? true : null, raw: "FALSE" },
         { name: "bias_sensitivity", value: !config.bias_sensitivity ? true : null, raw: "FALSE" },
-        { name: "engine", value: config.engine, default: "tensor", raw: R.quote(config.engine) }
+        { name: "engine", value: config.engine, default: "tensor", raw: R.quote(config.engine) },
+        window.opncaUnitsArg()
       ];
           var head = R.loadLines();
       if (exclusionCode) { head.push("", exclusionCode); }
@@ -502,6 +503,7 @@
     renderCode();
   });
   document.addEventListener("opnca:schema", renderCode);
+  document.addEventListener("opnca:units", renderCode);
   // Data changed under a finished screening (for example after applying
   // exclusions): redraw the chart from the new data so excluded points show as
   // excluded; if the data no longer fits, drop the stale result.
@@ -565,7 +567,8 @@
       metrics: config.metrics,
       run_observation: config.run_observation, run_trajectory: config.run_trajectory, run_metric: config.run_metric,
       loto_sensitivity: config.loto_sensitivity, bias_sensitivity: config.bias_sensitivity,
-      engine: config.engine
+      engine: config.engine,
+      units: window.opncaUnits ? window.opncaUnits() : undefined
     };
     Object.keys(config.rules).forEach(function (key) {
       body[key] = config.rules[key] === null ? "" : config.rules[key];

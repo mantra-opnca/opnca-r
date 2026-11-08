@@ -53,6 +53,8 @@ pub enum IoError {
     UnknownFormat(String),
     #[error("{0}")]
     Grouping(#[from] crate::grouping::GroupingError),
+    #[error("{0}")]
+    Units(#[from] opnca_types::UnitSpecificationError),
 }
 
 #[derive(Debug, Error)]

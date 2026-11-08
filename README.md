@@ -99,6 +99,7 @@ walk-through with screenshots.
 | Function | Purpose |
 |---|---|
 | `opnca()` | Batch NCA with configurable terminal, BLQ, missing-value and exclusion policies. |
+| `opnca_units()` | Declare the concentration, time and dose labels of a calculation (labels only; nothing is converted). |
 | `opnca_tensors()` | The aligned concentration, time and observation-state tensors an analysis consumes, with NumPy and `.npz` export. |
 | `opnca_bioequivalence()` | Built-in or custom-design bioequivalence and relative-bioavailability summaries. |
 | `screen_outliers()` | Point, trajectory, metric, crossover-delta and leverage diagnostics. |

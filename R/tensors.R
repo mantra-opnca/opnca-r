@@ -96,7 +96,9 @@ opnca_tensors <- function(data,
                           engine = c("tensor", "reference"),
                           stage = c("both", "input", "prepared"),
                           fields = NULL,
-                          output = NULL) {
+                          output = NULL,
+                          units = opnca_units()) {
+  units <- .opnca_check_units(units)
   missingness <- match.arg(missingness)
   engine <- match.arg(engine)
   stage <- match.arg(stage)
@@ -140,7 +142,10 @@ opnca_tensors <- function(data,
     stages = stages,
     fields = fields,
     engine = engine,
-    output = output_path
+    output = output_path,
+    concentration_unit = units$concentration,
+    time_unit = units$time,
+    dose_unit = units$dose
   )
 
   snapshots <- lapply(raw, .opnca_tensors_snapshot, engine = engine)
@@ -163,7 +168,7 @@ opnca_tensors <- function(data,
     blq = blq, missing = missing, excluded = excluded,
     blq_predose = blq_predose, blq_postdose = blq_postdose,
     blq_terminal = blq_terminal, missingness = missingness, engine = engine,
-    stage = stage, fields = fields
+    stage = stage, fields = fields, units = units
   )
   result
 }

@@ -282,8 +282,27 @@ pub fn route_error(profile_id: &str, row: usize, raw: &str) -> IoError {
 }
 
 /// Group raw rows by profile id (preserving first-seen order), sort each profile's
-/// rows by ascending actual time, and pad to a dense `[profile, T]` batch.
+/// rows by ascending actual time, and pad to a dense `[profile, T]` batch, labelled with
+/// the default units (`ng/mL`, `h`, `mg`).
+///
+/// This is the compatibility wrapper around [`batch_from_columns_with_units`]; callers whose
+/// values are in other consistent units should declare labels there instead.
 pub fn batch_from_columns(cols: &RawColumns) -> Result<BatchInput, IoError> {
+    batch_from_columns_with_units(cols, &UnitSpecification::default())
+}
+
+/// Like [`batch_from_columns`], but labels the batch with caller-declared units (issue #71).
+///
+/// The labels are display/provenance metadata only: no numeric value is rescaled, nothing is
+/// inferred from the data, and both scientific engines receive the same numbers whatever the
+/// labels are. They are validated here ([`opnca_types::validate_unit_label`]) and stored in
+/// `BatchMetadata.units`, which feeds `input_hash` (not `plan_hash`). Units describe the
+/// batch, not an observation tensor, so they are an argument and not a `RawColumns` field.
+pub fn batch_from_columns_with_units(
+    cols: &RawColumns,
+    units: &UnitSpecification,
+) -> Result<BatchInput, IoError> {
+    let units = units.validated()?;
     let n_rows = cols.ids.len();
     if n_rows == 0 {
         return Err(IoError::Empty);
@@ -435,11 +454,7 @@ pub fn batch_from_columns(cols: &RawColumns) -> Result<BatchInput, IoError> {
             interval_bounds,
             urine: None,
             first_dose_profile_index: None,
-            units: UnitSpecification {
-                concentration: "ng/mL".into(),
-                time: "h".into(),
-                dose: "mg".into(),
-            },
+            units,
         },
     })
 }
@@ -546,18 +561,23 @@ pub fn partition_raw_columns(cols: &RawColumns, chunk_size: usize) -> Vec<RawCol
     chunks
 }
 
-/// Convert raw columns into one or more [`BatchInput`] tensors according to the provided [`MemoryPolicy`].
+/// Convert raw columns into one or more [`BatchInput`] tensors according to the provided
+/// [`MemoryPolicy`]; every chunk carries the same declared `units`.
 pub fn batch_from_columns_chunked(
     cols: &RawColumns,
     memory_policy: &MemoryPolicy,
+    units: &UnitSpecification,
 ) -> Result<Vec<BatchInput>, IoError> {
     let (n_profiles, max_t) = profile_summary(cols);
     let chunk_size = memory_policy.compute_chunk_size(n_profiles, max_t);
     if chunk_size >= n_profiles {
-        Ok(vec![batch_from_columns(cols)?])
+        Ok(vec![batch_from_columns_with_units(cols, units)?])
     } else {
         let chunks = partition_raw_columns(cols, chunk_size);
-        chunks.iter().map(batch_from_columns).collect()
+        chunks
+            .iter()
+            .map(|chunk| batch_from_columns_with_units(chunk, units))
+            .collect()
     }
 }
 
@@ -1054,11 +1074,7 @@ pub fn synthetic_batch(n_profiles: usize, n_time: usize) -> BatchInput {
             interval_bounds: None,
             urine: None,
             first_dose_profile_index: None,
-            units: UnitSpecification {
-                concentration: "ng/mL".into(),
-                time: "h".into(),
-                dose: "mg".into(),
-            },
+            units: UnitSpecification::default(),
         },
     }
 }
@@ -1153,11 +1169,7 @@ pub fn realistic_batch(n_profiles: usize, n_time: usize, seed: u64) -> BatchInpu
             interval_bounds: None,
             urine: None,
             first_dose_profile_index: None,
-            units: UnitSpecification {
-                concentration: "ng/mL".into(),
-                time: "h".into(),
-                dose: "mg".into(),
-            },
+            units: UnitSpecification::default(),
         },
     }
 }
@@ -1199,6 +1211,82 @@ mod tests {
 
     use super::*;
     use std::io::Write;
+
+    fn two_profile_columns() -> RawColumns {
+        RawColumns {
+            ids: vec!["A".into(), "A".into(), "B".into(), "B".into()],
+            actual_time: vec![0.0, 1.0, 0.0, 1.0],
+            nominal_time: None,
+            concentration: vec![10.0, 5.0, 20.0, 8.0],
+            dose: vec![100.0; 4],
+            route: vec!["extravascular".into(); 4],
+            infusion_duration: None,
+            lloq: None,
+            blq: None,
+            missing: None,
+            excluded: None,
+            interval: None,
+        }
+    }
+
+    #[test]
+    fn batch_from_columns_defaults_to_the_historical_labels() {
+        let batch = batch_from_columns(&two_profile_columns()).unwrap();
+        assert_eq!(batch.metadata.units, UnitSpecification::default());
+        let explicit =
+            batch_from_columns_with_units(&two_profile_columns(), &UnitSpecification::default())
+                .unwrap();
+        assert_eq!(explicit.metadata.units, batch.metadata.units);
+    }
+
+    #[test]
+    fn declared_labels_reach_the_batch_without_touching_numbers() {
+        let cols = two_profile_columns();
+        let units = UnitSpecification::new(" nmol/L ", "day", "µg/kg").unwrap();
+        let custom = batch_from_columns_with_units(&cols, &units).unwrap();
+        let default = batch_from_columns(&cols).unwrap();
+        assert_eq!(custom.metadata.units.concentration, "nmol/L");
+        assert_eq!(custom.metadata.units.time, "day");
+        assert_eq!(custom.metadata.units.dose, "µg/kg");
+        assert_eq!(custom.concentration, default.concentration);
+        assert_eq!(custom.actual_time, default.actual_time);
+        assert_eq!(custom.metadata.dose, default.metadata.dose);
+    }
+
+    #[test]
+    fn invalid_labels_fail_before_any_batch_is_built() {
+        let bad = UnitSpecification {
+            concentration: "ng/mL".into(),
+            time: "  ".into(),
+            dose: "mg".into(),
+        };
+        let err = batch_from_columns_with_units(&two_profile_columns(), &bad).unwrap_err();
+        assert!(matches!(err, IoError::Units(_)));
+        assert!(err.to_string().contains("time unit label"), "{err}");
+    }
+
+    #[test]
+    fn chunked_batches_all_carry_the_declared_labels() {
+        let mut cols = two_profile_columns();
+        for extra in ["C", "D", "E"] {
+            cols.ids.extend([extra.to_string(), extra.to_string()]);
+            cols.actual_time.extend([0.0, 1.0]);
+            cols.concentration.extend([9.0, 4.0]);
+            cols.dose.extend([100.0, 100.0]);
+            cols.route
+                .extend(std::iter::repeat_n("extravascular".to_string(), 2));
+        }
+        let units = UnitSpecification::new("µg/L", "min", "mg/kg").unwrap();
+        let batches =
+            batch_from_columns_chunked(&cols, &MemoryPolicy::with_chunk_size(2), &units).unwrap();
+        assert!(batches.len() > 1, "expected the input to be split");
+        for batch in &batches {
+            assert_eq!(batch.metadata.units, units);
+        }
+        let whole = batch_from_columns_chunked(&cols, &MemoryPolicy::unlimited(), &units).unwrap();
+        assert_eq!(whole.len(), 1);
+        assert_eq!(whole[0].metadata.units, units);
+    }
 
     #[test]
     fn batch_from_columns_pads_ragged_profiles() {

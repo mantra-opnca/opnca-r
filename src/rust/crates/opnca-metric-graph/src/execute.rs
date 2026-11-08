@@ -92,24 +92,49 @@ fn unavailable() -> (Option<f64>, ResultStatus, Vec<QualityFlag>) {
     (None, ResultStatus::InsufficientData, Vec::new())
 }
 
-/// Best-effort display unit for a metric, composed from the batch's own unit labels.
+/// Display unit for a metric, composed from the batch's own caller-declared unit labels
+/// (`C` = concentration, `T` = time, `D` = dose; issue #71).
+///
+/// The labels are opaque text, never parsed or converted, so the result is a faithful
+/// composition and not a claim of dimensional validity. Patterns (the default labels give
+/// `ng/mL`, `h`, `mg`):
+///
+/// | metric family | unit |
+/// |---|---|
+/// | concentration (`Cmax`, `Cmin`, `Clast`, `Cavgss`, `C0`) | `C` |
+/// | time (`Tmax`, `Tmin`, `Tlast`, `Tlag`, half-life, MRT, spans) | `T` |
+/// | AUC (`AucLast`, `AucTau`, `AucInf*`, `AucPartial`) | `C*T` |
+/// | AUMC | `C*T^2` |
+/// | `LambdaZ` | `1/T` |
+/// | clearance (`Cl`, `ClOverF`, `RenalClearance`) | `D/(C*T)` |
+/// | volume (`Vz`, `VzOverF`, `Vss`) | `D/C` |
+/// | dose-normalised `Cmax` / `AUC` | `C/D` / `C*T/D` |
+/// | percentages | `%` |
+/// | dimensionless ratios and counts | empty |
+///
+/// Urine metrics keep their existing treatment: `AmountExcreted` is labelled with the dose
+/// label and `RenalClearance` uses the clearance pattern. The three-label model does not
+/// validate urine concentration/volume dimensions.
 pub fn unit_for(metric: MetricId, batch: &BatchInput) -> String {
     let c = &batch.metadata.units.concentration;
     let t = &batch.metadata.units.time;
     let d = &batch.metadata.units.dose;
     match metric {
-        MetricId::Cmax | MetricId::Cmin | MetricId::Clast => c.clone(),
+        MetricId::Cmax | MetricId::Cmin | MetricId::Clast | MetricId::C0 => c.clone(),
         MetricId::CmaxDoseNormalized => format!("{c}/{d}"),
         MetricId::Tmax
         | MetricId::Tmin
         | MetricId::Tlast
         | MetricId::HalfLife
         | MetricId::TerminalSpan
+        | MetricId::Tlag
         | MetricId::MrtInf
         | MetricId::MrtSystem => t.clone(),
-        MetricId::AucLast | MetricId::AucTau | MetricId::AucInfObs | MetricId::AucInfPred => {
-            format!("{c}*{t}")
-        }
+        MetricId::AucLast
+        | MetricId::AucTau
+        | MetricId::AucInfObs
+        | MetricId::AucInfPred
+        | MetricId::AucPartial => format!("{c}*{t}"),
         MetricId::AucLastDoseNormalized => format!("{c}*{t}/{d}"),
         MetricId::AumcLast | MetricId::AumcInfObs | MetricId::AumcInfPred => {
             format!("{c}*{t}^2")
@@ -126,7 +151,6 @@ pub fn unit_for(metric: MetricId, batch: &BatchInput) -> String {
         | MetricId::RaccAuc
         | MetricId::FractionExcreted
         | MetricId::NumberTerminalHalfLives => String::new(),
-        MetricId::C0 | MetricId::Tlag | MetricId::AucPartial => String::new(),
     }
 }
 

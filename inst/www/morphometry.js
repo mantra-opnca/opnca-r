@@ -106,7 +106,7 @@
         });
       }
     });
-    theme.draw(chartDiv, traces, theme.layout({ xaxis: { title: "Time" }, yaxis: logScale.axis(), showlegend: true, legend: { orientation: "h", y: -0.25 }, margin: { t: 24, r: 16, b: 90, l: 64 } }), { figure: "morphometry-profile" });
+    theme.draw(chartDiv, traces, theme.layout({ xaxis: { title: theme.axisTitle("Time", "time") }, yaxis: logScale.axis(), showlegend: true, legend: { orientation: "h", y: -0.25 }, margin: { t: 24, r: 16, b: 90, l: 64 } }), { figure: "morphometry-profile" });
   }
 
   function renderSummary(exposures, attributions) {
@@ -246,6 +246,7 @@
         var raw = (key === "mcmc_draws" || key === "dense_points") ? config[key] + "L" : String(config[key]);
         args.push({ name: key, value: config[key], default: DEFAULTS[key], raw: raw });
       });
+      args.push(window.opncaUnitsArg());
           var head = R.loadLines();
       if (exclusionCode) { head.push("", exclusionCode); }
       return head.join("\n") + "\n\n" + R.render("morphometry_fit", "opnca_morphometry", R.dataName(), args);
@@ -269,6 +270,7 @@
   form.addEventListener("input", function () { renderCode(); exclusionNote.refresh(); });
   exclusionNote.refresh();
   document.addEventListener("opnca:schema", renderCode);
+  document.addEventListener("opnca:units", renderCode);
   renderCode();
 
   codeCopyButton.addEventListener("click", async function () {
@@ -283,6 +285,7 @@
   form.addEventListener("submit", async function (event) {
     event.preventDefault();
     var body = buildConfig();
+    body.units = window.opncaUnits ? window.opncaUnits() : undefined;
 
     var submitButton = runButton;
     try {

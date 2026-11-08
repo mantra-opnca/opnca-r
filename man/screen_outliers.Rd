@@ -32,7 +32,8 @@ screen_outliers(
   run_metric = TRUE,
   loto_sensitivity = TRUE,
   bias_sensitivity = TRUE,
-  engine = c("tensor", "reference")
+  engine = c("tensor", "reference"),
+  units = opnca_units()
 )
 
 \method{as.data.frame}{opnca_outliers}(x, ...)
@@ -107,6 +108,12 @@ bias-sensitivity per metric (default \code{TRUE}). Unlike
 design and works on any batch, including a single-arm cohort.}
 
 \item{engine}{Execution engine: \code{"tensor"} (default) or \code{"reference"}.}
+
+\item{units}{Caller-declared unit labels, created with \code{\link[=opnca_units]{opnca_units()}}: the
+concentration, time and dose labels printed beside results (default \code{ng/mL}, \code{h},
+\code{mg}). Labels only: nothing is converted or rescaled, so supply every value of a
+role in one consistent unit. See \code{\link[=opnca_units]{opnca_units()}} for the rules and for what the
+labels do not do.}
 
 \item{x}{An \code{opnca_outliers} object.}
 

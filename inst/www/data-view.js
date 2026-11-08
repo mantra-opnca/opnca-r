@@ -139,6 +139,11 @@
     return currentSchema ? mappingKey(currentSchema) : null;
   };
 
+  // Whether this session remembers choices (persist_mapping); the unit labels follow it.
+  window.opncaPersistsMapping = function () {
+    return persistMapping();
+  };
+
   // The unscoped key of earlier versions leaked between datasets: drop it.
   window.opncaStorage.remove("opnca.mapping");
 

@@ -29,7 +29,8 @@ opnca_morphometry(
   spike_z_threshold = 3.5,
   cohort_evidence_threshold = 0.2,
   blq_penalty_weight = 1,
-  dense_points = 100L
+  dense_points = 100L,
+  units = opnca_units()
 )
 
 \method{as.data.frame}{opnca_morphometry}(x, ...)
@@ -85,6 +86,12 @@ exposures is computed from the remaining points (an interior exclusion is bridge
 \item{blq_penalty_weight}{Weight applied to one-sided Tobit barrier penalty (default 1.0).}
 
 \item{dense_points}{Number of evaluation points per profile for continuous curves (default 100).}
+
+\item{units}{Caller-declared unit labels, created with \code{\link[=opnca_units]{opnca_units()}}: the
+concentration, time and dose labels printed beside results (default \code{ng/mL}, \code{h},
+\code{mg}). Labels only: nothing is converted or rescaled, so supply every value of a
+role in one consistent unit. See \code{\link[=opnca_units]{opnca_units()}} for the rules and for what the
+labels do not do.}
 
 \item{x}{An \code{opnca_morphometry} object.}
 

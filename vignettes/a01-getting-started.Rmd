@@ -56,6 +56,14 @@ fit <- opnca(theoph, metrics = c("cmax", "tmax", "auclast", "lambda_z", "half_li
 fit
 ```
 
+The `unit` column is labelled `ng/mL`, `h` and `mg` by default. If your data are in other, internally consistent units, declare them with `opnca_units()`. This changes the labels only: no value is converted or rescaled.
+
+```{r units}
+units <- opnca_units(concentration = "nmol/L", time = "day", dose = "µg/kg")
+labelled <- opnca(theoph, metrics = c("cmax", "auclast", "cl_f"), units = units)
+unique(as.data.frame(labelled)[, c("metric", "unit")])
+```
+
 `fit` is an `opnca_fit` object. `as.data.frame()` gives the same tidy
 long-format table (`profile_id`, `metric`, `estimand`, `value`, `status`, ...)
 shown above:

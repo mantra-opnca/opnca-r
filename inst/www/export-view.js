@@ -10,6 +10,11 @@
   var api = window.opncaApi;
   var stats = window.opncaStats;
   var theme = window.opncaPlotTheme;
+  // The unit labels of the run on screen (not the live inputs), for chart axis titles.
+  function runUnits() {
+    var r = window.opncaResults;
+    return r && r.config && r.config.units ? r.config.units : null;
+  }
   var F = window.opncaFigures;
   var els = {
     empty: document.getElementById("ex-empty"),
@@ -253,7 +258,7 @@
           line: { color: color, width: 1.2 }, marker: { color: color, size: 5 }
         };
       }),
-      layout: { xaxis: { title: "Time" }, yaxis: { title: "Concentration", type: log ? "log" : "linear" }, showlegend: grouped || ids.length <= 12, legend: legendTitle }
+      layout: { xaxis: { title: theme.axisTitle("Time", "time", runUnits()) }, yaxis: { title: theme.axisTitle("Concentration", "concentration", runUnits()), type: log ? "log" : "linear" }, showlegend: grouped || ids.length <= 12, legend: legendTitle }
     };
   }
 

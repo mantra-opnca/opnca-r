@@ -40,7 +40,8 @@ opnca_bioequivalence(
   missingness = c("exclude-and-bridge", "exclude-no-bridge"),
   integration = c("linear-up-log-down", "linear", "log-down"),
   iv_bolus_c0 = c("back-extrapolate", "none"),
-  engine = c("tensor", "reference")
+  engine = c("tensor", "reference"),
+  units = opnca_units()
 )
 
 \method{as.data.frame}{opnca_be}(x, ...)
@@ -134,6 +135,12 @@ reproduces them.}
 Releases before 0.2.5 omitted that area.}
 
 \item{engine}{Execution engine: \code{"tensor"} (default) or \code{"reference"}.}
+
+\item{units}{Caller-declared unit labels, created with \code{\link[=opnca_units]{opnca_units()}}: the
+concentration, time and dose labels printed beside results (default \code{ng/mL}, \code{h},
+\code{mg}). Labels only: nothing is converted or rescaled, so supply every value of a
+role in one consistent unit. See \code{\link[=opnca_units]{opnca_units()}} for the rules and for what the
+labels do not do.}
 
 \item{x}{An \code{opnca_be} object.}
 

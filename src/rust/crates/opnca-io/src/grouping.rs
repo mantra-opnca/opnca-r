@@ -886,6 +886,26 @@ mod tests {
     }
 
     #[test]
+    fn rows_with_different_unit_labels_are_never_merged() {
+        // Unit labels are caller-declared text; a summary row is specific to one label, so
+        // values labelled differently are not pooled even for the same metric and group.
+        let g = ProfileGroups::none();
+        let mut other = input("S2", "cmax", "observed_only", "ok", Some(30.0));
+        other.unit = "nmol/L".into();
+        let inputs = vec![
+            input("S1", "cmax", "observed_only", "ok", Some(10.0)),
+            other,
+            input("S3", "cmax", "observed_only", "ok", Some(20.0)),
+        ];
+        let out = summarize(&inputs, &g, None).unwrap();
+        assert_eq!(out.rows.len(), 2);
+        let ng = out.rows.iter().find(|r| r.unit == "ng/mL").unwrap();
+        let nmol = out.rows.iter().find(|r| r.unit == "nmol/L").unwrap();
+        assert_eq!((ng.n_contributing, ng.mean), (2, Some(15.0)));
+        assert_eq!((nmol.n_contributing, nmol.mean), (1, Some(30.0)));
+    }
+
+    #[test]
     fn estimands_and_statuses_are_never_pooled() {
         let g = ProfileGroups::none();
         let mut flagged = input("S2", "lambda_z", "observed_only", "ok", Some(0.2));

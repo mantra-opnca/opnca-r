@@ -146,7 +146,9 @@
       // the usable views and the default. `group_by` is the union of columns one opnca()
       // call needs for them, kept for the generated code; the server groups by `grouping`.
       grouping: groupingRequest(),
-      group_by: (window.opncaMapping ? window.opncaMapping().group_by : null) || []
+      group_by: (window.opncaMapping ? window.opncaMapping().group_by : null) || [],
+      // Unit labels (opnca-r#32): labels only, chosen on the Data view; the server validates them.
+      units: window.opncaUnits ? window.opncaUnits() : { concentration: "ng/mL", time: "h", dose: "mg" }
     };
     // Optional observation roles (nominal time, LLOQ, BLQ, missing, infusion
     // duration), also chosen on the Data view.
@@ -258,6 +260,11 @@
       if (config.group_by.length > 0) {
         argLines.push("group_by = " + rVector(config.group_by));
       }
+      // Stated only when the labels differ from opnca()'s defaults (ng/mL, h, mg).
+      if (window.opncaUnitsAreDefault && !window.opncaUnitsAreDefault() && !window.opncaUnitsProblem()) {
+        argLines.push("units = opnca_units(concentration = " + R.quote(config.units.concentration) +
+          ", time = " + R.quote(config.units.time) + ", dose = " + R.quote(config.units.dose) + ")");
+      }
       if (config.engine && config.engine !== "tensor") argLines.push('engine = "' + config.engine + '"');
       // Stated even when conventional where the session requires every setting.
       if (config.blq_method && (config.blq_method !== "conventional" || requireExplicitSettings())) {
@@ -355,6 +362,7 @@
     applyQcGate(window.opncaQc);
   });
   document.addEventListener("opnca:mapping", render);
+  document.addEventListener("opnca:units", render);
   // A different default or view definition changes the generated summary lines.
   document.addEventListener("opnca:grouping", render);
   // A newly loaded dataset starts from its own interval: a steady-state demo
@@ -398,6 +406,11 @@
 
   previewButton.addEventListener("click", async function () {
     try {
+      var unitsProblem = window.opncaUnitsProblem ? window.opncaUnitsProblem() : "";
+      if (unitsProblem) {
+        window.opncaSetStatus(unitsProblem, true);
+        return;
+      }
       window.opncaSetBusy(previewButton, true);
       window.opncaSetStatus("Running opnca() with these options...");
       var config = buildConfig();

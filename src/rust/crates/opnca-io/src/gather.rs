@@ -21,7 +21,7 @@ use opnca_reference_engine::ReferenceEngine;
 use opnca_tensor_engine::TensorEngine;
 use opnca_types::{
     BatchInput, Estimand, ImputationProvenance, MetricId, MetricProvenance, MetricResult,
-    ModelProvenance, QualityFlag, ResultStatus,
+    ModelProvenance, QualityFlag, ResultStatus, UnitSpecification,
 };
 
 use crate::error::GatherError;
@@ -691,13 +691,16 @@ pub fn gather_reference(
 }
 
 /// Compute [`MetricResult`]s for raw columns across one or more chunks using the tensor engine,
-/// respecting the provided [`MemoryPolicy`]. Always uses the default fused
+/// respecting the provided [`MemoryPolicy`]. `units` are the caller-declared display labels
+/// every chunk is batched with (see [`input::batch_from_columns_with_units`]); the chunked
+/// functions below all take them the same way. Always uses the default fused
 /// exposure kernel; see [`gather_tensor_chunked_with_strategy`] to select an
 /// alternate strategy.
 #[allow(clippy::too_many_arguments)]
 pub fn gather_tensor_chunked<B>(
     engine: &TensorEngine<B>,
     cols: &RawColumns,
+    units: &UnitSpecification,
     metrics: &[MetricId],
     integration: &IntegrationPolicy,
     terminal: &TerminalSelectionPolicy,
@@ -717,6 +720,7 @@ where
     gather_tensor_chunked_with_strategy(
         engine,
         cols,
+        units,
         metrics,
         integration,
         terminal,
@@ -734,6 +738,7 @@ where
 pub fn gather_tensor_chunked_with_strategy<B>(
     engine: &TensorEngine<B>,
     cols: &RawColumns,
+    units: &UnitSpecification,
     metrics: &[MetricId],
     integration: &IntegrationPolicy,
     terminal: &TerminalSelectionPolicy,
@@ -755,7 +760,7 @@ where
     let chunk_size = memory.compute_chunk_size(n_profiles, max_t);
 
     if chunk_size >= n_profiles {
-        let batch = input::batch_from_columns(cols).map_err(GatherError::from)?;
+        let batch = input::batch_from_columns_with_units(cols, units).map_err(GatherError::from)?;
         return gather_tensor_with_strategy(
             engine,
             &batch,
@@ -771,7 +776,7 @@ where
 
     let mut all_results = Vec::with_capacity(n_profiles);
     input::for_each_raw_chunk::<GatherError, _>(cols, chunk_size, |chunk| {
-        let chunk_batch = input::batch_from_columns(chunk)?;
+        let chunk_batch = input::batch_from_columns_with_units(chunk, units)?;
         let chunk_results = gather_tensor_with_strategy(
             engine,
             &chunk_batch,
@@ -795,6 +800,7 @@ where
 pub fn gather_tensor_censored_chunked<B>(
     engine: &TensorEngine<B>,
     cols: &RawColumns,
+    units: &UnitSpecification,
     metrics: &[MetricId],
     integration: &IntegrationPolicy,
     terminal: &TerminalSelectionPolicy,
@@ -816,7 +822,7 @@ where
     let chunk_size = memory.compute_chunk_size(n_profiles, max_t);
 
     if chunk_size >= n_profiles {
-        let batch = input::batch_from_columns(cols).map_err(GatherError::from)?;
+        let batch = input::batch_from_columns_with_units(cols, units).map_err(GatherError::from)?;
         return gather_tensor_censored(
             engine,
             &batch,
@@ -832,7 +838,7 @@ where
 
     let mut all_results = Vec::with_capacity(n_profiles);
     input::for_each_raw_chunk::<GatherError, _>(cols, chunk_size, |chunk| {
-        let chunk_batch = input::batch_from_columns(chunk)?;
+        let chunk_batch = input::batch_from_columns_with_units(chunk, units)?;
         let chunk_results = gather_tensor_censored(
             engine,
             &chunk_batch,
@@ -856,6 +862,7 @@ where
 pub fn gather_tensor_imputed_chunked<B>(
     engine: &TensorEngine<B>,
     cols: &RawColumns,
+    units: &UnitSpecification,
     metrics: &[MetricId],
     integration: &IntegrationPolicy,
     terminal: &TerminalSelectionPolicy,
@@ -877,7 +884,7 @@ where
     let chunk_size = memory.compute_chunk_size(n_profiles, max_t);
 
     if chunk_size >= n_profiles {
-        let batch = input::batch_from_columns(cols).map_err(GatherError::from)?;
+        let batch = input::batch_from_columns_with_units(cols, units).map_err(GatherError::from)?;
         return gather_tensor_imputed(
             engine,
             &batch,
@@ -893,7 +900,7 @@ where
 
     let mut all_results = Vec::with_capacity(n_profiles);
     input::for_each_raw_chunk::<GatherError, _>(cols, chunk_size, |chunk| {
-        let chunk_batch = input::batch_from_columns(chunk)?;
+        let chunk_batch = input::batch_from_columns_with_units(chunk, units)?;
         let chunk_results = gather_tensor_imputed(
             engine,
             &chunk_batch,
@@ -917,6 +924,7 @@ where
 pub fn gather_reference_chunked(
     engine: &ReferenceEngine,
     cols: &RawColumns,
+    units: &UnitSpecification,
     metrics: &[MetricId],
     integration: &IntegrationPolicy,
     terminal: &TerminalSelectionPolicy,
@@ -930,7 +938,7 @@ pub fn gather_reference_chunked(
     let chunk_size = memory.compute_chunk_size(n_profiles, max_t);
 
     if chunk_size >= n_profiles {
-        let batch = input::batch_from_columns(cols).map_err(GatherError::from)?;
+        let batch = input::batch_from_columns_with_units(cols, units).map_err(GatherError::from)?;
         return gather_reference(
             engine,
             &batch,
@@ -946,7 +954,7 @@ pub fn gather_reference_chunked(
 
     let mut all_results = Vec::with_capacity(n_profiles);
     input::for_each_raw_chunk::<GatherError, _>(cols, chunk_size, |chunk| {
-        let chunk_batch = input::batch_from_columns(chunk)?;
+        let chunk_batch = input::batch_from_columns_with_units(chunk, units)?;
         let chunk_results = gather_reference(
             engine,
             &chunk_batch,

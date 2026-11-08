@@ -243,6 +243,18 @@ fn parse_exposure_spec(
     })
 }
 
+/// Validate the caller-declared unit labels once per call with the core's shared rule
+/// (`opnca_types::UnitSpecification::new`). Labels are display/provenance metadata only; the
+/// R wrapper has already validated them, so an error here means a direct call to the bridge.
+fn parse_units(
+    concentration_unit: &str,
+    time_unit: &str,
+    dose_unit: &str,
+) -> extendr_api::Result<opnca_types::UnitSpecification> {
+    opnca_types::UnitSpecification::new(concentration_unit, time_unit, dose_unit)
+        .map_err(|e| Error::from(e.to_string()))
+}
+
 /// Convenience builder converting R column vectors into a [`BatchInput`] tensor.
 #[allow(clippy::too_many_arguments)]
 fn build_batch(
@@ -257,6 +269,7 @@ fn build_batch(
     blq: Nullable<Logicals>,
     missing: Nullable<Logicals>,
     excluded: Nullable<Logicals>,
+    units: &opnca_types::UnitSpecification,
 ) -> extendr_api::Result<opnca_types::BatchInput> {
     let cols = build_raw_columns(
         ids,
@@ -272,7 +285,7 @@ fn build_batch(
         excluded,
         Nullable::Null,
     )?;
-    input::batch_from_columns(&cols).map_err(|e| Error::from(e.to_string()))
+    input::batch_from_columns_with_units(&cols, units).map_err(|e| Error::from(e.to_string()))
 }
 
 fn results_to_list(
@@ -674,7 +687,11 @@ fn rust_calculate(
     imputation_max_iterations: i32,
     max_memory_mb: Nullable<f64>,
     chunk_size: Nullable<i32>,
+    concentration_unit: &str,
+    time_unit: &str,
+    dose_unit: &str,
 ) -> extendr_api::Result<List> {
+    let units = parse_units(concentration_unit, time_unit, dose_unit)?;
     let cols = build_raw_columns(
         &ids,
         &actual_time,
@@ -839,6 +856,7 @@ fn rust_calculate(
                 (Some(policy), _) => gather::gather_tensor_imputed_chunked(
                     &eng,
                     &cols,
+                    &units,
                     &metric_ids,
                     &integration,
                     &terminal,
@@ -851,6 +869,7 @@ fn rust_calculate(
                 (None, Some(policy)) => gather::gather_tensor_censored_chunked(
                     &eng,
                     &cols,
+                    &units,
                     &metric_ids,
                     &integration,
                     &terminal,
@@ -863,6 +882,7 @@ fn rust_calculate(
                 (None, None) => gather::gather_tensor_chunked_with_strategy(
                     &eng,
                     &cols,
+                    &units,
                     &metric_ids,
                     &integration,
                     &terminal,
@@ -890,6 +910,7 @@ fn rust_calculate(
             gather::gather_reference_chunked(
                 &eng,
                 &cols,
+                &units,
                 &metric_ids,
                 &integration,
                 &terminal,
@@ -954,6 +975,7 @@ mod first_seen_ids_tests {
 /// per engine, and report per-profile-per-metric agreement.
 /// @noRd
 #[extendr]
+#[allow(clippy::too_many_arguments)]
 fn rust_validate_engines(
     ids: Strings,
     actual_time: Doubles,
@@ -962,7 +984,11 @@ fn rust_validate_engines(
     route: Strings,
     lloq: Nullable<Doubles>,
     compatibility: &str,
+    concentration_unit: &str,
+    time_unit: &str,
+    dose_unit: &str,
 ) -> extendr_api::Result<List> {
+    let units = parse_units(concentration_unit, time_unit, dose_unit)?;
     let batch = build_batch(
         &ids,
         &actual_time,
@@ -975,6 +1001,7 @@ fn rust_validate_engines(
         Nullable::Null,
         Nullable::Null,
         Nullable::Null,
+        &units,
     )?;
 
     let all_metrics: Vec<MetricId> = [
@@ -1099,7 +1126,11 @@ fn rust_terminal_candidates(
     lloq: Nullable<Doubles>,
     reference_terminal: &str,
     terminal_exclude_tmax: bool,
+    concentration_unit: &str,
+    time_unit: &str,
+    dose_unit: &str,
 ) -> extendr_api::Result<List> {
+    let units = parse_units(concentration_unit, time_unit, dose_unit)?;
     let batch = build_batch(
         &ids,
         &actual_time,
@@ -1112,6 +1143,7 @@ fn rust_terminal_candidates(
         Nullable::Null,
         Nullable::Null,
         Nullable::Null,
+        &units,
     )?;
     let mode = parse_reference_terminal(reference_terminal)?;
     let engine = ReferenceEngine::new(mode);
@@ -1320,7 +1352,11 @@ fn rust_bioequivalence(
     bootstrap_seed: f64,
     sensitivity: bool,
     engine: &str,
+    concentration_unit: &str,
+    time_unit: &str,
+    dose_unit: &str,
 ) -> extendr_api::Result<List> {
+    let units = parse_units(concentration_unit, time_unit, dose_unit)?;
     let exposure = parse_exposure_spec(
         integration_method,
         iv_bolus_c0,
@@ -1341,6 +1377,7 @@ fn rust_bioequivalence(
         blq,
         missing,
         excluded,
+        &units,
     )?;
     let tensor_engine =
         opnca_tensor_engine::TensorEngine::new(opnca_backend_ndarray::NdarrayBackend);
@@ -1820,7 +1857,11 @@ fn rust_screen_outliers(
     loto_sensitivity: bool,
     bias_sensitivity: bool,
     engine: &str,
+    concentration_unit: &str,
+    time_unit: &str,
+    dose_unit: &str,
 ) -> extendr_api::Result<List> {
+    let units = parse_units(concentration_unit, time_unit, dose_unit)?;
     let exposure = parse_exposure_spec(
         integration_method,
         iv_bolus_c0,
@@ -1841,6 +1882,7 @@ fn rust_screen_outliers(
         blq,
         missing,
         excluded,
+        &units,
     )?;
     let tensor_engine = TensorEngine::new(NdarrayBackend);
     let reference_engine = ReferenceEngine::new(ReferenceTerminalMode::RollingSufficientStatistics);
@@ -2249,7 +2291,11 @@ fn rust_morphometry(
     cohort_evidence_threshold: f64,
     blq_penalty_weight: f64,
     dense_points: i32,
+    concentration_unit: &str,
+    time_unit: &str,
+    dose_unit: &str,
 ) -> extendr_api::Result<List> {
+    let units = parse_units(concentration_unit, time_unit, dose_unit)?;
     let blq_vec = match blq {
         Nullable::NotNull(x) => Some(to_bool_vec(&x, "blq")?),
         Nullable::Null => None,
@@ -2287,7 +2333,8 @@ fn rust_morphometry(
         interval: None,
     };
 
-    let batch = input::batch_from_columns(&raw).map_err(|e| Error::from(e.to_string()))?;
+    let batch = input::batch_from_columns_with_units(&raw, &units)
+        .map_err(|e| Error::from(e.to_string()))?;
     let n_profiles = batch.metadata.profile_ids.len();
     let draws = (mcmc_draws as usize).max(5);
 
@@ -4651,7 +4698,11 @@ fn rust_tensors(
     fields: Nullable<Strings>,
     engine: &str,
     output: Nullable<String>,
+    concentration_unit: &str,
+    time_unit: &str,
+    dose_unit: &str,
 ) -> extendr_api::Result<List> {
+    let units = parse_units(concentration_unit, time_unit, dose_unit)?;
     let cols = build_raw_columns(
         &ids,
         &actual_time,
@@ -4666,7 +4717,8 @@ fn rust_tensors(
         excluded,
         Nullable::Null,
     )?;
-    let batch = input::batch_from_columns(&cols).map_err(|e| Error::from(e.to_string()))?;
+    let batch = input::batch_from_columns_with_units(&cols, &units)
+        .map_err(|e| Error::from(e.to_string()))?;
 
     let parse_rule =
         |rule: &str| input::parse_blq_substitution(rule).map_err(|e| Error::from(e.to_string()));
@@ -5197,7 +5249,9 @@ mod serve_signals {
         let previous = PREVIOUS.lock().ok().and_then(|mut slot| slot.take());
         match previous {
             // SAFETY: restores the action saved by install().
-            Some(previous) => unsafe { libc::sigaction(libc::SIGTERM, &previous, std::ptr::null_mut()) == 0 },
+            Some(previous) => unsafe {
+                libc::sigaction(libc::SIGTERM, &previous, std::ptr::null_mut()) == 0
+            },
             None => false,
         }
     }

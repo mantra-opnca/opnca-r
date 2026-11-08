@@ -153,6 +153,15 @@
   for (key in c("route_require_identifiable_systemic_volume", "max_memory_mb", "chunk_size")) {
     lines <- c(lines, arg(key, text(key)))
   }
+  # Unit labels (opnca-r#32), written out like every other option, so a later change to the
+  # defaults cannot relabel an old run. (The Analyze view's code shows them only when they
+  # differ from the defaults.) Labels only; nothing is converted.
+  units <- effective[["units"]]
+  if (!is.null(units)) {
+    lines <- c(lines, arg("units", .opnca_app_r_constructor(
+      "opnca_units", units[c("concentration", "time", "dose")]
+    )))
+  }
   # the union of columns every declared view needs (one opnca() call), else what the run grouped by
   if (is.null(group_by)) group_by <- effective[["group_by"]]
   if (length(group_by)) lines <- c(lines, arg("group_by", .opnca_app_r_strings(group_by)))

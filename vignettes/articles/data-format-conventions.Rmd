@@ -180,6 +180,28 @@ as.data.frame(fit)
 
 ## Units are reported, not converted
 
+The `unit` column of the results is composed from three labels that you declare with
+`opnca_units()`, defaulting to `ng/mL`, `h` and `mg`. The labels are labels only:
+`opnca()` does not convert any value, rescale a column, or infer a unit from a
+column name, a value or a unit column, so the data must already be in one
+consistent unit per role. Clearance, volume, renal and dose-normalised values have a
+meaningful dimension only when the dose and concentration conventions are
+compatible. A mixed mass and molar pairing may be intentional, and `opnca()` labels
+the resulting ratio faithfully instead of correcting it.
+
+```{r units-example, eval = FALSE}
+fit <- opnca(
+  data,
+  id = "USUBJID", time = "TIME_DAYS", concentration = "CONC_NMOL_L",
+  dose = "DOSE_UG_KG", route = "ROUTE",
+  units = opnca_units(concentration = "nmol/L", time = "day", dose = "µg/kg")
+)
+```
+
+This call does not rescale `TIME_DAYS`, `CONC_NMOL_L` or `DOSE_UG_KG`. Cmax is then
+labelled `nmol/L`, the half-life `day`, AUC `nmol/L*day`, the terminal rate constant
+`1/day` and clearance `µg/kg/(nmol/L*day)`.
+
 > The `units` table of `check_data_format()` echoes the unit label that a
 > dataset carries (`PCSTRESU`, `EXDOSU`, ...) verbatim and does not parse or
 > convert between units (e.g. `ng/mL` to `mg/L`). If the data mix units across

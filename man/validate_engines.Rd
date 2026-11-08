@@ -13,7 +13,8 @@ validate_engines(
   route = "ROUTE",
   lloq = NULL,
   engines = c("tensor", "reference"),
-  compatibility = "pknca"
+  compatibility = "pknca",
+  units = opnca_units()
 )
 }
 \arguments{
@@ -30,6 +31,12 @@ validate_engines(
 engines are always compared, since there is nothing else to validate against.}
 
 \item{compatibility}{\code{"pknca"} (default) or \code{"sign-first"}.}
+
+\item{units}{Caller-declared unit labels, created with \code{\link[=opnca_units]{opnca_units()}}: the
+concentration, time and dose labels printed beside results (default \code{ng/mL}, \code{h},
+\code{mg}). Labels only: nothing is converted or rescaled, so supply every value of a
+role in one consistent unit. See \code{\link[=opnca_units]{opnca_units()}} for the rules and for what the
+labels do not do.}
 }
 \description{
 One batch-level Rust call per engine - not an R-side loop over subjects or metrics.
