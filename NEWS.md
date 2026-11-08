@@ -1,5 +1,9 @@
 # opnca (development version)
 
+## Conditional fieldsets take the width of the form
+
+* Fix: a whole conditional fieldset (the Bioequivalence custom design builder, the joint test and the bootstrap and sensitivity groups) inherited the size of a single conditional field, a column of 12 to 20rem, so it sat in a narrow strip about a third of the form wide with its fields stacked. A conditional fieldset now takes the full row; the small conditional fields inside forms (such as the FIM sigma inputs) keep their size. The Bioequivalence screenshots are regenerated.
+
 ## Say whether a saved file shows subject identifiers (#58)
 
 * Every entry of `artifacts.json` has a new field, `identifies_subjects`, which says whether the saved file itself shows subject or profile identifiers: a table with an ID column or rows labelled by ID, or a figure whose legend, labels or panel titles name a profile. It is not `subject_level`, which says the rows or marks are per subject whether or not the file says whose they are. The boxplots have one mark per profile and name nobody, so they are `subject_level: true` and `identifies_subjects: false`. A publisher can decide from the manifest alone whether a file can go into a report without exposing subject identifiers.

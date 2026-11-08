@@ -2723,6 +2723,17 @@ textarea:disabled {
   border-color: var(--border);
 }
 
+/* `.cond-field` sizes a small field inside a form (the FIM sigma inputs): a 12 to 20rem column.
+   A whole fieldset that is conditional (the bioequivalence custom design, joint test and
+   bootstrap groups) is a group of fields, not one field, and was squeezed into that column, a
+   third of the form wide, with its contents stacked. It takes the full row instead, whatever
+   its other classes. Declared after the generic `.column-form fieldset` card style so it wins. */
+fieldset.cond-field {
+  flex: 1 1 100%;
+  max-width: none;
+  min-width: 0;
+}
+
 /* Outliers setup: a header row (Compare within, and the run button at its right), then the
    checks as two side-by-side groups that stack on a narrow screen. */
 .ol-setup {

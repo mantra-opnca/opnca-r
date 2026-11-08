@@ -138,6 +138,36 @@ test("non-default settings change the generated call and what is shown", async (
   await expect(page.locator('#be-tables [role="tabpanel"]:not([hidden])')).toContainText("leverage_score");
 });
 
+test("conditional groups take the width of the form instead of a narrow column", async ({ page }) => {
+  // `.cond-field` is sized for one small field; a whole conditional fieldset (the custom design
+  // builder, the joint test, the bootstrap group) once inherited its 20rem cap and sat in a column
+  // a third of the form wide with its contents stacked.
+  for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 800 }]) {
+    await page.setViewportSize(viewport);
+    await openDemo(page);
+    await openSettings(page);
+    await page.locator('#be-form select[name="design"]').selectOption("custom");
+    const widths = await page.evaluate(() => {
+      const form = document.getElementById("be-form").getBoundingClientRect().width;
+      const group = (el) => el.getBoundingClientRect().width;
+      const groups = Array.from(document.querySelectorAll("#be-form fieldset.cond-field"));
+      return { form, groups: groups.map((g) => ({ legend: g.querySelector("legend").textContent, width: group(g), parent: g.parentElement.getBoundingClientRect().width })) };
+    });
+    expect(widths.groups.length).toBe(3);
+    for (const g of widths.groups) {
+      // as wide as the card that holds it (less its own padding), and never the 20rem (320px) cap
+      expect(g.width, g.legend + " at " + viewport.width).toBeGreaterThan(g.parent * 0.9 - 40);
+      if (viewport.width > 600) { expect(g.width, g.legend).toBeGreaterThan(400); }
+    }
+    // the groups stay inside the viewport at the narrow width
+    const beyond = await page.evaluate(() => {
+      const vw = document.documentElement.clientWidth;
+      return Array.from(document.querySelectorAll("#be-form fieldset.cond-field")).filter((g) => g.getBoundingClientRect().right > vw + 1).length;
+    });
+    expect(beyond).toBe(0);
+  }
+});
+
 test("a design that does not fit the data is refused at the field, and unavailable options are explained", async ({ page }) => {
   await openDemo(page);
   let posts = 0;
