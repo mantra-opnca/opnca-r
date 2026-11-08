@@ -115,6 +115,43 @@ test_that("analysis.R replays from the run folder and reproduces the saved table
   expect_equal(wide[match(ui$profile_id, wide$profile_id), grep("^cmax", names(wide))], ui$value, tolerance = 1e-10)
 })
 
+test_that("a saved analysis.R states research use only in its header, and the line changes no result (#53)", {
+  skip_on_cran()
+  s <- run_session()
+  .opnca_route_export_save(req(), resp(), save_body(s$calc$config_id), 4242L, s$env)
+  script <- readLines(file.path(s$run, "analysis.R"))
+  notice <- .opnca_app_research_notice()
+  expect_match(notice, "^# Research use only\\.")
+  # in the leading comment block, after the version line
+  header <- script[seq_len(which(script == "")[1L] - 1L)]
+  expect_true(notice %in% header)
+  expect_true(startsWith(header[2L], "# opnca "))
+  expect_identical(which(header == notice), 3L)
+
+  # The browser-built script (a session without a run folder) carries the identical line.
+  js <- paste(readLines(system.file("www", "export-view.js", package = "opnca")), collapse = "\n")
+  expect_true(grepl(notice, js, fixed = TRUE))
+
+  # A script saved before the notice existed is the same code without that one comment:
+  # both replay to the same tables.
+  old <- tempfile("opnca-old-run-")
+  dir.create(old)
+  file.copy(list.files(s$run, full.names = TRUE), old, recursive = TRUE)
+  writeLines(script[script != notice], file.path(old, "analysis.R"))
+  rscript <- file.path(R.home("bin"), "Rscript")
+  for (dir in c(s$run, old)) {
+    ran <- withr::with_dir(dir, system2(rscript, c("--vanilla", "analysis.R"), stdout = TRUE, stderr = TRUE))
+    expect_null(attr(ran, "status"), info = paste(ran, collapse = "\n"))
+  }
+  for (f in list.files(file.path(s$run, "replay"))) {
+    expect_equal(
+      utils::read.csv(file.path(old, "replay", f), check.names = FALSE),
+      utils::read.csv(file.path(s$run, "replay", f), check.names = FALSE),
+      info = f
+    )
+  }
+})
+
 test_that("a second save is refused unless it asks to replace the run", {
   s <- run_session()
   expect_true(.opnca_route_export_save(req(), resp(), save_body(s$calc$config_id), 4242L, s$env)$ok)

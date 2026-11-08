@@ -1,5 +1,9 @@
 # opnca (development version)
 
+## Research-use notice in generated scripts (#53)
+
+* The `analysis.R` saved by the app's "Save to run folder" now states in its header, after the version line, that it is for research use only and has not been validated for clinical or regulatory decisions, the same statement the package documentation makes. The script that the Export view builds in the browser for a session without a run folder carries the identical line. It is a comment, so a replay gives the same results as before, and a script saved by an earlier version still replays to the same tables.
+
 ## Caller-declared unit labels (#32)
 
 * New `opnca_units(concentration = "ng/mL", time = "h", dose = "mg")` declares the labels printed beside results, and a `units = opnca_units()` argument on `opnca()`, `opnca_tensors()` (and so `write_opnca_tensors()`), `screen_outliers()`, `opnca_bioequivalence()`, `validate_engines()` and `opnca_morphometry()`. `terminal_candidates()` reuses the fit's labels. Labels only: nothing is converted or rescaled, nothing is inferred from column names, values, R classes or unit columns such as `PCSTRESU`, and a dataset must use one consistent unit per role. The defaults reproduce the previous `ng/mL`, `h` and `mg`, and calls without `units` behave as before.

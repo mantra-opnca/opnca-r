@@ -14,6 +14,14 @@
 .opnca_app_export_figure_max_bytes <- function() 2 * 1024 * 1024
 .opnca_app_export_figure_max_count <- function() 32L
 
+# The notice every generated script carries in its header (opnca-r#53), so a copied
+# script keeps the package's own statement that results are not validated for decisions.
+# inst/www/export-view.js writes the same line into the script it builds in the browser;
+# a test keeps the two identical.
+.opnca_app_research_notice <- function() {
+  "# Research use only. This script has not been validated for clinical or regulatory decisions."
+}
+
 .opnca_app_sha256_file <- function(path) rust_sha256_file(path)
 .opnca_app_sha256_text <- function(text) rust_sha256_text(enc2utf8(text))
 
@@ -272,6 +280,7 @@
   c(
     "# opnca analysis script, saved by the app's \"Save to run folder\"",
     paste0("# opnca ", as.character(utils::packageVersion("opnca")), ", saved ", saved_at),
+    .opnca_app_research_notice(),
     "# Run it with this folder as the working directory, e.g. Rscript analysis.R",
     "",
     "library(opnca)",
