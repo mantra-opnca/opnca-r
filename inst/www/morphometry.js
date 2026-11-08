@@ -11,6 +11,8 @@
 // parameters.
 (function () {
   var form = document.getElementById("morphometry-form");
+  // Field-level validation and the error summary (form-kit.js).
+  window.opncaForm.init(form);
   var chartDiv = document.getElementById("morphometry-chart");
   var tablesDiv = document.getElementById("morphometry-tables");
   var selectorContainer = document.getElementById("morphometry-profile-selector");
@@ -284,6 +286,11 @@
 
   form.addEventListener("submit", async function (event) {
     event.preventDefault();
+    // Nothing is sent, and nothing typed is changed, while a setting is not valid.
+    if (!window.opncaForm.validate(form)) {
+      window.opncaSetStatus("Fix the highlighted settings, then run again.", true);
+      return;
+    }
     var body = buildConfig();
     body.units = window.opncaUnits ? window.opncaUnits() : undefined;
 

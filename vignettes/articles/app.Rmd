@@ -331,7 +331,7 @@ afterwards.
 
 ## 6. Screen for outliers
 
-![Outliers at rest: pick the tiers, press one button. Settings and the generated R call are one click away, and the line under the button says whether anything is excluded.](img/outliers-setup.png)
+![Outliers at rest: a list of checks to run, a Compare within choice, and one button. Settings and the generated R call are one click away, and the line under the button says whether anything is excluded.](img/outliers-setup.png)
 
 The three advanced tools share one deliberately quiet layout: a run bar with
 the one choice that matters and a **Run** button, a line saying whether
@@ -339,16 +339,36 @@ observations are currently excluded, and two optional folds, **Settings**
 (columns, thresholds, the rarely changed options) and **R code** (exactly what
 runs, with a Copy button). Results appear below.
 
-**Outliers** runs `screen_outliers()` in five tiers, each of which can be
-switched on or off with the chips: single observations that break a rule
-(z-score, MAD, IQR, Dixon, Grubbs, curvature), whole profiles whose shape
-differs from the cohort, extreme parameter values, and two sensitivity
-analyses (how much each sample time, and each profile, moves the result).
+**Outliers** runs `screen_outliers()`. The **Checks to run** list has three
+flagging checks (unusual points, unusual profile shapes, extreme parameters)
+and two informational analyses (how much each sample point moves a profile, and
+the cohort mean). Each row says what it does, and the level number is only
+secondary text. Every statistical rule behind them (z-score, median-based, box-plot
+fences, Dixon, Grubbs, and the sharp-bend check) has its own **On/Off** switch in
+Settings. A rule that is Off is the `NULL` rule of `point_outlier_rules()` in the
+request and in the generated code, never a large threshold, and its value comes
+back when you switch it on again. The sharp-bend check looks at one profile at a
+time with a fixed threshold in concentration units, so it depends on dose and
+scale; comparing within groups does not change it.
 
-![After a run: a card per tier with its count, then a per-profile review.](img/outliers-result.png)
+**Compare within** chooses how the other profiles are brought in. The default,
+*None*, compares every profile with every other. Choosing a grouping view from the
+Data view (Dose, Route, a declared column or a combination) fits the point,
+shape, parameter and cohort checks separately within each group, so in an
+ascending-dose study the dose levels are not judged against each other. A view
+the data cannot support stays listed but unavailable, with the reason. A group
+that is too small for a check (fewer than 3 profiles for profile shape) is
+reported as not screened and is never pooled into another group.
 
-Screening only flags observations. Each tier card gives a count, and the
-**Review by profile** panel is where the decision to exclude is made:
+![After a run: what was compared, then a card per check with its count, then a per-profile review.](img/outliers-result.png)
+
+![Compared within Dose on an ascending-dose study: the line above the results names the five groups and their sizes, and the Groups table lists, for every check and group, whether it was fitted.](img/outliers-grouped.png)
+
+Screening only flags observations. The line above the results states what was
+compared, which checks ran and what was not screened. Each flagging card counts
+distinct points or profiles, with the number of rule hits (one point can trip
+several rules) stated beside it, and the informational cards say what their
+numbers mean. The **Review by profile** panel is where the decision to exclude is made:
 
 ![Review by profile: pick a profile from the strip (the badge counts its flagged points), tick the points to exclude, untick to keep, and apply. Here the big peak was kept on purpose and is ringed in red.](img/outliers-review.png)
 

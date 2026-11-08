@@ -577,7 +577,8 @@
   <section id="panel-morphometry" class="tab-panel" hidden>
     <h2 tabindex="-1">Morphometry</h2>
     <p class="lede">Reconstructs each subject's curve with an uncertainty band and finds what the cohort shares.</p>
-    <form id="morphometry-form" class="column-form tool-form">
+    <form id="morphometry-form" class="column-form tool-form" novalidate>
+      <div class="form-error-summary" data-error-summary role="alert" hidden></div>
       <div class="card runbar">
         <button type="submit" id="morphometry-run">Run morphometry</button>
         <p id="morphometry-exclusions" class="exclusion-note" aria-live="polite"></p>
@@ -605,27 +606,44 @@
         <details class="an-group">
           <summary>Assay &amp; smoothing prior <span class="muted small">- how much to trust the assay versus the smoothness prior</span></summary>
       <fieldset>
-        <label>Assay CV <input type="number" step="any" min="0" name="assay_cv" value="0.10" /></label>
-        <label>Base smoothing penalty <input type="number" step="any" min="0" name="base_smoothing_penalty" value="16.0" /></label>
-        <label>Prior smoothing scale <input type="number" step="any" min="0" name="prior_smoothing_scale" value="0.10" /></label>
-        <label>Correlation length scale <input type="number" step="any" min="0" name="correlation_length_scale" value="0.20" /></label>
-        <label>BLQ penalty weight <input type="number" step="any" min="0" name="blq_penalty_weight" value="1.0" /></label>
+        <legend>How much to trust the data</legend>
+        <label>Assay CV (fraction) <input type="number" step="any" min="0" name="assay_cv" value="0.10" required aria-describedby="mo-help-assay" />
+          <span class="field-help" id="mo-help-assay">The analytical coefficient of variation you expect from the assay, as a fraction: 0.10 is 10%. A larger value lets the curve stay further from each measurement.</span></label>
+        <label>BLQ penalty weight <input type="number" step="any" min="0" name="blq_penalty_weight" value="1.0" required aria-describedby="mo-help-blq" />
+          <span class="field-help" id="mo-help-blq">Weight of the one-sided penalty for a below-quantification value. Larger values pull the curve harder below the limit. No unit.</span></label>
+      </fieldset>
+      <fieldset>
+        <legend>How smooth the curves are <span class="muted small">- advanced</span></legend>
+        <label>Base smoothing penalty <input type="number" step="any" min="0" name="base_smoothing_penalty" value="16.0" required aria-describedby="mo-help-penalty" />
+          <span class="field-help" id="mo-help-penalty">Strength of the smoothness penalty on each curve (the base value, lambda 0). Larger gives smoother curves that follow the data less closely. No unit.</span></label>
+        <label>Prior smoothing scale <input type="number" step="any" min="0" name="prior_smoothing_scale" value="0.10" required aria-describedby="mo-help-prior" />
+          <span class="field-help" id="mo-help-prior">Scale of the prior variance used for the smoothing between points. Larger allows more variation from the smooth shape. No unit.</span></label>
+        <label>Correlation length scale <input type="number" step="any" min="0" name="correlation_length_scale" value="0.20" required aria-describedby="mo-help-corr" />
+          <span class="field-help" id="mo-help-corr">How far apart two points of a curve can be and still move together (the length of the Matern 5/2 covariance). Larger makes neighbouring points follow each other more.</span></label>
       </fieldset>
         </details>
         <details class="an-group">
           <summary>Cohort feature detection <span class="muted small">- when a bump or spike counts as shared by the cohort</span></summary>
       <fieldset>
-        <label>Cohort feature relaxation <input type="number" step="any" min="0" max="1" name="cohort_feature_relaxation" value="0.85" /></label>
-        <label>Cohort evidence threshold <input type="number" step="any" min="0" name="cohort_evidence_threshold" value="0.20" /></label>
-        <label>Spike Z-score threshold <input type="number" step="any" min="0" name="spike_z_threshold" value="3.5" /></label>
+        <legend>Shared features <span class="muted small">- advanced</span></legend>
+        <label>Cohort feature relaxation <input type="number" step="any" min="0" max="1" name="cohort_feature_relaxation" value="0.85" required aria-describedby="mo-help-relax" />
+          <span class="field-help" id="mo-help-relax">Between 0 and 1: how much the smoothing is relaxed near a feature the cohort shares. Closer to 1 relaxes it less.</span></label>
+        <label>Cohort evidence threshold <input type="number" step="any" min="0" name="cohort_evidence_threshold" value="0.20" required aria-describedby="mo-help-evidence" />
+          <span class="field-help" id="mo-help-evidence">How much cohort evidence is needed before a secondary feature (such as a second peak) is confirmed. Larger is stricter.</span></label>
+        <label>Spike Z-score threshold <input type="number" step="any" min="0" name="spike_z_threshold" value="3.5" required aria-describedby="mo-help-spike" />
+          <span class="field-help" id="mo-help-spike">Z-score above which a single isolated point is treated as a spike and rejected rather than followed (3.5 standard deviations).</span></label>
       </fieldset>
         </details>
         <details class="an-group">
           <summary>MCMC &amp; output <span class="muted small">- sampling of the posterior and of the output curve</span></summary>
       <fieldset>
-        <label>MCMC step size <input type="number" step="any" min="0" name="mcmc_step_size" value="0.12" /></label>
-        <label>MCMC draws <input type="number" step="1" min="1" name="mcmc_draws" value="20" /></label>
-        <label>Dense points <input type="number" step="1" min="2" name="dense_points" value="100" /></label>
+        <legend>Sampling and output</legend>
+        <label>MCMC step size <input type="number" step="any" min="0" name="mcmc_step_size" value="0.12" required aria-describedby="mo-help-step" />
+          <span class="field-help" id="mo-help-step">Size of each proposed move when sampling the posterior curve shapes. No unit.</span></label>
+        <label>MCMC draws (count) <input type="number" step="any" step="1" min="1" name="mcmc_draws" value="20" required aria-describedby="mo-help-draws" />
+          <span class="field-help" id="mo-help-draws">Number of posterior curve shapes drawn for each subject. More draws give a steadier uncertainty band and take longer.</span></label>
+        <label>Dense points (count) <input type="number" step="any" step="1" min="2" name="dense_points" value="100" required aria-describedby="mo-help-dense" />
+          <span class="field-help" id="mo-help-dense">Number of points at which each curve is evaluated for the output tables and plots.</span></label>
       </fieldset>
         </details>
     </details>
@@ -652,7 +670,8 @@
   <section id="panel-fim" class="tab-panel" hidden>
     <h2 tabindex="-1">FIM</h2>
     <p class="lede">Ranks candidate compartmental structures and turns the winner into starting values for NONMEM, Monolix, Pumas or nlmixr2.</p>
-    <form id="fim-form" class="column-form tool-form">
+    <form id="fim-form" class="column-form tool-form" novalidate>
+      <div class="form-error-summary" data-error-summary role="alert" hidden></div>
       <div class="card runbar">
         <div class="runbar-choice">
           <label for="fim-mode-select"><strong>What do you want?</strong></label>
@@ -689,37 +708,44 @@
         <details class="an-group">
           <summary>Residual error model <span class="muted small">- how residual scatter is modelled</span></summary>
       <fieldset>
-        <label>Error model
-          <select name="error_model">
+        <legend>Error model</legend>
+        <label class="field-wide">Error model
+          <select name="error_model" aria-describedby="fim-error-help">
             <option value="lognormal">lognormal</option>
             <option value="additive">additive</option>
             <option value="proportional">proportional</option>
             <option value="combined">combined</option>
           </select>
+          <span class="field-help" id="fim-error-help">Only the standard deviations that belong to the chosen model are used. The others are greyed out and keep their defaults.</span>
         </label>
-        <label>Sigma (lognormal SD) <input type="number" step="any" min="0" name="sigma" value="0.10" /></label>
-        <label>Sigma, additive <input type="number" step="any" min="0" name="sigma_add" value="0.0" /></label>
-        <label>Sigma, proportional <input type="number" step="any" min="0" name="sigma_prop" value="0.0" /></label>
-        <p class="muted fieldset-note">Sigma applies under <code>lognormal</code>; the additive/proportional sigmas apply under <code>additive</code>/<code>proportional</code>/<code>combined</code>.</p>
+        <div class="cond-field" data-active-when="error_model" data-active-values="lognormal" data-inactive-note="Used only with the lognormal model.">
+          <label>Sigma, lognormal (SD of the log values) <input type="number" step="any" min="0" name="sigma" value="0.10" required /></label>
+        </div>
+        <div class="cond-field" data-active-when="error_model" data-active-values="additive,combined" data-inactive-note="Used only with the additive and combined models.">
+          <label>Sigma, additive (SD, in concentration units) <input type="number" step="any" min="0" name="sigma_add" value="0.0" required /></label>
+        </div>
+        <div class="cond-field" data-active-when="error_model" data-active-values="proportional,combined" data-inactive-note="Used only with the proportional and combined models.">
+          <label>Sigma, proportional (SD, as a fraction of the prediction) <input type="number" step="any" min="0" name="sigma_prop" value="0.0" required /></label>
+        </div>
       </fieldset>
         </details>
         <details class="an-group">
           <summary>Candidate search <span class="muted small">- limit the candidates or the optimiser</span></summary>
       <fieldset>
         <label>Target model (optional) <input type="text" name="target_model" placeholder="(search all candidates)" /></label>
-        <label>Max iterations <input type="number" step="1" min="1" name="max_iterations" value="25" /></label>
-        <label>Tolerance <input type="number" step="any" min="0" name="tolerance" value="0.0001" /></label>
+        <label>Max iterations <input type="number" step="1" min="1" name="max_iterations" value="25" required /></label>
+        <label>Tolerance <input type="number" step="any" min="0" name="tolerance" value="0.0001" required /></label>
       </fieldset>
         </details>
         <details class="an-group">
           <summary>Cohort IIV screening (<code>cohort</code> mode) <span class="muted small">- only used in cohort mode</span></summary>
       <fieldset>
-        <label>Min. cohort coverage <input type="number" step="any" min="0" max="1" name="min_coverage" value="0.80" /></label>
-        <label>Delta-GIC margin <input type="number" step="any" min="0" name="delta_gic" value="2.0" /></label>
-        <label>Min. subjects for IIV <input type="number" step="1" min="1" name="iiv_min_subjects" value="6" /></label>
-        <label>Cochran's Q alpha <input type="number" step="any" min="0" max="1" name="iiv_alpha" value="0.05" /></label>
-        <label>Min. I&sup2; % for IIV <input type="number" step="any" min="0" max="100" name="iiv_min_i_squared" value="25.0" /></label>
-        <label>Min. practical CV % for IIV <input type="number" step="any" min="0" name="iiv_min_variability" value="10.0" /></label>
+        <label>Min. cohort coverage <input type="number" step="any" min="0" max="1" name="min_coverage" value="0.80" required /></label>
+        <label>Delta-GIC margin <input type="number" step="any" min="0" name="delta_gic" value="2.0" required /></label>
+        <label>Min. subjects for IIV <input type="number" step="1" min="1" name="iiv_min_subjects" value="6" required /></label>
+        <label>Cochran's Q alpha <input type="number" step="any" min="0" max="1" name="iiv_alpha" value="0.05" required /></label>
+        <label>Min. I&sup2; % for IIV <input type="number" step="any" min="0" max="100" name="iiv_min_i_squared" value="25.0" required /></label>
+        <label>Min. practical CV % for IIV <input type="number" step="any" min="0" name="iiv_min_variability" value="10.0" required /></label>
       </fieldset>
         </details>
         <details class="an-group">
@@ -749,19 +775,50 @@
     <h2 tabindex="-1">Outliers</h2>
     <p class="lede">Looks for observations, profiles and values that stand apart from the cohort.
       Screening only flags: nothing is excluded until you choose to.</p>
-    <form id="outliers-form" class="column-form tool-form">
-      <div class="card runbar">
-        <div class="runbar-choice">
-          <span class="runbar-label" id="ol-tiers-label"><strong>Tiers to run</strong></span>
-          <div class="chip-row" role="group" aria-labelledby="ol-tiers-label">
-          <label class="chip-toggle" title="Single observations that break a rule (z-score, MAD, IQR, Dixon, Grubbs, curvature)"><input type="checkbox" name="run_observation" checked /> <span>1 Points</span></label>
-          <label class="chip-toggle" title="Whole profiles whose shape differs from the cohort (needs 3 or more profiles)"><input type="checkbox" name="run_trajectory" checked /> <span>2 Profiles</span></label>
-          <label class="chip-toggle" title="Extreme scalar values such as Cmax or AUClast"><input type="checkbox" name="run_metric" checked /> <span>3 Parameters</span></label>
-          <label class="chip-toggle" title="How much each sample point moves the result"><input type="checkbox" name="loto_sensitivity" checked /> <span>4 Leave one time out</span></label>
-          <label class="chip-toggle" title="How much each profile moves the cohort mean"><input type="checkbox" name="bias_sensitivity" checked /> <span>5 Cohort bias</span></label>
+    <form id="outliers-form" class="column-form tool-form" novalidate>
+      <div class="form-error-summary" data-error-summary role="alert" hidden></div>
+      <div class="card ol-setup">
+        <div class="ol-setup-head">
+          <div class="ol-compare">
+            <label for="ol-compare-within"><strong>Compare within</strong></label>
+            <select name="compare_within" id="ol-compare-within" aria-describedby="ol-compare-help">
+              <option value="none">None (all profiles together)</option>
+            </select>
+            <p class="field-help" id="ol-compare-help">The point, shape, parameter and cohort checks compare each profile with the others in its group. In an ascending-dose study, compare within dose so the dose levels are not judged against each other. The bend check and the leave-one-time-out analysis look at one profile at a time, so this choice does not change them.</p>
           </div>
+          <button type="submit" id="outliers-run" data-runs-job>Screen for outliers</button>
         </div>
-        <button type="submit" id="outliers-run" data-runs-job>Screen for outliers</button>
+        <fieldset class="check-list" id="ol-checks">
+          <legend id="ol-tiers-label">Checks to run</legend>
+          <div class="check-groups">
+            <div class="check-group">
+              <p class="check-group-title">Flagging checks <span class="muted small">- can mark points or profiles for review</span></p>
+              <label class="check-row"><input type="checkbox" name="run_observation" checked />
+                <span class="check-name">Unusual points</span>
+                <span class="check-desc">Single measurements that stand apart from the other profiles at the same sampling time, or that bend sharply.</span>
+                <span class="check-meta">Level 1 · marks points</span></label>
+              <label class="check-row"><input type="checkbox" name="run_trajectory" checked />
+                <span class="check-name">Unusual profile shapes</span>
+                <span class="check-desc">Whole profiles whose shape differs from the cohort.</span>
+                <span class="check-meta">Level 2 · marks profiles · needs 3 or more profiles in each group</span></label>
+              <label class="check-row"><input type="checkbox" name="run_metric" checked />
+                <span class="check-name">Extreme parameters</span>
+                <span class="check-desc">Profiles with an extreme AUClast, Cmax or Tmax compared with the cohort.</span>
+                <span class="check-meta">Level 3 · marks profiles</span></label>
+            </div>
+            <div class="check-group">
+              <p class="check-group-title">Informational analyses <span class="muted small">- never flag or exclude anything</span></p>
+              <label class="check-row"><input type="checkbox" name="loto_sensitivity" checked />
+                <span class="check-name">Leave-one-time-out influence</span>
+                <span class="check-desc">How much each sample point moves a profile's AUClast or Cmax.</span>
+                <span class="check-meta">Level 4 · per profile, not affected by grouping</span></label>
+              <label class="check-row"><input type="checkbox" name="bias_sensitivity" checked />
+                <span class="check-name">Cohort influence</span>
+                <span class="check-desc">How much each sample point moves the cohort mean of a parameter.</span>
+                <span class="check-meta">Level 5 · needs 2 or more profiles in each group</span></label>
+            </div>
+          </div>
+        </fieldset>
         <p id="outliers-blq-note" class="muted small" role="status" hidden></p>
         <p id="outliers-exclusions" class="exclusion-note" aria-live="polite"></p>
       </div>
@@ -774,7 +831,8 @@
         <label>Time <select name="time" data-role="time"></select></label>
         <label>Concentration <select name="concentration" data-role="concentration"></select></label>
         <label>Dose <select name="dose" data-role="dose"></select></label>
-        <label title="Administration route of each profile. Accepted values (case-insensitive): iv-bolus, iv, bolus; iv-infusion, infusion; extravascular, ev, po, oral.">Route (required) <select name="route" data-role="route"><option value="">(choose the route column)</option></select></label>
+        <label>Route (required) <select name="route" data-role="route" aria-describedby="ol-route-help"><option value="">(choose the route column)</option></select>
+          <span class="field-help" id="ol-route-help">Administration route of each profile. Accepted values (case-insensitive): iv-bolus, iv, bolus; iv-infusion, infusion; extravascular, ev, po, oral.</span></label>
       </fieldset>
       <fieldset>
         <label>LLOQ <select name="lloq_col" data-role="lloq"><option value="">(none)</option></select></label>
@@ -784,37 +842,71 @@
       </fieldset>
         </details>
         <details class="an-group">
-          <summary>Point-rule thresholds (Tiers 1 &amp; 3) <span class="muted small">- which rules flag a point</span></summary>
+          <summary>Observation and parameter checks <span class="muted small">- the rules behind Levels 1 and 3</span></summary>
       <fieldset>
-        <label>Scale
-          <select name="scale">
-            <option value="identity">identity</option>
-            <option value="log">log</option>
+        <legend>Scale</legend>
+        <label>Screen values on the
+          <select name="scale" aria-describedby="ol-scale-help">
+            <option value="identity">original scale (identity)</option>
+            <option value="log">log scale</option>
           </select>
+          <span class="field-help" id="ol-scale-help">The log scale suits concentrations, which are roughly log-normal; a zero or BLQ value cannot be logged, so it is left out of the fences and never flagged. It also applies to the profile shape check.</span>
         </label>
-        <label>Z-score threshold <input type="number" step="any" min="0" name="zscore" value="3.0" placeholder="(disabled)" /></label>
-        <label>MAD threshold <input type="number" step="any" min="0" name="mad" value="3.0" placeholder="(disabled)" /></label>
-        <label>IQR multiplier <input type="number" step="any" min="0" name="iqr" value="1.5" placeholder="(disabled)" /></label>
-        <label>Dixon's Q alpha <input type="number" step="any" min="0" max="1" name="dixon_alpha" value="0.05" placeholder="(disabled)" /></label>
-        <label>Grubbs' alpha <input type="number" step="any" min="0" max="1" name="grubbs_alpha" value="0.05" placeholder="(disabled)" /></label>
-        <label>Max curvature (KineticCurvature) <input type="number" step="any" min="0" name="max_curvature" value="50.0" placeholder="(disabled)" /></label>
-        <p class="muted fieldset-note">Clear any threshold to disable just that one rule everywhere it's used, rather than a whole tier. Scale also applies to Tier 2.</p>
       </fieldset>
-        </details>
-        <details class="an-group">
-          <summary>Trajectory tuning (Tier 2 only) <span class="muted small">- shape comparison across profiles</span></summary>
-      <fieldset class="tier-fieldset" data-tier-toggle="run_trajectory">
-        <label>Trajectory quantile <input type="number" step="any" min="0" max="1" name="trajectory_quantile" value="0.90" /></label>
-        <p class="muted fieldset-note">Regularized Mahalanobis distance across whole profiles; requires at least 3 profiles.</p>
-      </fieldset>
-        </details>
-        <details class="an-group">
-          <summary>Parameters and engine <span class="muted small">- used by tiers 3, 4 and 5</span></summary>
       <fieldset>
-        <label><input type="checkbox" name="metric_auclast" value="auclast" checked /> AUClast</label>
-        <label><input type="checkbox" name="metric_cmax" value="cmax" checked /> Cmax</label>
-        <label><input type="checkbox" name="metric_tmax" value="tmax" /> Tmax</label>
-            
+        <legend>Rules <span class="muted small">- each can be turned off; the same rules serve Levels 1 and 3</span></legend>
+        <div class="opt-grid">
+        <div class="opt-number" data-opt-number="zscore">
+          <label class="opt-switch"><input type="checkbox" data-opt-switch checked aria-describedby="help-zscore" /> <span class="opt-name">Z-score</span> <span class="opt-state"></span></label>
+          <p class="field-help" id="help-zscore">Flags a value this far from the mean of the same sampling time. Weak in small groups.</p>
+          <label class="opt-value">Distance from the mean (standard deviations) <input type="number" step="any" name="zscore" data-opt-input value="3.0" min="0" required /></label>
+        </div>
+        <div class="opt-number" data-opt-number="mad">
+          <label class="opt-switch"><input type="checkbox" data-opt-switch checked aria-describedby="help-mad" /> <span class="opt-name">Median-based (MAD)</span> <span class="opt-state"></span></label>
+          <p class="field-help" id="help-mad">Like the z-score but built on the median, so a few unusual values do not hide each other.</p>
+          <label class="opt-value">Distance from the median (scaled MADs) <input type="number" step="any" name="mad" data-opt-input value="3.0" min="0" required /></label>
+        </div>
+        <div class="opt-number" data-opt-number="iqr">
+          <label class="opt-switch"><input type="checkbox" data-opt-switch checked aria-describedby="help-iqr" /> <span class="opt-name">Box-plot fences (IQR)</span> <span class="opt-state"></span></label>
+          <p class="field-help" id="help-iqr">Flags a value outside the middle half of the cohort by more than this many interquartile ranges.</p>
+          <label class="opt-value">Fence width (IQR multiples) <input type="number" step="any" name="iqr" data-opt-input value="1.5" min="0" required /></label>
+        </div>
+        <div class="opt-number" data-opt-number="dixon_alpha">
+          <label class="opt-switch"><input type="checkbox" data-opt-switch checked aria-describedby="help-dixon_alpha" /> <span class="opt-name">Dixon's Q test</span> <span class="opt-state"></span></label>
+          <p class="field-help" id="help-dixon_alpha">Tests the lowest and highest value of a small cohort (3 to 30 values). Alpha is the false-alarm level.</p>
+          <label class="opt-value">Alpha (0 to 1) <input type="number" step="any" name="dixon_alpha" data-opt-input value="0.05" min="0" max="1" required /></label>
+        </div>
+        <div class="opt-number" data-opt-number="grubbs_alpha">
+          <label class="opt-switch"><input type="checkbox" data-opt-switch checked aria-describedby="help-grubbs_alpha" /> <span class="opt-name">Grubbs' test</span> <span class="opt-state"></span></label>
+          <p class="field-help" id="help-grubbs_alpha">Tests whether the single most extreme value is an outlier. Alpha is the false-alarm level.</p>
+          <label class="opt-value">Alpha (0 to 1) <input type="number" step="any" name="grubbs_alpha" data-opt-input value="0.05" min="0" max="1" required /></label>
+        </div>
+        <div class="opt-number" data-opt-number="max_curvature">
+          <label class="opt-switch"><input type="checkbox" data-opt-switch checked aria-describedby="help-max_curvature" /> <span class="opt-name">Sharp bend within a profile</span> <span class="opt-state"></span></label>
+          <p class="field-help" id="help-max_curvature">Not a comparison with other profiles: flags a point whose own second difference in time exceeds this value. The value is in concentration units, so it depends on dose and scale, and comparing within groups does not change it. Prefer the log scale, or turn it off, for dose-ranging data.</p>
+          <label class="opt-value">Largest second difference allowed <input type="number" step="any" name="max_curvature" data-opt-input value="50.0" min="0" required /></label>
+        </div>
+        </div>
+      </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>Profile shape check <span class="muted small">- Level 2 only</span></summary>
+      <fieldset class="tier-fieldset" data-active-when="run_trajectory" data-active-values="on" data-inactive-note="The profile shape check is switched off above.">
+        <label>Flag the farthest profiles beyond this quantile
+          <input type="number" step="any" min="0" max="1" name="trajectory_quantile" value="0.90" required aria-describedby="ol-quantile-help" /></label>
+        <p class="field-help" id="ol-quantile-help">A profile is flagged when its distance from the group's typical shape is above this quantile of the group's own distances, so a share of every group is flagged by construction. Treat it as a way to rank profiles for review.</p>
+      </fieldset>
+        </details>
+        <details class="an-group">
+          <summary>Parameters and engine <span class="muted small">- used by Levels 3, 4 and 5</span></summary>
+      <fieldset>
+        <legend>Parameters</legend>
+        <label class="inline-check"><input type="checkbox" name="metric_auclast" value="auclast" checked /> AUClast</label>
+        <label class="inline-check"><input type="checkbox" name="metric_cmax" value="cmax" checked /> Cmax</label>
+        <label class="inline-check"><input type="checkbox" name="metric_tmax" value="tmax" /> Tmax</label>
+      </fieldset>
+      <fieldset>
+        <legend>Engine</legend>
         <label>Engine
           <select name="engine">
             <option value="tensor">tensor</option>
@@ -833,37 +925,45 @@
     </form>
     <p id="outliers-empty" class="muted empty-line">Run the screening to see what stands out.</p>
     <div id="outliers-result" hidden>
+      <div class="ol-context" id="ol-context" role="status" aria-label="What this screening compared"></div>
+      <h3 class="check-group-title">Flagging checks</h3>
       <div class="ol-tiers">
         <div class="card ol-tier" id="ol-tier-1">
-          <h3>1 · Points</h3>
+          <h3>Unusual points</h3>
           <p class="ol-count"><strong id="ol-count-1">0</strong> <span>points flagged</span></p>
+          <p class="ol-count-sub" id="ol-sub-1"></p>
           <button type="button" id="outliers-apply-observation" class="ghost">Exclude these points</button>
         </div>
         <div class="card ol-tier" id="ol-tier-2">
-          <h3>2 · Profiles</h3>
+          <h3>Unusual profile shapes</h3>
           <p class="ol-count"><strong id="ol-count-2">0</strong> <span>profiles flagged</span></p>
+          <p class="ol-count-sub" id="ol-sub-2"></p>
           <button type="button" id="outliers-apply-trajectory" class="ghost">Exclude these profiles</button>
         </div>
         <div class="card ol-tier" id="ol-tier-3">
-          <h3>3 · Parameters</h3>
-          <p class="ol-count"><strong id="ol-count-3">0</strong> <span>profiles with an extreme value</span></p>
+          <h3>Extreme parameters</h3>
+          <p class="ol-count"><strong id="ol-count-3">0</strong> <span>profiles flagged</span></p>
+          <p class="ol-count-sub" id="ol-sub-3"></p>
           <button type="button" id="outliers-apply-metric" class="ghost">Exclude these profiles</button>
         </div>
+      </div>
+      <h3 class="check-group-title">Informational analyses <span class="muted small">- nothing is flagged or excluded from these</span></h3>
+      <div class="ol-tiers">
         <div class="card ol-tier" id="ol-tier-4">
-          <h3>4 · Leave one time out</h3>
-          <p class="ol-count"><strong id="ol-count-4">0</strong> <span>influence rows</span></p>
-          <p class="muted small">Informational.</p>
+          <h3>Leave-one-time-out influence</h3>
+          <p class="ol-count"><strong id="ol-count-4">0</strong> <span>sample points checked</span></p>
+          <p class="ol-count-sub" id="ol-sub-4"></p>
         </div>
         <div class="card ol-tier" id="ol-tier-5">
-          <h3>5 · Cohort bias</h3>
-          <p class="ol-count"><strong id="ol-count-5">0</strong> <span>sensitivity rows</span></p>
-          <p class="muted small">Informational.</p>
+          <h3>Cohort influence</h3>
+          <p class="ol-count"><strong id="ol-count-5">0</strong> <span>most-influential points listed</span></p>
+          <p class="ol-count-sub" id="ol-sub-5"></p>
         </div>
       </div>
       <div class="card ol-review" id="ol-review">
         <div class="card-head">
           <h3>Review by profile</h3>
-          <span class="muted small">Tick the points to exclude, untick to keep or restore, then apply.</span>
+          <span class="muted small">Flags only mark candidates. Tick the points to exclude, untick to keep or restore, then apply.</span>
           <button type="button" id="outliers-clear-exclusions" class="ghost small-button">Restore all exclusions</button>
         </div>
         <div id="outliers-profile-selector" class="profile-selector-mount"></div>
@@ -890,7 +990,8 @@
   <section id="panel-dose-proportionality" class="tab-panel" hidden>
     <h2 tabindex="-1">Dose proportionality</h2>
     <p class="lede">Asks whether exposure rises in proportion to dose, by fitting a power model to a table with one exposure value per subject and dose. It does not establish why exposure departs from proportionality, and it is not an analysis of concentration-time profiles.</p>
-    <form id="dp-form" class="column-form tool-form">
+    <form id="dp-form" class="column-form tool-form" novalidate>
+      <div class="form-error-summary" data-error-summary role="alert" hidden></div>
       <div class="card runbar">
         <button type="submit" id="dp-run">Assess dose proportionality</button>
         <p class="muted small">Calls <code>opnca_dose_proportionality()</code> once on the loaded table. Observations excluded elsewhere in the app are not applied to this table.</p>
@@ -908,25 +1009,35 @@
         <details class="an-group" open>
           <summary>Strict criterion <span class="muted small">- the confidence interval must lie within these limits</span></summary>
       <fieldset>
-        <label>Lower limit <input type="number" step="any" min="0" name="lower_limit" value="0.8" /></label>
-        <label>Upper limit <input type="number" step="any" min="0" name="upper_limit" value="1.25" /></label>
-        <label title="The interval is a (1 - 2 alpha) confidence interval, as in an equivalence test.">Alpha <input type="number" step="any" min="0" max="1" name="alpha" value="0.05" /></label>
+        <legend>Strict limits and confidence level</legend>
+        <label>Lower limit (ratio) <input type="number" step="any" min="0" name="lower_limit" value="0.8" required aria-describedby="dp-help-strict" /></label>
+        <label>Upper limit (ratio) <input type="number" step="any" min="0" name="upper_limit" value="1.25" required aria-describedby="dp-help-strict" /></label>
+        <label>Alpha <input type="number" step="any" min="0" name="alpha" value="0.05" required aria-describedby="dp-help-strict" /></label>
+        <p class="field-help" id="dp-help-strict" aria-live="polite"></p>
       </fieldset>
         </details>
         <details class="an-group">
           <summary>Liberal criterion <span class="muted small">- a wider tolerance, reported alongside the strict one</span></summary>
       <fieldset>
-        <label>Liberal lower limit <input type="number" step="any" min="0" name="liberal_lower_limit" value="0.5" /></label>
-        <label>Liberal upper limit <input type="number" step="any" min="0" name="liberal_upper_limit" value="2" /></label>
+        <legend>Liberal limits</legend>
+        <label>Liberal lower limit (ratio) <input type="number" step="any" min="0" name="liberal_lower_limit" value="0.5" required aria-describedby="dp-help-liberal" /></label>
+        <label>Liberal upper limit (ratio) <input type="number" step="any" min="0" name="liberal_upper_limit" value="2" required aria-describedby="dp-help-liberal" /></label>
+        <p class="field-help" id="dp-help-liberal" aria-live="polite"></p>
       </fieldset>
         </details>
         <details class="an-group">
           <summary>Dose range and diagnostics</summary>
       <fieldset>
-        <label title="Blank means the lowest observed dose.">Decision minimum dose <input type="number" step="any" min="0" name="min_dose" placeholder="observed minimum" /></label>
-        <label title="Blank means the highest observed dose.">Decision maximum dose <input type="number" step="any" min="0" name="max_dose" placeholder="observed maximum" /></label>
-        <label title="How far a local slope may be from 1 and still count as proportional.">Curvature tolerance <input type="number" step="any" min="0" name="curvature_tolerance" value="0.08" /></label>
-        <label>Lack-of-fit alpha <input type="number" step="any" min="0" max="1" name="lack_of_fit_alpha" value="0.05" /></label>
+        <legend>Decision range</legend>
+        <label>Decision minimum dose <input type="number" step="any" min="0" name="min_dose" placeholder="observed minimum" aria-describedby="dp-help-range" /></label>
+        <label>Decision maximum dose <input type="number" step="any" min="0" name="max_dose" placeholder="observed maximum" aria-describedby="dp-help-range" /></label>
+        <p class="field-help" id="dp-help-range">Leave a dose blank to use the lowest or highest observed dose. If both are given, the minimum must be below the maximum.</p>
+      </fieldset>
+      <fieldset>
+        <legend>Diagnostics</legend>
+        <label>Curvature tolerance <input type="number" step="any" min="0" name="curvature_tolerance" value="0.08" required aria-describedby="dp-help-diag" /></label>
+        <label>Lack-of-fit alpha <input type="number" step="any" min="0" max="1" name="lack_of_fit_alpha" value="0.05" required aria-describedby="dp-help-diag" /></label>
+        <p class="field-help" id="dp-help-diag">Curvature tolerance is how far a local slope may be from 1 and still count as proportional. Lack-of-fit alpha is the significance level of the lack-of-fit test; it is separate from the strict criterion's alpha.</p>
       </fieldset>
         </details>
     </details>
@@ -987,6 +1098,7 @@
   <script src="export-view.js"></script>
   <script src="subject-strip.js"></script>
   <script src="exclusion-note.js"></script>
+  <script src="form-kit.js"></script>
   <script src="fim-compare.js"></script>
   <script src="morphometry.js"></script>
   <script src="fim.js"></script>

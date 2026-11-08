@@ -1026,7 +1026,10 @@
   for (key in names(values)) {
     if (key %in% names(body)) {
       value <- body[[key]]
-      values[[key]] <- if (is.null(value) || (is.character(value) && !nzchar(value))) NULL else as.double(value)
+      # An empty value is the NULL rule (that rule off). `values[key] <- list(NULL)` keeps the
+      # entry: `values[[key]] <- NULL` would delete it, and point_outlier_rules() would then
+      # fall back to its default and silently run the rule the user turned off.
+      values[key] <- list(if (is.null(value) || (is.character(value) && !nzchar(value))) NULL else as.double(value))
     }
   }
   do.call(point_outlier_rules, values)
@@ -1704,8 +1707,15 @@
 
   data <- dataset_env$data
   args <- .opnca_app_merge_args(.opnca_app_outliers_defaults(), body %||% list())
+  # Compare within groups (opnca#72): the columns of the chosen grouping view. Absent or empty
+  # is the pooled screen. An unusable column (one that varies within a profile) is refused by
+  # screen_outliers() itself, and its message is passed on unchanged.
+  group_by <- .opnca_app_group_by((body %||% list())$group_by)
+  if (length(group_by) == 0L) {
+    group_by <- NULL
+  }
   required_cols <- c(args$id, args$time, args$concentration, args$dose, args$route,
-                      args$lloq_col, args$blq_col, args$missing_col, args$excluded_col)
+                      args$lloq_col, args$blq_col, args$missing_col, args$excluded_col, group_by)
   missing_cols <- .opnca_app_missing_columns(data, required_cols)
   if (length(missing_cols) > 0) {
     return(fail(400L, .opnca_error_envelope(
@@ -1720,13 +1730,21 @@
     return(fail(400L, .opnca_error_envelope("INVALID_UNITS", conditionMessage(units))))
   }
   args$units <- units
+  if (!is.null(group_by)) {
+    args$group_by <- group_by
+  }
   post <- function(result) {
     list(
       observation_outliers = result$observation_outliers,
       trajectory_outliers = result$trajectory_outliers,
       metric_outliers = result$metric_outliers,
       sensitivity_leverage = result$sensitivity_leverage,
-      bias_sensitivity = result$bias_sensitivity
+      bias_sensitivity = result$bias_sensitivity,
+      # Grouped runs only (NULL otherwise): each comparison group with its profile count, and
+      # the per-tier status of every group, so the page can say what was not screened.
+      strata = result$strata,
+      strata_status = result$strata_status,
+      meta = list(group_by = if (is.null(group_by)) character(0) else group_by)
     )
   }
   list(fn_name = "screen_outliers", args = c(list(data = data), args), post = post)

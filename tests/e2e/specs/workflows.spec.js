@@ -854,9 +854,14 @@ test("outliers: tiers report counts, exclusions can be applied and restored, and
   for (const n of [1, 2, 3, 4, 5]) {
     await expect(page.locator("#ol-count-" + n)).toHaveText(/^\d+$/);
   }
+  // The headline counts distinct flagged points; the rule hits (one per rule that fired on a
+  // point) are the rows of the detail table and are stated separately.
   const flagged = Number(await page.locator("#ol-count-1").textContent());
   expect(flagged).toBeGreaterThan(0);
-  await expect(page.locator("#outliers-tables [role=tab]", { hasText: "Points" }).locator(".tab-count")).toHaveText(String(flagged));
+  const hitsTab = page.locator("#outliers-tables [role=tab]", { hasText: "Point rule hits" });
+  const ruleHitRows = Number(await hitsTab.locator(".tab-count").textContent());
+  expect(ruleHitRows).toBeGreaterThanOrEqual(flagged);
+  await expect(page.locator("#ol-sub-1")).toContainText(ruleHitRows + " rule hit");
   await healthy(page, monitor, "outliers result");
 
   // Nothing is excluded until a button is pressed.
@@ -882,7 +887,7 @@ test("outliers: tiers report counts, exclusions can be applied and restored, and
   await runTool(page, "outliers");
   await expect(page.locator("#ol-tier-1")).toHaveClass(/ol-off/);
   await expect(page.locator("#outliers-apply-observation")).toBeDisabled();
-  await page.locator("#outliers-tables [role=tab]", { hasText: "Points" }).click();
+  await page.locator("#outliers-tables [role=tab]", { hasText: "Point rule hits" }).click();
   await expect(page.locator("#outliers-tables [role=tabpanel]:visible")).toContainText("switched off");
   await healthy(page, monitor, "tier 1 off");
 
@@ -935,10 +940,10 @@ test("outliers: review by profile - flagged points are proposed, ticks and untic
   await healthy(page, monitor, "review, all profiles");
 
   // All profiles: the list holds just the flagged points, all proposed.
-  const ruleHits = Number(await page.locator("#ol-count-1").textContent());
+  const flaggedPoints = Number(await page.locator("#ol-count-1").textContent());   // distinct points
   const proposed = Number(/^(\d+) to exclude/.exec(await page.locator("#ol-pending").textContent())[1]);
   expect(proposed).toBeGreaterThan(0);
-  expect(proposed).toBeLessThanOrEqual(ruleHits);   // several rules can flag the same point
+  expect(proposed).toBe(flaggedPoints);   // every flagged point is proposed once, however many rules hit it
   await expect(page.locator("#ol-apply-selection")).toBeEnabled();
 
   // One profile: every point is listed; the flagged ones are ticked.

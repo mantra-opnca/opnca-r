@@ -77,6 +77,27 @@ single-arm cohort:
 outliers$bias_sensitivity
 ```
 
+By default every profile is compared with every other. In an ascending-dose
+study that judges the dose levels against each other, so `group_by` fits the
+cohort-relative checks (point fences, profile shape, parameter fences and the
+cohort bias) within each group instead. The bend check and the
+leave-one-timepoint-out sensitivity look at one profile at a time and do not
+change:
+
+```{r outliers-grouped}
+ascending <- read.csv(system.file("extdata", "ascending_dose_sample.csv", package = "opnca"))
+by_dose <- screen_outliers(ascending, scale = "log", group_by = "DOSE", metrics = "auclast")
+by_dose$strata
+subset(by_dose$strata_status, tier == "trajectory",
+       select = c(stratum, n_profiles, status, cutoff))
+```
+
+A group with fewer than three profiles is reported with the status
+`insufficient_profiles` (two for the cohort bias) and is never pooled into
+another group; a group that was not screened is not a clean group. Small groups
+are also statistically weak even when they are screened, so treat their flags
+as prompts to look at the data.
+
 ## BLQ and multiple-imputation policies
 
 `opnca()` accepts explicit policy objects for below-limit-of-quantification

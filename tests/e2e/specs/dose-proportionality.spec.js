@@ -113,9 +113,16 @@ test("the form works from the keyboard and a rejected input is explained", async
   await openSettings(page);
   await page.locator('#dp-form input[name="min_dose"]').fill("90");
   await page.locator('#dp-form input[name="max_dose"]').fill("20");
+  let posts = 0;
+  page.on("request", (r) => { if (r.method() === "POST" && /dose-proportionality$/.test(r.url())) { posts += 1; } });
   await page.locator("#dp-run").focus();
   await page.keyboard.press("Enter");
-  await expect(page.locator("#status")).toContainText("min_dose below max_dose");
+  // The form refuses it at the field (opnca-r#55), before anything is sent, and keeps what was typed.
+  await expect(page.locator("#dp-form [data-error-summary]")).toContainText("The decision maximum dose must be above the minimum (90)");
+  await expect(page.locator('#dp-form input[name="max_dose"]')).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator('#dp-form input[name="max_dose"]')).toHaveValue("20");
+  await expect(page.locator("#status")).toContainText("Fix the highlighted settings");
+  expect(posts).toBe(0);
   await expect(page.locator("#dp-result")).toBeHidden();
   // Every control in the form has an accessible name.
   const unnamed = await page.locator("#dp-form select, #dp-form input").evaluateAll((els) =>

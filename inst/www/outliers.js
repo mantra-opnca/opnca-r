@@ -12,10 +12,17 @@
 // concentration-time chart with observation-level triggers highlighted,
 // plus every table screen_outliers() returns, and a copyable
 // screen_outliers() call.
+//
+// opnca-r#55: the checks are a labelled list (flagging checks apart from the two
+// informational analyses); every statistical rule has an explicit On/Off switch (off is the
+// NULL rule of point_outlier_rules(), never a huge threshold) built with form-kit.js;
+// "Compare within" passes the Data view's grouping view to screen_outliers(group_by = ), so
+// the cohort-relative checks are fitted within each group; the headline counts are distinct
+// points and profiles, with rule hits stated separately; and a context strip says what was
+// compared, what ran and what was not screened.
 (function () {
   var form = document.getElementById("outliers-form");
   var chartDiv = document.getElementById("outliers-chart");
-  var summaryDiv = document.getElementById("outliers-summary");
   var selectorContainer = document.getElementById("outliers-profile-selector");
   var tablesDiv = document.getElementById("outliers-tables");
   var codeOutput = document.getElementById("outliers-code-output");
@@ -32,6 +39,14 @@
     view: "outliers",
     column: function () { return form.elements.excluded_col ? form.elements.excluded_col.value : ""; }
   });
+
+  // Optional numbers, conditional settings and field errors (form-kit.js). Initialised before
+  // this view's own input listener so the state is current when the code is rebuilt.
+  var kit = window.opncaForm.init(form);
+  var compareSelect = document.getElementById("ol-compare-within");
+  var compareHelp = document.getElementById("ol-compare-help");
+  var contextDiv = document.getElementById("ol-context");
+  var COMPARE_HELP = compareHelp ? compareHelp.textContent : "";
 
   var lastProfiles = null;
   var lastTriggerKeys = null;
@@ -361,13 +376,68 @@
     return metrics;
   }
 
-  function ruleValues(formData) {
+  // A rule that is switched Off is null (the NULL rule of point_outlier_rules()); an On rule
+  // is its number. Validation has already refused an empty or invalid On value.
+  function ruleValues() {
     var values = {};
     Object.keys(RULE_DEFAULTS).forEach(function (key) {
-      var raw = formData.get(key);
-      values[key] = raw === null || raw === "" ? null : Number(raw);
+      values[key] = window.opncaForm.optionalValue(form, key);
     });
     return values;
+  }
+
+  var RULE_LABELS = {
+    zscore: "Z-score", mad: "Median-based (MAD)", iqr: "Box-plot fences (IQR)",
+    dixon_alpha: "Dixon's Q test", grubbs_alpha: "Grubbs' test", max_curvature: "Sharp bend within a profile"
+  };
+  var CHECK_LABELS = {
+    run_observation: "Unusual points", run_trajectory: "Unusual profile shapes", run_metric: "Extreme parameters",
+    loto_sensitivity: "Leave-one-time-out influence", bias_sensitivity: "Cohort influence"
+  };
+
+  // ---- Compare within --------------------------------------------------------------------
+  //
+  // The Data view declares the grouping views (None, Dose, Route, extra columns, explicit
+  // combinations). Each usable one is offered here; an unusable one (a column that varies
+  // within a profile) stays listed but disabled, with the Data view's reason. None is the
+  // default and the pooled analysis, as before.
+  function groupingViews() {
+    var g = window.opncaGrouping ? window.opncaGrouping() : null;
+    return g ? g.views.filter(function (v) { return v.kind !== "none"; }) : [];
+  }
+
+  function selectedView() {
+    var id = compareSelect ? compareSelect.value : "none";
+    var found = groupingViews().filter(function (v) { return v.id === id && v.status === "ok"; })[0];
+    return found || null;
+  }
+
+  function populateCompare() {
+    if (!compareSelect) { return; }
+    var previous = compareSelect.value;
+    compareSelect.textContent = "";
+    var none = document.createElement("option");
+    none.value = "none";
+    none.textContent = "None (all profiles together)";
+    compareSelect.appendChild(none);
+    var reasons = [];
+    groupingViews().forEach(function (v) {
+      var opt = document.createElement("option");
+      opt.value = v.id;
+      if (v.status === "ok") {
+        opt.textContent = v.label;
+      } else {
+        opt.textContent = v.label + " (unavailable)";
+        opt.disabled = true;
+        reasons.push(v.label + ": " + (v.reason || "unavailable."));
+      }
+      compareSelect.appendChild(opt);
+    });
+    var usable = Array.prototype.some.call(compareSelect.options, function (o) { return o.value === previous && !o.disabled; });
+    compareSelect.value = usable ? previous : "none";
+    if (compareHelp) {
+      compareHelp.textContent = COMPARE_HELP + (reasons.length ? " Unavailable: " + reasons.join(" ") : "");
+    }
   }
 
   // Where the launcher requires the BLQ rules to be chosen (opnca_serve(require_blq_rules = TRUE)),
@@ -416,7 +486,10 @@
     config.run_metric = formData.get("run_metric") === "on";
     config.loto_sensitivity = formData.get("loto_sensitivity") === "on";
     config.bias_sensitivity = formData.get("bias_sensitivity") === "on";
-    config.rules = ruleValues(formData);
+    config.rules = ruleValues();
+    var view = selectedView();
+    config.group_by = view ? view.columns.slice() : [];
+    config.group_label = view ? view.label : "None";
     return config;
   }
 
@@ -453,6 +526,10 @@
         { name: "blq_postdose", value: blqRules.blq_postdose || null, raw: R.quote(blqRules.blq_postdose) },
         { name: "blq_terminal", value: blqRules.blq_terminal || null, raw: R.quote(blqRules.blq_terminal) },
         { name: "excluded_col", value: exclusionCode === null ? null : config.excluded_col, raw: R.quote(config.excluded_col) },
+        {
+          name: "group_by", value: config.group_by.length ? config.group_by : null,
+          raw: config.group_by.length === 1 ? R.quote(config.group_by[0]) : R.rVector(config.group_by, true)
+        },
         { name: "scale", value: config.scale, default: "identity", raw: R.quote(config.scale) },
         {
           name: "rules", value: ruleArgs.length > 0 ? ruleArgs : null,
@@ -477,31 +554,13 @@
     });
   }
 
-  // Only Tier 2's own trajectory_quantile is tier-exclusive - the point-rule
-  // thresholds and metrics fieldsets are deliberately never auto-disabled
-  // here, since screen_outliers() itself reads the point rules from both
-  // Tier 1 and Tier 3, and the metrics list from Tiers 3/4/5; disabling them
-  // based on any single tier's checkbox would silently mutate a different,
-  // still-enabled tier's inputs too.
-  function updateTierEnabledState() {
-    form.querySelectorAll(".tier-fieldset[data-tier-toggle]").forEach(function (fieldset) {
-      var toggleName = fieldset.getAttribute("data-tier-toggle");
-      var toggle = form.querySelector('input[name="' + toggleName + '"]');
-      if (!toggle) {
-        return;
-      }
-      fieldset.querySelectorAll("input, select").forEach(function (el) {
-        el.disabled = !toggle.checked;
-      });
-      fieldset.classList.toggle("tier-disabled", !toggle.checked);
-    });
-  }
-
   form.addEventListener("input", function () {
     exclusionNote.refresh();
-    updateTierEnabledState();
     renderCode();
   });
+  form.addEventListener("change", renderCode);
+  document.addEventListener("opnca:schema", function () { populateCompare(); renderCode(); });
+  document.addEventListener("opnca:grouping", function () { populateCompare(); renderCode(); });
   document.addEventListener("opnca:schema", renderCode);
   document.addEventListener("opnca:units", renderCode);
   // Data changed under a finished screening (for example after applying
@@ -537,7 +596,8 @@
       renderReview(false);
     }
   });
-  updateTierEnabledState();
+  populateCompare();
+  kit.refresh();
   renderCode();
   exclusionNote.refresh();
 
@@ -550,11 +610,105 @@
     }
   });
 
+  // Rules that need more than one control (the single-control constraints are native).
+  function extraRules() {
+    var errors = [];
+    var anyCheck = ["run_observation", "run_trajectory", "run_metric", "loto_sensitivity", "bias_sensitivity"]
+      .some(function (n) { return form.elements[n] && form.elements[n].checked; });
+    if (!anyCheck) {
+      errors.push({ el: form.elements.run_observation, message: "Turn on at least one check." });
+    }
+    var needsMetrics = ["run_metric", "loto_sensitivity", "bias_sensitivity"]
+      .some(function (n) { return form.elements[n] && form.elements[n].checked; });
+    if (needsMetrics && selectedMetrics().length === 0) {
+      errors.push({ el: form.elements.metric_auclast, message: "Choose at least one parameter for Levels 3 to 5." });
+    }
+    var pointRules = form.elements.run_observation.checked || form.elements.run_metric.checked;
+    if (pointRules) {
+      var anyRule = Object.keys(RULE_DEFAULTS).some(function (k) {
+        return window.opncaForm.optionalValue(form, k) !== null;
+      });
+      if (!anyRule) {
+        errors.push({ el: form.querySelector('[data-opt-number="zscore"] [data-opt-switch]'), message: "Every rule is off, so Levels 1 and 3 cannot flag anything. Turn a rule on or switch those checks off." });
+      }
+    }
+    return errors;
+  }
+
+  function distinctPoints(rows) {
+    var seen = {};
+    rows.forEach(function (r) { seen[triggerKey(r.profile_id, r.actual_time)] = true; });
+    return Object.keys(seen).length;
+  }
+
+  function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
+
+  function setSub(n, text) {
+    var el = document.getElementById("ol-sub-" + n);
+    if (el) { el.textContent = text; }
+  }
+
+  // What this screening compared, which checks ran, which rules were on, and what was not
+  // screened. Set as text, never HTML.
+  function renderContext(config, result) {
+    if (!contextDiv) { return; }
+    contextDiv.textContent = "";
+    function line(text, cls) {
+      var p = document.createElement("p");
+      if (cls) { p.className = cls; }
+      p.textContent = text;
+      contextDiv.appendChild(p);
+    }
+    var strata = result.strata || [];
+    if (config.group_by.length && strata.length) {
+      line("Compared within " + config.group_label + ": " + plural(strata.length, "group", "groups") + " (" +
+        strata.map(function (s) { return s.stratum + ", " + plural(Number(s.n_profiles), "profile", "profiles"); }).join("; ") +
+        "). Each profile is compared only with the others in its group.");
+    } else {
+      line("Compared within: all profiles together (no grouping).");
+    }
+    var ran = Object.keys(CHECK_LABELS).filter(function (k) { return config[k]; }).map(function (k) { return CHECK_LABELS[k]; });
+    var off = Object.keys(CHECK_LABELS).filter(function (k) { return !config[k]; }).map(function (k) { return CHECK_LABELS[k]; });
+    line("Checks run: " + (ran.join(", ") || "none") + (off.length ? ". Switched off: " + off.join(", ") : "") + ".");
+    if (config.run_observation || config.run_metric) {
+      var on = [];
+      var offRules = [];
+      Object.keys(RULE_DEFAULTS).forEach(function (k) {
+        if (config.rules[k] === null) { offRules.push(RULE_LABELS[k]); } else { on.push(RULE_LABELS[k] + " " + config.rules[k]); }
+      });
+      line("Rules on: " + (on.join(", ") || "none") + (offRules.length ? ". Off: " + offRules.join(", ") : "") + ".");
+      if (config.rules.max_curvature !== null && config.group_by.length) {
+        line("The bend check looks at one profile at a time with a fixed threshold in concentration units, so comparing within groups does not change it.");
+      }
+    }
+    var skipped = (result.strata_status || []).filter(function (r) { return r.status !== "computed"; });
+    if (skipped.length) {
+      var seen = {};
+      var items = [];
+      skipped.forEach(function (r) {
+        var key = [r.tier, r.stratum].join("|");
+        if (seen[key]) { return; }
+        seen[key] = true;
+        var why = r.status === "insufficient_profiles" ? plural(Number(r.n_profiles), "profile", "profiles") + " is too few" : "a profile has no positive exposure";
+        items.push((r.tier === "trajectory" ? "profile shapes" : "cohort influence") + " in " + r.stratum + " (" + why + ")");
+      });
+      line("Not screened: " + items.join("; ") + ". A group that was not screened is not a clean group, and it is never pooled into another.", "ol-context-warn");
+    }
+    line("Flags are not exclusions: nothing is excluded until you apply it below.");
+  }
+
   form.addEventListener("submit", async function (event) {
     event.preventDefault();
     var unsetRules = showBlqNote();
     if (unsetRules.length > 0) {
       window.opncaSetStatus("Choose the BLQ rules on the Analyze view first: " + unsetRules.join(", ") + " not set.", true);
+      return;
+    }
+    // Field-level checks first: nothing is sent, and nothing the user typed is changed, when a
+    // setting is not valid.
+    var valid = window.opncaForm.validate(form, { extra: extraRules });
+    if (!valid) {
+      window.opncaSetStatus("Fix the highlighted settings, then screen again.", true);
       return;
     }
     var config = buildConfig();
@@ -570,9 +724,11 @@
       engine: config.engine,
       units: window.opncaUnits ? window.opncaUnits() : undefined
     };
+    // An Off rule is sent as an empty value, which the server turns into the NULL rule.
     Object.keys(config.rules).forEach(function (key) {
       body[key] = config.rules[key] === null ? "" : config.rules[key];
     });
+    if (config.group_by.length) { body.group_by = config.group_by; }
     if (blqRulesRequired()) {
       Object.assign(body, chosenBlqRules());
     }
@@ -642,11 +798,26 @@
         card.classList.toggle("ol-hit", tone === "hit" && count > 0);
         card.classList.toggle("ol-off", tone === "off");
       }
-      tier(1, observation.length, config.run_observation ? "hit" : "off");
+      // Headline counts are distinct points and distinct profiles; rule hits (one row per rule
+      // that fired on a point) are stated beside them and stay in the detail table.
+      var flaggedPoints = distinctPoints(observation);
+      tier(1, flaggedPoints, config.run_observation ? "hit" : "off");
+      setSub(1, config.run_observation ? plural(observation.length, "rule hit", "rule hits") + " in all (a point can trip several rules)" : "Switched off.");
       tier(2, flaggedTrajectories.length, config.run_trajectory ? "hit" : "off");
+      var skippedShape = (result.strata_status || []).filter(function (r) { return r.tier === "trajectory" && r.status !== "computed"; });
+      setSub(2, !config.run_trajectory ? "Switched off." :
+        (skippedShape.length ? plural(skippedShape.length, "group", "groups") + " not screened (too few profiles)" : "Distinct profiles"));
       tier(3, flaggedMetricProfiles.length, config.run_metric ? "hit" : "off");
-      tier(4, loto.length, config.loto_sensitivity ? "info" : "off");
-      tier(5, bias.length, config.bias_sensitivity ? "info" : "off");
+      setSub(3, config.run_metric ? plural((result.metric_outliers || []).length, "rule hit", "rule hits") + " across the chosen parameters" : "Switched off.");
+      var lotoPoints = distinctPoints(loto);
+      tier(4, lotoPoints, config.loto_sensitivity ? "info" : "off");
+      setSub(4, config.loto_sensitivity ? "Distinct points, with the effect of dropping each on every chosen parameter. Informational." : "Switched off.");
+      var influential = bias.filter(function (r) { return r.profile_id; });
+      tier(5, influential.length, config.bias_sensitivity ? "info" : "off");
+      var skippedBias = (result.strata_status || []).filter(function (r) { return r.tier === "bias_sensitivity" && r.status !== "computed"; });
+      setSub(5, !config.bias_sensitivity ? "Switched off." :
+        (skippedBias.length ? plural(new Set(skippedBias.map(function (r) { return r.stratum; })).size, "group", "groups") + " not computed. Informational." : "Largest effects on each cohort mean. Informational."));
+      renderContext(config, result);
 
       applyObservationButton.disabled = observation.length === 0;
       applyTrajectoryButton.disabled = flaggedTrajectories.length === 0;
@@ -664,12 +835,14 @@
         };
       }
       window.opncaTableRender.tabs(tablesDiv, [
-        { label: "Points", count: observation.length, build: tableTab(observation, config.run_observation ? "No observation-level triggers." : "Tier 1 was switched off.") },
+        { label: "Point rule hits", count: observation.length, build: tableTab(observation, config.run_observation ? "No observation-level triggers." : "Tier 1 was switched off.") },
         { label: "Profiles", count: flaggedTrajectories.length, build: tableTab(flaggedTrajectories, config.run_trajectory ? "No flagged profiles." : "Tier 2 was switched off.") },
         { label: "Parameters", count: (result.metric_outliers || []).length, build: tableTab(result.metric_outliers, config.run_metric ? "No scalar metric outliers." : "Tier 3 was switched off.") },
         { label: "Leave one time out", count: loto.length, build: tableTab(loto, "Not requested or unavailable.") },
         { label: "Cohort bias", count: bias.length, build: tableTab(bias, "Not requested, or unavailable (needs 2 or more profiles).") }
-      ], { label: "Screening details" });
+      ].concat(config.group_by.length ? [
+        { label: "Groups", count: (result.strata_status || []).length, build: tableTab(result.strata_status || [], "No group information.") }
+      ] : []), { label: "Screening details" });
       refreshExclusionState();
 
       window.opncaSetStatus("Outlier screening complete.");
@@ -689,6 +862,7 @@
   }
   document.addEventListener("opnca:view", function (event) {
     if (event.detail.view === "outliers") {
+      populateCompare();
       refreshExclusionState();
       showBlqNote();
       renderCode();

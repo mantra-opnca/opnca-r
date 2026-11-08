@@ -53,6 +53,7 @@ const SHOTS = [
   { name: "fim-initial-estimates", scheme: "light", width: 1280, height: 1000, prepare: (p) => prepareAdvanced(p, "fim", "estimates") },
   { name: "outliers-setup", scheme: "light", width: 1280, height: 1100, prepare: (p) => prepareAdvanced(p, "outliers", "setup") },
   { name: "outliers-result", scheme: "light", width: 1280, height: 1200, prepare: (p) => prepareAdvanced(p, "outliers", "run") },
+  { name: "outliers-grouped", scheme: "light", width: 1280, height: 1100, prepare: prepareOutliersGrouped },
   { name: "outliers-review", scheme: "light", width: 1280, height: 1200, prepare: (p) => prepareAdvanced(p, "outliers", "review") },
   { name: "outliers-applied", scheme: "light", width: 1280, height: 1200, prepare: (p) => prepareAdvanced(p, "outliers", "applied") },
   { name: "data-view-grouping", scheme: "light", width: 1280, height: 1100, prepare: (p) => prepareGrouped(p, "data") },
@@ -252,6 +253,30 @@ async function prepareAdvanced(page, tool, state) {
     await page.waitForFunction(() => /excluded/.test(document.getElementById("outliers-exclusions").textContent) && !/No observations/.test(document.getElementById("outliers-exclusions").textContent));
     await page.waitForTimeout(800);
   }
+}
+
+// Outliers on the ascending-dose study, compared within each dose level.
+async function prepareOutliersGrouped(page) {
+  await page.locator("#upload-input").setInputFiles(path.join(__dirname, "..", "..", "inst", "extdata", "ascending_dose_sample.csv"));
+  await page.waitForFunction(() => document.getElementById("dataset-label").textContent.includes("uploaded file"));
+  await page.waitForFunction(() => /Subjects\s*\d+/.test(document.getElementById("data-stats").textContent));
+  await page.locator('.tab-button[data-tab="outliers"]').click();
+  await page.waitForTimeout(500);
+  await page.locator("#ol-compare-within").selectOption({ label: "Dose" });
+  // The log scale, as the guide advises for dose-ranging data: the sharp-bend check has a
+  // raw-scale threshold, so on the original scale it flags the high doses wholesale.
+  await page.locator("#panel-outliers details.tool-settings").first().evaluate((d) => { d.open = true; });
+  await page.locator("#panel-outliers details.an-group", { hasText: "Observation and parameter checks" }).first().evaluate((d) => { d.open = true; });
+  await page.locator('#outliers-form select[name="scale"]').selectOption("log");
+  await page.locator("#panel-outliers details.tool-settings").first().evaluate((d) => { d.open = false; });
+  await page.locator("#panel-outliers button[type=submit]").click();
+  await page.waitForSelector("#panel-outliers #outliers-result:not([hidden]) .js-plotly-plot", { timeout: 90000 });
+  await page.waitForFunction(() => !document.querySelector("#panel-outliers button.busy"), null, { timeout: 90000 });
+  // Show the context line, the cards and the Groups table; the per-profile review of five dose
+  // groups is hundreds of rows and has its own figure (outliers-review).
+  await page.locator("#outliers-tables [role=tab]", { hasText: "Groups" }).click();
+  await page.locator("#ol-review").evaluate((el) => { el.hidden = true; el.style.display = "none"; });
+  await page.waitForTimeout(800);
 }
 
 // FIM in profile mode: fit a few subjects so the strip carries its warning badges,

@@ -456,17 +456,24 @@ reflected in a copyable, live-updating `opnca_fim()` call.
 concentration-time chart (with the same profile selector, and
 observation-level triggers marked), a copyable `screen_outliers()` call,
 plus the observation/trajectory/metric/sensitivity tables the function
-itself returns. Tiers 1-3 (observation-level, trajectory-level, and
-scalar-metric screening) can each be switched off independently, which is
-useful for a cohort too small for the 3-profile minimum of Tier 2, and every
-[point_outlier_rules()] threshold (shared by Tiers 1 and 3) plus the
-trajectory quantile (Tier 2) is tunable, pre-filled with its real default.
-An "Apply to dataset" section can mark flagged Tier 1 points or Tier 2/3
-flagged profiles as excluded in a shared `OPNCA_EXCLUDED` column on the
-loaded dataset. The "Excluded" column picker of the NCA, Morphometry, and FIM
-tabs then selects that column automatically, so a screening result can change
-what those tabs compute next and not only be read on its own. "Clear all
-applied exclusions" undoes it.
+itself returns. The checks are a labelled list: three flagging checks
+(unusual points, unusual profile shapes, extreme parameters) and two
+informational analyses, each of which can be switched off, which is useful for a
+cohort too small for the 3-profile minimum of the profile shape check. Every
+[point_outlier_rules()] rule (shared by the point and parameter checks) has an
+explicit On/Off switch, and Off is the `NULL` rule in the request and the
+generated code; the profile shape check's quantile is tunable too, pre-filled
+with its real default. **Compare within** passes a grouping view from the Data
+view to `screen_outliers(group_by = )`, so the cohort-relative checks are fitted
+within each group (the sharp-bend check and the leave-one-time-out analysis are
+within-profile and do not change). The headline counts are distinct flagged points
+and profiles, with the rule hits stated separately. The **Exclude these points**
+and **Exclude these profiles** buttons, and the review panel's **Apply changes**,
+mark points or profiles as excluded in a shared `OPNCA_EXCLUDED` column on the
+loaded dataset; flags alone never exclude anything. The "Excluded" column picker
+of the NCA, Morphometry, and FIM tabs then selects that column automatically, so
+a screening result can change what those tabs compute next and not only be read
+on its own. **Restore all exclusions** undoes it.
 
 **Dose proportionality**: runs [opnca_dose_proportionality()] on a table with
 one exposure value per subject and dose (`POST

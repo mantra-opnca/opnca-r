@@ -546,6 +546,104 @@ test_that(".opnca_route_analysis_outliers runs screen_outliers(), reports a bad 
   expect_identical(result3$error$code, "ANALYSIS_FAILED")
 })
 
+dose_cohort_env <- function() {
+  # Six profiles in two dose groups (100 and 200); the second group's concentrations are twice
+  # the first's, so pooling them would compare the dose levels with each other.
+  env <- new.env(parent = emptyenv())
+  base <- c(0, 8.9, 6.6, 4.1, 1.6, 0.4)
+  rows <- lapply(1:6, function(i) {
+    dose <- if (i <= 3) 100 else 200
+    wobble <- 1 + 0.03 * ((i * 7) %% 5 - 2)
+    data.frame(
+      USUBJID = paste0("P", i), ACTUAL_TIME = c(0, 0.5, 1, 2, 4, 8),
+      CONC = base * (dose / 100) * wobble, DOSE = dose, ROUTE = "oral", stringsAsFactors = FALSE
+    )
+  })
+  env$data <- do.call(rbind, rows)
+  env
+}
+
+test_that("the outliers route compares within groups when group_by is sent, and says so in the response (opnca#72)", {
+  env <- dose_cohort_env()
+  response <- fake_response()
+  result <- .opnca_route_analysis_outliers(
+    fake_request(headers = valid_host()), response,
+    list(metrics = list("auclast"), group_by = list("DOSE")), PORT, env
+  )
+  expect_true(result$ok)
+  expect_identical(result$data$meta$group_by, "DOSE")
+  expect_identical(result$data$strata$stratum, c("DOSE=100", "DOSE=200"))
+  expect_identical(result$data$strata$n_profiles, c(3L, 3L))
+  expect_true(all(c("tier", "stratum", "status") %in% names(result$data$strata_status)))
+  expect_true("stratum" %in% names(result$data$trajectory_outliers))
+
+  # Without group_by the response is the pooled one: no strata, and an empty group_by.
+  pooled <- .opnca_route_analysis_outliers(
+    fake_request(headers = valid_host()), fake_response(), list(metrics = list("auclast")), PORT, env
+  )
+  expect_true(pooled$ok)
+  expect_null(pooled$data$strata)
+  expect_null(pooled$data$strata_status)
+  expect_identical(length(pooled$data$meta$group_by), 0L)
+  expect_false("stratum" %in% names(pooled$data$trajectory_outliers))
+
+  # An empty list is also the pooled screen.
+  empty <- .opnca_route_analysis_outliers(
+    fake_request(headers = valid_host()), fake_response(),
+    list(metrics = list("auclast"), group_by = list()), PORT, env
+  )
+  expect_null(empty$data$strata)
+})
+
+test_that("the outliers route refuses an unknown group column and passes on the core's message for an unusable one", {
+  env <- dose_cohort_env()
+  response <- fake_response()
+  bad <- .opnca_route_analysis_outliers(
+    fake_request(headers = valid_host()), response, list(group_by = list("NOPE")), PORT, env
+  )
+  expect_false(bad$ok)
+  expect_identical(response$status, 400L)
+  expect_identical(bad$error$code, "UNKNOWN_COLUMN")
+  expect_match(bad$error$message, "NOPE")
+
+  # A column that varies within a profile cannot define a group; the core says why.
+  env$data$ARM <- "A"
+  env$data$ARM[env$data$USUBJID == "P1" & env$data$ACTUAL_TIME == 1] <- "B"
+  response2 <- fake_response()
+  varying <- .opnca_route_analysis_outliers(
+    fake_request(headers = valid_host()), response2, list(group_by = list("ARM")), PORT, env
+  )
+  expect_false(varying$ok)
+  expect_identical(response2$status, 422L)
+  expect_identical(varying$error$code, "ANALYSIS_FAILED")
+  expect_match(varying$error$message, "constant within")
+})
+
+test_that("an Off rule is the NULL rule and an On rule keeps its number (opnca-r#55)", {
+  rules <- .opnca_app_build_outlier_rules(list(zscore = "", max_curvature = "", mad = 2.5))
+  expect_null(rules$zscore)
+  expect_null(rules$max_curvature)
+  expect_identical(rules$mad, 2.5)
+  # Untouched rules keep point_outlier_rules()'s own defaults.
+  defaults <- point_outlier_rules()
+  expect_identical(rules$iqr, defaults$iqr)
+  expect_identical(rules$dixon_alpha, defaults$dixon_alpha)
+
+  # The request reaches screen_outliers() with the NULL rules, not a large threshold.
+  captured <- NULL
+  testthat::local_mocked_bindings(screen_outliers = function(...) {
+    captured <<- list(...)
+    stop("stop here")
+  })
+  .opnca_route_analysis_outliers(
+    fake_request(headers = valid_host()), fake_response(),
+    list(zscore = "", mad = "", iqr = "", dixon_alpha = "", grubbs_alpha = "", max_curvature = ""),
+    PORT, dose_cohort_env()
+  )
+  expect_s3_class(captured$rules, "opnca_outlier_rules")
+  expect_true(all(vapply(unclass(captured$rules), is.null, logical(1))))
+})
+
 test_that(".opnca_route_dataset_fingerprint 404s with no dataset and hashes the loaded data stably", {
   empty_env <- new.env(parent = emptyenv())
   empty_env$data <- NULL

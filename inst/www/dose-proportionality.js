@@ -83,6 +83,61 @@
     });
   }
 
+  // The relationships between the limits and alpha, stated at the fields and checked together.
+  function num(name) {
+    var raw = String(form.elements[name].value).trim();
+    return raw === "" ? NaN : Number(raw);
+  }
+
+  function updateRelations() {
+    var lo = num("lower_limit"), hi = num("upper_limit"), alpha = num("alpha");
+    var llo = num("liberal_lower_limit"), lhi = num("liberal_upper_limit");
+    var level = isFinite(alpha) ? Math.round((1 - 2 * alpha) * 1000) / 10 : NaN;
+    var strict = document.getElementById("dp-help-strict");
+    var liberal = document.getElementById("dp-help-liberal");
+    if (strict) {
+      strict.textContent = isFinite(level) && isFinite(lo) && isFinite(hi)
+        ? "Strict: the " + level + "% confidence interval of the exposure ratio must lie within " + lo + " to " + hi +
+          " (alpha " + alpha + " gives a " + level + "% interval, as in an equivalence test). The limits are ratios, so both are above 0 and the upper is above the lower."
+        : "The strict criterion needs a lower limit, an upper limit and an alpha.";
+    }
+    if (liberal) {
+      liberal.textContent = isFinite(llo) && isFinite(lhi)
+        ? "Liberal: the same interval must lie within " + llo + " to " + lhi + ". The liberal limits must enclose the strict ones, because this is the wider tolerance."
+        : "The liberal criterion needs a lower and an upper limit.";
+    }
+  }
+
+  // Rules that need more than one field (single-field ranges are native constraints).
+  function extraRules() {
+    var f = form.elements;
+    var errors = [];
+    var lo = num("lower_limit"), hi = num("upper_limit"), alpha = num("alpha");
+    var llo = num("liberal_lower_limit"), lhi = num("liberal_upper_limit");
+    if (isFinite(lo) && lo <= 0) { errors.push({ el: f.lower_limit, message: "Limits are ratios, so the lower limit must be above 0." }); }
+    if (isFinite(lo) && isFinite(hi) && lo > 0 && hi <= lo) {
+      errors.push({ el: f.upper_limit, message: "The upper limit must be above the lower limit (" + lo + ")." });
+    }
+    if (isFinite(alpha) && (alpha <= 0 || alpha >= 0.5)) {
+      errors.push({ el: f.alpha, message: "Alpha must be above 0 and below 0.5, because the interval is a (1 - 2 x alpha) confidence interval." });
+    }
+    if (isFinite(llo) && llo <= 0) { errors.push({ el: f.liberal_lower_limit, message: "Limits are ratios, so the liberal lower limit must be above 0." }); }
+    if (isFinite(llo) && isFinite(lhi) && llo > 0 && lhi <= llo) {
+      errors.push({ el: f.liberal_upper_limit, message: "The liberal upper limit must be above the liberal lower limit (" + llo + ")." });
+    }
+    if (isFinite(llo) && isFinite(lo) && llo > lo) {
+      errors.push({ el: f.liberal_lower_limit, message: "The liberal lower limit must not be above the strict lower limit (" + lo + "): the liberal criterion is the wider one." });
+    }
+    if (isFinite(lhi) && isFinite(hi) && lhi < hi) {
+      errors.push({ el: f.liberal_upper_limit, message: "The liberal upper limit must not be below the strict upper limit (" + hi + "): the liberal criterion is the wider one." });
+    }
+    var minDose = String(f.min_dose.value).trim(), maxDose = String(f.max_dose.value).trim();
+    if (minDose !== "" && maxDose !== "" && Number(minDose) >= Number(maxDose)) {
+      errors.push({ el: f.max_dose, message: "The decision maximum dose must be above the minimum (" + minDose + ")." });
+    }
+    return errors;
+  }
+
   function buildConfig() {
     var formData = new FormData(form);
     var config = { subject: formData.get("subject"), dose: formData.get("dose"), metric_value: formData.get("exposure") };
@@ -319,6 +374,11 @@
 
   form.addEventListener("submit", async function (event) {
     event.preventDefault();
+    // Nothing is sent, and nothing typed is changed, while a setting is not valid.
+    if (!window.opncaForm.validate(form, { extra: extraRules })) {
+      window.opncaSetStatus("Fix the highlighted settings, then assess again.", true);
+      return;
+    }
     var config = buildConfig();
     try {
       window.opncaSetBusy(runButton, true);
@@ -339,6 +399,9 @@
     }
   });
 
+  window.opncaForm.init(form);
+  form.addEventListener("input", updateRelations);
+  updateRelations();
   fillColumns();
   renderCode();
 })();

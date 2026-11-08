@@ -239,7 +239,7 @@ test("screens for outliers on the multi-subject demo dataset and marks flagged p
   await expect(page.locator("#status")).toHaveText(/Outlier screening complete\./, { timeout: 30000 });
   await expect(page.locator("#ol-count-1")).not.toHaveText("0");
   await expect(page.locator("#outliers-chart svg").first()).toBeVisible();
-  await expect(page.locator("#outliers-tables [role=tab]", { hasText: "Points" })).toBeVisible();
+  await expect(page.locator("#outliers-tables [role=tab]", { hasText: "Point rule hits" })).toBeVisible();
 });
 
 test("applying Tier 1 exclusions from Outliers makes the new column available on the NCA tab", async ({ page }) => {

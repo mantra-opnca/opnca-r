@@ -2396,3 +2396,397 @@ pre.code {
 .ex-save-figs {
   min-width: 0;
 }
+
+/* ---- Shared form controls (opnca-r#55): see form-kit.js ---------------------------------- */
+
+.field-help {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.field-error {
+  margin: var(--space-1) 0 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.field-error::before {
+  content: "⚠ ";
+}
+
+input[aria-invalid="true"],
+select[aria-invalid="true"],
+textarea[aria-invalid="true"] {
+  border-color: var(--danger);
+  outline: 2px solid var(--danger);
+  outline-offset: 1px;
+  background: var(--danger-soft);
+}
+
+.form-error-summary {
+  border: 1px solid var(--danger);
+  border-left-width: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--fg);
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-3);
+}
+
+.form-error-summary[hidden] {
+  display: none;
+}
+
+.form-error-summary .form-error-title {
+  margin: 0 0 var(--space-1);
+  font-weight: 700;
+  color: var(--danger);
+}
+
+.form-error-summary ul {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+.form-error-summary a {
+  color: var(--fg);
+  text-decoration: underline;
+}
+
+/* An optional number: a switch, one sentence, and the value only while it is on. */
+.opt-number {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.opt-number.is-off {
+  background: var(--bg-elevated);
+}
+
+.opt-number.is-off .opt-name {
+  color: var(--muted);
+}
+
+.column-form .opt-switch,
+.opt-switch {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2.25rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.opt-switch input {
+  width: 1.15rem;
+  height: 1.15rem;
+  flex: 0 0 auto;
+}
+
+.opt-state {
+  margin-left: auto;
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.opt-number.is-off .opt-state {
+  background: var(--status-bg);
+  color: var(--muted);
+}
+
+.opt-value {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: 0.85rem;
+}
+
+.opt-value[hidden] {
+  display: none;
+}
+
+.opt-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: var(--space-3);
+  width: 100%;
+}
+
+/* Settings that apply only to another control's value. */
+[data-active-when].is-inactive {
+  opacity: 0.6;
+  border-style: dashed;
+}
+
+[data-active-when].is-inactive input,
+[data-active-when].is-inactive select {
+  cursor: not-allowed;
+}
+
+.inactive-note {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+input:disabled,
+select:disabled,
+textarea:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+/* "Checks to run": a labelled list, one row per check, not a row of numbered chips. */
+.check-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.check-list > legend {
+  padding: 0;
+  margin-bottom: var(--space-2);
+  font-weight: 700;
+  font-size: 0.95rem;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--fg);
+}
+
+.check-group-title {
+  margin: var(--space-2) 0 var(--space-1);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+
+.check-row,
+.column-form .check-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas: "box name" "box desc" "box meta";
+  column-gap: var(--space-3);
+  row-gap: 0.1rem;
+  align-items: start;
+  padding: var(--space-3);
+  min-height: 2.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.check-row:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.check-row:has(input:disabled) {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.check-row input[type="checkbox"] {
+  grid-area: box;
+  width: 1.15rem;
+  height: 1.15rem;
+  margin-top: 0.15rem;
+}
+
+.check-row .check-name {
+  grid-area: name;
+  font-weight: 600;
+}
+
+.check-row .check-desc {
+  grid-area: desc;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.check-row .check-meta {
+  grid-area: meta;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+/* Context strip above the results: what was compared, which checks ran, what did not. */
+.ol-context {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-3);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 0.88rem;
+}
+
+.ol-context p {
+  margin: 0;
+}
+
+.ol-context .ol-context-warn {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.ol-count-sub {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+@media (max-width: 640px) {
+  .opt-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .check-row,
+  .column-form .check-row {
+    padding: var(--space-3) var(--space-2);
+  }
+}
+
+/* A setting that applies to only some value of another control (form-kit.js). */
+/* A full-width row inside a wrapping fieldset (the control the fields below depend on). */
+.field-wide {
+  flex: 0 0 100%;
+}
+
+.field-wide select {
+  max-width: 28rem;
+}
+
+.cond-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1 1 14rem;
+  max-width: 20rem;
+  min-width: 12rem;
+  padding: var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+}
+
+.cond-field.is-inactive {
+  border-color: var(--border);
+}
+
+/* Outliers setup: a header row (Compare within, and the run button at its right), then the
+   checks as two side-by-side groups that stack on a narrow screen. */
+.ol-setup {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.ol-setup-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-5);
+}
+
+.ol-compare {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1 1 22rem;
+  max-width: 44rem;
+  min-width: 0;
+}
+
+.ol-compare select {
+  max-width: 24rem;
+}
+
+.ol-setup-head button[type="submit"] {
+  flex: 0 0 auto;
+  padding: 0.65rem 1.4rem;
+}
+
+/* The generic `.column-form fieldset` card style (border, shadow, flex) would otherwise win
+   here: the checks sit directly in the setup card, not in a box of their own. */
+.column-form fieldset.check-list {
+  display: block;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+}
+
+.column-form fieldset.check-list > legend {
+  padding: 0;
+  margin-bottom: var(--space-2);
+}
+
+.check-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr));
+  gap: var(--space-4) var(--space-5);
+  align-items: start;
+}
+
+.check-group {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.check-group > .check-group-title {
+  margin-top: 0;
+}
+
+.ol-setup .exclusion-note,
+.ol-setup #outliers-blq-note {
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .ol-setup-head {
+    align-items: stretch;
+  }
+
+  .ol-setup-head button[type="submit"] {
+    width: 100%;
+  }
+
+  .ol-compare select {
+    max-width: none;
+  }
+}
+
+/* A labelled field with help (Morphometry assay/prior values): one even column, so the inputs
+   line up whatever the length of each help sentence. */
+.an-group label:has(> .field-help) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+  max-width: 34rem;
+}
+
+.an-group label:has(> .field-help) > input,
+.an-group label:has(> .field-help) > select {
+  width: 100%;
+}

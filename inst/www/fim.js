@@ -11,6 +11,9 @@
 // and mode, silently running everything else at its hardcoded default.
 (function () {
   var form = document.getElementById("fim-form");
+  // Conditional sigma fields, field-level validation and the error summary (form-kit.js).
+  // Initialised first so its state is current when this view's own handlers run.
+  window.opncaForm.init(form);
   var modeSelect = document.getElementById("fim-mode-select");
   var selectorContainer = document.getElementById("fim-profile-selector");
   var chartDiv = document.getElementById("fim-chart");
@@ -164,7 +167,10 @@
     });
     ["sigma", "sigma_add", "sigma_prop", "max_iterations", "tolerance", "min_coverage", "delta_gic",
       "iiv_min_subjects", "iiv_alpha", "iiv_min_i_squared", "iiv_min_variability"].forEach(function (key) {
-      config[key] = Number(formData.get(key));
+      // A sigma that does not belong to the chosen error model is disabled in the form, so it
+      // is absent from FormData; it keeps its default rather than becoming 0.
+      var raw = formData.get(key);
+      config[key] = raw === null ? DEFAULTS[key] : Number(raw);
     });
     config.export_ie = formData.get("export_ie") === "on";
     if (config.mode === "profile") {
@@ -590,6 +596,11 @@
   }
 
   async function runFimAnalysis(busyTarget) {
+    // Nothing is sent, and nothing typed is changed, while a setting is not valid.
+    if (!window.opncaForm.validate(form)) {
+      window.opncaSetStatus("Fix the highlighted settings, then run again.", true);
+      return;
+    }
     var config = buildConfig();
     var busyButton = busyTarget || runButton;
     try {
