@@ -54,7 +54,7 @@
     "artifact": {
       "type": "object",
       "required": ["path", "media_type", "bytes", "sha256", "id", "title", "kind", "format", "analysis",
-                   "grouping_view", "subject_level", "settings", "replay"],
+                   "grouping_view", "subject_level", "identifies_subjects", "settings", "replay"],
       "properties": {
         "path": { "type": "string" },
         "media_type": { "type": "string" },
@@ -66,7 +66,14 @@
         "format": { "type": "string" },
         "analysis": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$" },
         "grouping_view": { "type": ["string", "null"] },
-        "subject_level": { "type": "boolean", "description": "Whether rows or marks are per subject, for identifiable-data handling." },
+        "subject_level": {
+          "type": "boolean",
+          "description": "Whether the rows or marks are per subject or profile, whether or not the file says whose they are. A boxplot has one mark per profile and is subject-level. To decide whether a file can be published without subject identifiers, read identifies_subjects."
+        },
+        "identifies_subjects": {
+          "type": "boolean",
+          "description": "Whether the saved file itself shows subject or profile identifiers: a table with an ID column or rows labelled by ID; a figure with a legend, label, facet or title baked into the image that names a subject. It differs from subject_level, which counts per-subject rows or marks that may name nobody (a boxplot is subject-level and false here; the parameter tables are both). Hover text that exists only in the browser is not in a saved image and does not count. A figure the app's catalog does not know is true, the cautious reading. For the script and the record it is true when the run excluded observations, because both list the excluded profiles."
+        },
         "settings": {
           "type": ["string", "null"],
           "pattern": "^(/[^/]+)+$",

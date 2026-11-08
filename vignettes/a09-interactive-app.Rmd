@@ -406,7 +406,8 @@ figures, which exist only there. One save writes:
   the analysis that made it. Each entry has a stable `id`, a `title`, its `kind`
   (`table`, `figure`, `script` or `record`) and `format`, the `analysis` that made it,
   the grouping view it follows, whether its rows or marks are per subject
-  (`subject_level`), a JSON pointer into `analysis-record.json` to the choices that
+  (`subject_level`), whether the file itself shows who the subjects are
+  (`identifies_subjects`, below), a JSON pointer into `analysis-record.json` to the choices that
   made it (`settings`) and whether `analysis.R` reproduces it (`replay`, with the file
   under `replay/`, or the reason it does not). A table lists its columns with a label
   and a unit and may carry a caption and a footnote; a figure names the table that
@@ -416,6 +417,21 @@ figures, which exist only there. One save writes:
   `media_type`, `bytes` and `sha256`) are unchanged, so a reader of version 1 still
   works;
 - `COMPLETE`, written last.
+
+`subject_level` and `identifies_subjects` answer different questions. A boxplot
+has one mark per profile, so it is subject-level, but nothing in the saved image says
+whose mark is whose, so it does not identify subjects. `identifies_subjects` is `true`
+when the file itself shows subject or profile identifiers: a table with an ID column
+or rows labelled by ID (the wide and long parameter tables and the
+dose-proportionality observations), or a figure whose legend, panel titles or labels
+name a profile (the profile figures). It is `false` for the mean figures and table,
+the summaries, the boxplots, the dose-proportionality and bioequivalence figures and
+estimates. A figure the app's catalogue does not know is `true`, the cautious
+reading. For `analysis.R` and `analysis-record.json` it is `true` when the run
+excluded observations, because both list the excluded profiles. A publisher can
+decide from this field alone whether a saved file can go into a report without
+exposing subject identifiers, without rules of its own about file names. Hover text
+that exists only in the browser is not part of a saved image and does not count.
 
 Running `Rscript analysis.R` from the run folder reproduces the tables in
 `results/` under `replay/`, without touching the saved run. The files are

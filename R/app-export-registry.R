@@ -5,6 +5,14 @@
 # artifacts.json (schema_version 2) are all built from what is registered here, so a new
 # view gets saving, describing and replay by registering, not by editing the export code.
 #
+# Every table and figure says two different things about subjects (opnca-r#58):
+#   subject_level       its rows or marks are per subject or profile
+#   identifies_subjects the saved file itself shows who they are (an ID column, rows labelled
+#                       by ID, a legend, label or title that names one)
+# A boxplot is subject-level (one mark per profile) and identifies nobody; the wide parameter
+# table is both. A publisher decides from identifies_subjects alone whether a file can go into
+# a report. Hover text that exists only in the browser is not in a saved image and does not count.
+#
 # A registered view is
 #   list(id, order, tables = function(ctx), preamble = function(ctx),
 #        record = function(ctx), notes = function(ctx))
@@ -41,16 +49,19 @@
 # list(reason = "why analysis.R does not reproduce it"); a table is never left out of
 # replay/ without a reason. `settings` is a JSON pointer into analysis-record.json.
 # `column_units` is an optional named character vector (column -> unit); units written in
-# a column name as "name (unit)" are picked up without it.
-.opnca_app_export_table <- function(id, title, data, analysis, subject_level, replay, settings = NULL,
-                                    grouping_view = NULL, caption = NULL, footnote = NULL,
+# a column name as "name (unit)" are picked up without it. `identifies_subjects` has no
+# default: the view says whether the CSV has an ID column or rows labelled by ID (opnca-r#58).
+.opnca_app_export_table <- function(id, title, data, analysis, subject_level, replay, identifies_subjects,
+                                    settings = NULL, grouping_view = NULL, caption = NULL, footnote = NULL,
                                     column_units = NULL, label_columns = NULL, merge_columns = NULL) {
-  stopifnot(grepl("^[a-z0-9][a-z0-9_-]{0,80}$", id), is.data.frame(data), is.logical(subject_level), length(subject_level) == 1L)
   if (is.null(replay$lines) && !nzchar(replay$reason %||% "")) {
     stop("A table must be replayed by analysis.R or say why it is not (`", id, "`).", call. = FALSE)
   }
+  stopifnot(grepl("^[a-z0-9][a-z0-9_-]{0,80}$", id), is.data.frame(data), is.logical(subject_level), length(subject_level) == 1L,
+            is.logical(identifies_subjects), length(identifies_subjects) == 1L, !is.na(identifies_subjects))
   list(
-    id = id, title = title, data = data, analysis = analysis, subject_level = subject_level, replay = replay,
+    id = id, title = title, data = data, analysis = analysis, subject_level = subject_level,
+    identifies_subjects = identifies_subjects, replay = replay,
     settings = settings, grouping_view = grouping_view, caption = caption, footnote = footnote,
     column_units = column_units, label_columns = label_columns, merge_columns = merge_columns,
     path = paste0("results/", id, ".csv")
@@ -129,16 +140,16 @@
       out <- list(
         .opnca_app_export_table(
           "opnca-parameters-wide", "Parameters, one row per profile", tables$wide, "nca", TRUE,
-          line("tables$wide", "opnca-parameters-wide.csv"), settings = "/effective_settings",
+          line("tables$wide", "opnca-parameters-wide.csv"), identifies_subjects = TRUE, settings = "/effective_settings",
           footnote = "Observed-only estimates; each column is named with its unit."
         ),
         .opnca_app_export_table(
           "opnca-parameters-long", "Parameters, one row per profile and parameter", tables$long, "nca", TRUE,
-          line("tables$long", "opnca-parameters-long.csv"), settings = "/effective_settings"
+          line("tables$long", "opnca-parameters-long.csv"), identifies_subjects = TRUE, settings = "/effective_settings"
         ),
         .opnca_app_export_table(
           "opnca-summary", "Summary of the parameters (selected grouping view)", tables$summary, "nca.summary", FALSE,
-          line("tables$summary", "opnca-summary.csv"), settings = "/grouping", grouping_view = ctx$selected$id,
+          line("tables$summary", "opnca-summary.csv"), identifies_subjects = FALSE, settings = "/grouping", grouping_view = ctx$selected$id,
           footnote = "Statistics use results with status ok; each estimand is summarised separately.",
           merge_columns = intersect(c("grouping", ctx$group_by), names(tables$summary))
         )
@@ -147,7 +158,7 @@
         out[[length(out) + 1L]] <- .opnca_app_export_table(
           paste0("opnca-summary-by-", slug), paste0("Summary of the parameters by ", slug), tables$summaries[[slug]],
           "nca.summary", FALSE, line(paste0("tables$summaries[[", .opnca_app_r_string(slug), "]]"), paste0("opnca-summary-by-", slug, ".csv")),
-          settings = "/grouping", grouping_view = view_id(slug),
+          identifies_subjects = FALSE, settings = "/grouping", grouping_view = view_id(slug),
           footnote = "Statistics use results with status ok; each estimand is summarised separately.",
           merge_columns = intersect(c("grouping", ctx$group_by), names(tables$summaries[[slug]]))
         )
@@ -204,7 +215,7 @@
       units <- ctx$units
       list(.opnca_app_export_table(
         "opnca-mean-profiles", "Mean concentration-time profile", mean$table, "mean_profiles", FALSE,
-        list(lines = lines[length(lines)]), settings = "/mean_profiles", grouping_view = mean$view$id,
+        list(lines = lines[length(lines)]), identifies_subjects = FALSE, settings = "/mean_profiles", grouping_view = mean$view$id,
         footnote = "Observed-only summary of the prepared concentrations; the record states the time basis, statistic, error measure and BLQ treatment.",
         column_units = if (!is.null(units)) c(
           time = units$time, mean = units$concentration, spread = units$concentration,
@@ -234,30 +245,35 @@
 # catalog in inst/www/figure-export.js (a test keeps them in step); a figure the page
 # adds that is not listed here is still described, from its name.
 .opnca_app_export_figure_catalog <- function() {
-  f <- function(id, title, analysis, subject_level, table = NULL, settings = NULL) {
-    list(id = id, title = title, analysis = analysis, subject_level = subject_level, table = table, settings = settings)
+  # `identifies_subjects`: whether the saved image shows who a subject is. The profile figures
+  # label their lines (a legend or a panel title per profile); the boxplots, the dose-proportionality
+  # scatter and the other cohort figures draw one mark per profile with no label, because the
+  # subject names they carry are hover text, which is not in a saved file.
+  f <- function(id, title, analysis, subject_level, identifies_subjects, table = NULL, settings = NULL) {
+    list(id = id, title = title, analysis = analysis, subject_level = subject_level,
+         identifies_subjects = identifies_subjects, table = table, settings = settings)
   }
   list(
-    f("profiles-overview", "Profiles view: all profiles", "nca", TRUE, settings = "/effective_settings"),
-    f("profile-detail", "Profiles view: one profile with its terminal fit", "nca", TRUE, settings = "/effective_settings"),
-    f("results-overlay", "Results: profile overlay", "nca", TRUE, settings = "/effective_settings"),
-    f("results-mean", "Results: mean concentration-time", "mean_profiles", FALSE, "opnca-mean-profiles", "/mean_profiles"),
-    f("results-grid", "Results: profile grid (current page)", "nca", TRUE, settings = "/effective_settings"),
-    f("results-boxplots", "Results: boxplots of the chosen parameters", "nca", TRUE, "opnca-parameters-wide", "/effective_settings"),
-    f("outliers-review", "Outliers: review chart", "outliers", TRUE),
-    f("morphometry-profile", "Morphometry: fitted and observed profile", "morphometry", TRUE),
-    f("fim-cohort", "Fisher information: cohort candidates", "fim", FALSE),
-    f("fim-profile", "Fisher information: fitted profile", "fim", TRUE),
-    f("fim-winners", "Fisher information: subject winners", "fim", TRUE),
-    f("fim-compare-bars", "Compare models: difference from best", "fim", FALSE),
-    f("fim-compare-scatter", "Compare models: condition number against criterion", "fim", FALSE),
-    f("dose-power", "Dose proportionality: power model", "dose_proportionality", TRUE,
+    f("profiles-overview", "Profiles view: all profiles", "nca", TRUE, TRUE, settings = "/effective_settings"),
+    f("profile-detail", "Profiles view: one profile with its terminal fit", "nca", TRUE, TRUE, settings = "/effective_settings"),
+    f("results-overlay", "Results: profile overlay", "nca", TRUE, TRUE, settings = "/effective_settings"),
+    f("results-mean", "Results: mean concentration-time", "mean_profiles", FALSE, FALSE, "opnca-mean-profiles", "/mean_profiles"),
+    f("results-grid", "Results: profile grid (current page)", "nca", TRUE, TRUE, settings = "/effective_settings"),
+    f("results-boxplots", "Results: boxplots of the chosen parameters", "nca", TRUE, FALSE, "opnca-parameters-wide", "/effective_settings"),
+    f("outliers-review", "Outliers: review chart", "outliers", TRUE, TRUE),
+    f("morphometry-profile", "Morphometry: fitted and observed profile", "morphometry", TRUE, TRUE),
+    f("fim-cohort", "Fisher information: cohort candidates", "fim", FALSE, FALSE),
+    f("fim-profile", "Fisher information: fitted profile", "fim", TRUE, TRUE),
+    f("fim-winners", "Fisher information: subject winners", "fim", TRUE, TRUE),
+    f("fim-compare-bars", "Compare models: difference from best", "fim", FALSE, FALSE),
+    f("fim-compare-scatter", "Compare models: condition number against criterion", "fim", FALSE, FALSE),
+    f("dose-power", "Dose proportionality: power model", "dose_proportionality", TRUE, FALSE,
       "dose-proportionality-observations", "/dose_proportionality"),
-    f("dose-normalized", "Dose proportionality: dose-normalised exposure", "dose_proportionality", TRUE,
+    f("dose-normalized", "Dose proportionality: dose-normalised exposure", "dose_proportionality", TRUE, FALSE,
       "dose-proportionality-observations", "/dose_proportionality"),
-    f("dose-elasticity", "Dose proportionality: local elasticity", "dose_proportionality", FALSE,
+    f("dose-elasticity", "Dose proportionality: local elasticity", "dose_proportionality", FALSE, FALSE,
       "dose-proportionality-elasticity-segments", "/dose_proportionality"),
-    f("be-forest", "Bioequivalence: ratio and interval against the limits", "bioequivalence", FALSE,
+    f("be-forest", "Bioequivalence: ratio and interval against the limits", "bioequivalence", FALSE, FALSE,
       "bioequivalence-summary", "/bioequivalence")
   )
 }
@@ -270,21 +286,23 @@
   known <- function(id) catalog[[match(id, vapply(catalog, function(f) f$id, ""))]]
   info <- if (grepl("^profiles-(linear|log)$", name)) {
     list(title = paste0("Concentration-time profiles (", sub("^profiles-", "", name), " axis)"), analysis = "nca",
-         subject_level = TRUE, table = NULL, settings = "/effective_settings")
+         subject_level = TRUE, identifies_subjects = TRUE, table = NULL, settings = "/effective_settings")
   } else if (grepl("^boxplot-", name)) {
+    # one mark per profile, but nothing in the image says whose it is
     list(title = paste0("Boxplot of ", sub("^boxplot-", "", name), " by profile"), analysis = "nca",
-         subject_level = TRUE, table = "opnca-parameters-wide", settings = "/effective_settings")
+         subject_level = TRUE, identifies_subjects = FALSE, table = "opnca-parameters-wide", settings = "/effective_settings")
   } else if (grepl("^mean-(linear|log)$", name)) {
     list(title = paste0("Mean concentration-time profile (", sub("^mean-", "", name), " axis)"), analysis = "mean_profiles",
-         subject_level = FALSE, table = "opnca-mean-profiles", settings = "/mean_profiles")
+         subject_level = FALSE, identifies_subjects = FALSE, table = "opnca-mean-profiles", settings = "/mean_profiles")
   } else if (grepl("^fig-", name) && sub("^fig-", "", name) %in% vapply(catalog, function(f) f$id, "")) {
     known(sub("^fig-", "", name))
   } else {
     # slug of an id the page added: a readable title from the name, nothing assumed
-    # about its data, and treated as subject-level because that is the cautious reading
+    # about its data, and treated as subject-level and as naming subjects because that is
+    # the cautious reading
     list(title = paste0(toupper(substring(gsub("[-_]+", " ", sub("^fig-", "", name)), 1L, 1L)),
                         substring(gsub("[-_]+", " ", sub("^fig-", "", name)), 2L)),
-         analysis = "other", subject_level = TRUE, table = NULL, settings = NULL)
+         analysis = "other", subject_level = TRUE, identifies_subjects = TRUE, table = NULL, settings = NULL)
   }
   if (!is.null(info$table) && !(info$table %in% saved_tables)) info$table <- NULL
   info
@@ -310,21 +328,28 @@
     key <- strsplit(sub("^/", "", pointer), "/", fixed = TRUE)[[1L]][[1L]]
     if (is.null(record[[key]])) NULL else pointer
   }
+  # The script and the record carry no ID column, but both list the profiles whose observations
+  # were excluded (analysis.R writes them into the code that re-applies the exclusions), so
+  # they name subjects exactly when the run has exclusions.
+  names_excluded_profiles <- !is.null(record) && NROW(record$exclusions$observations) > 0L
   out <- list()
   out[["analysis.R"]] <- list(
     id = "analysis-script", title = "Script that reproduces the saved tables", kind = "script", format = "r",
-    analysis = "run", grouping_view = NULL, subject_level = FALSE, settings = "/effective_settings",
+    analysis = "run", grouping_view = NULL, subject_level = FALSE, identifies_subjects = names_excluded_profiles,
+    settings = "/effective_settings",
     replay = .opnca_app_export_not_replayed("this is the script that reproduces the tables")
   )
   out[["analysis-record.json"]] <- list(
     id = "analysis-record", title = "Record of the data, settings and choices of the run", kind = "record",
-    format = "json", analysis = "run", grouping_view = NULL, subject_level = FALSE, settings = NULL,
+    format = "json", analysis = "run", grouping_view = NULL, subject_level = FALSE,
+    identifies_subjects = names_excluded_profiles, settings = NULL,
     replay = .opnca_app_export_not_replayed("this is the record of the run")
   )
   for (t in collected$tables) {
     out[[t$path]] <- list(
       id = t$id, title = t$title, kind = "table", format = "csv", analysis = t$analysis,
-      grouping_view = t$grouping_view, subject_level = t$subject_level, settings = resolvable(t$settings),
+      grouping_view = t$grouping_view, subject_level = t$subject_level, identifies_subjects = t$identifies_subjects,
+      settings = resolvable(t$settings),
       replay = if (!is.null(t$replay$lines)) {
         list(reproduced = TRUE, file = paste0("replay/", t$id, ".csv"))
       } else {
@@ -336,7 +361,8 @@
   for (t in flextables$tables) {
     out[[paste0("results/tables/", t$id, ".rds")]] <- list(
       id = paste0(t$id, "-flextable"), title = paste0(t$title, " (formatted)"), kind = "table", format = "rds",
-      analysis = t$analysis, grouping_view = t$grouping_view, subject_level = t$subject_level, settings = resolvable(t$settings),
+      analysis = t$analysis, grouping_view = t$grouping_view, subject_level = t$subject_level,
+      identifies_subjects = t$identifies_subjects, settings = resolvable(t$settings),
       replay = .opnca_app_export_not_replayed(paste0("formatted view of ", t$id, ".csv; the CSV is the replayed table")),
       columns = .opnca_app_export_columns(t), caption = t$caption, footnote = t$footnote,
       derived_from = t$id
@@ -347,7 +373,8 @@
     info <- .opnca_app_export_figure_info(f$name, saved_tables)
     out[[paste0("results/figures/", f$name, ".", f$format)]] <- list(
       id = paste0("figure-", f$name), title = info$title, kind = "figure", format = f$format,
-      analysis = info$analysis, grouping_view = NULL, subject_level = info$subject_level, settings = resolvable(info$settings),
+      analysis = info$analysis, grouping_view = NULL, subject_level = info$subject_level,
+      identifies_subjects = info$identifies_subjects, settings = resolvable(info$settings),
       replay = .opnca_app_export_not_replayed(if (is.null(info$table)) {
         "browser-drawn image; no data table is saved for it"
       } else {
@@ -365,7 +392,8 @@
   if (is.null(desc)) {
     return(entry)
   }
-  for (key in c("id", "title", "kind", "format", "analysis", "grouping_view", "subject_level", "settings", "replay")) {
+  for (key in c("id", "title", "kind", "format", "analysis", "grouping_view", "subject_level", "identifies_subjects",
+                "settings", "replay")) {
     entry[key] <- list(desc[[key]])
   }
   if (identical(desc$kind, "table")) {

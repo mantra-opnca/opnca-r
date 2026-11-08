@@ -71,8 +71,10 @@
       tables <- .opnca_app_dose_proportionality_tables(held$result, ctx$dataset_env$data, held$settings,
                                                         .opnca_app_dose_proportionality_unavailable())
       line <- function(name, id) list(lines = .opnca_app_replay_write_line(paste0("dp_tables$", name), paste0(id, ".csv")))
+      # The observations table is one row per subject, labelled by ID; the others are summaries.
       one <- function(name, id, title, subject_level, ...) {
         .opnca_app_export_table(id, title, tables[[name]], "dose_proportionality", subject_level, line(name, id),
+                                identifies_subjects = identical(name, "observations"),
                                 settings = "/dose_proportionality", ...)
       }
       out <- list(one("estimates", "dose-proportionality-estimates", "Dose-proportionality estimates (power model)", FALSE,

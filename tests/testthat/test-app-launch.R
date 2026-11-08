@@ -509,12 +509,58 @@ test_that("serve.R --require-explicit-settings and --no-guess-roles reach the se
   refused <- calculate(c(base, rules))
   expect_identical(httr2::resp_status(refused), 400L)
   expect_identical(httr2::resp_body_json(refused)$error$code, "SETTINGS_REQUIRED")
-  expect_identical(httr2::resp_status(calculate(c(base, rules, list(blq_method = "conventional")))), 200L)
+  # the unit labels are required too (opnca-r#56): naming them, with the method, is what passes
+  still <- calculate(c(base, rules, list(blq_method = "conventional")))
+  expect_identical(httr2::resp_status(still), 400L)
+  expect_match(httr2::resp_body_json(still)$error$message, "Not set: units")
+  expect_identical(httr2::resp_status(calculate(c(
+    base, rules, list(blq_method = "conventional", units = list(concentration = "ng/mL", time = "h", dose = "mg"))
+  ))), 200L)
 
   plain <- start_serve(c(script, "--data-path", csv, "--port", "0"))
   meta <- httr2::request(paste0(plain$info$url, "api/v1/meta")) |> httr2::req_perform() |> httr2::resp_body_json()
   expect_false(meta$data$config$require_explicit_settings)
   expect_true(meta$data$config$guess_roles)
+})
+
+test_that("serve.R --require-explicit-units and a preset units key reach the session (#56)", {
+  script <- system.file("scripts", "serve.R", package = "opnca")
+  skip_if(!nzchar(script), "serve.R is not installed")
+  csv <- cohort_csv()
+  body <- list(id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "DOSE", route = "ROUTE",
+               metrics = list("cmax", "auclast"))
+  post <- function(url, body) {
+    httr2::request(paste0(url, "api/v1/analysis/calculate")) |> httr2::req_body_json(body) |>
+      httr2::req_error(is_error = function(x) FALSE) |> httr2::req_perform()
+  }
+
+  required <- start_serve(c(script, "--data-path", csv, "--port", "0", "--require-explicit-units"))
+  meta <- httr2::request(paste0(required$info$url, "api/v1/meta")) |> httr2::req_perform() |> httr2::resp_body_json()
+  expect_true(meta$data$config$require_explicit_units)
+  expect_null(meta$data$config$units)
+  refused <- post(required$info$url, body)
+  expect_identical(httr2::resp_status(refused), 400L)
+  expect_identical(httr2::resp_body_json(refused)$error$code, "UNITS_REQUIRED")
+
+  mapping <- tempfile(fileext = ".json")
+  writeLines('{"units": {"concentration": "ug/L", "time": "min", "dose": "ug"}}', mapping)
+  declared <- start_serve(c(script, "--data-path", csv, "--port", "0", "--require-explicit-units", "--mapping", mapping))
+  meta <- httr2::request(paste0(declared$info$url, "api/v1/meta")) |> httr2::req_perform() |> httr2::resp_body_json()
+  expect_identical(meta$data$config$units$concentration, "ug/L")
+  expect_identical(meta$data$config$units_source, "preset")
+  ok <- post(declared$info$url, body)
+  expect_identical(httr2::resp_status(ok), 200L)
+  rows <- httr2::resp_body_json(ok)$data$results
+  expect_true(any(vapply(rows, function(r) identical(r$unit, "ug/L*min"), logical(1))))
+  locked <- post(declared$info$url, c(body, list(units = list(concentration = "ng/mL", time = "min", dose = "ug"))))
+  expect_identical(httr2::resp_status(locked), 400L)
+  expect_identical(httr2::resp_body_json(locked)$error$code, "UNITS_LOCKED")
+
+  bad_mapping <- tempfile(fileext = ".json")
+  writeLines('{"units": {"concentration": "ug/L"}}', bad_mapping)
+  out <- suppressWarnings(system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", script, "--data-path", csv, "--mapping", bad_mapping),
+                                  stdout = TRUE, stderr = TRUE))
+  expect_match(paste(out, collapse = "\n"), "mapping\\$units")
 })
 
 test_that("serve.R reports a usage error with status 2", {

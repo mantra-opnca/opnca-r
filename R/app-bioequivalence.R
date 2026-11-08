@@ -357,8 +357,11 @@
         return(NULL)
       }
       tables <- .opnca_app_bioequivalence_tables(held$result, held$summaries, held$design)
+      # The sensitivity table lists the samples with the most leverage by profile_id; the other
+      # tables are estimates, intervals and the design (sequences of treatments), with no subject.
       one <- function(name, id, title, subject_level, ...) {
         .opnca_app_export_table(id, title, tables[[name]], "bioequivalence", subject_level, list(reason = reason),
+                                identifies_subjects = identical(name, "sensitivity"),
                                 settings = "/bioequivalence", ...)
       }
       unavailable <- unlist(held$unavailable, use.names = FALSE)

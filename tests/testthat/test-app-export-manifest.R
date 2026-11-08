@@ -354,11 +354,11 @@ test_that("a view needs only to register to be saved, described and replayed (#5
         .opnca_app_export_table(
           "testview-numbers", "Test view numbers", data.frame(x = 1:3, y = c(0.5, 1.5, 2.5)), "testview", FALSE,
           list(lines = .opnca_app_replay_write_line("testview_numbers", "testview-numbers.csv")),
-          settings = "/testview", column_units = c(y = "mg")
+          identifies_subjects = FALSE, settings = "/testview", column_units = c(y = "mg")
         ),
         .opnca_app_export_table(
           "testview-unreplayed", "Test view, not replayed", data.frame(z = "a"), "testview", TRUE,
-          list(reason = "needs a model fit that analysis.R cannot repeat yet")
+          list(reason = "needs a model fit that analysis.R cannot repeat yet"), identifies_subjects = TRUE
         )
       )
     },
@@ -377,6 +377,8 @@ test_that("a view needs only to register to be saved, described and replayed (#5
   expect_false(two$replay$reproduced)
   expect_match(two$replay$reason, "cannot repeat")
   expect_true(two$subject_level)
+  expect_false(one$identifies_subjects)
+  expect_true(two$identifies_subjects)
   expect_identical(read_record(s)$testview$note, "registered in a test")
 
   script <- readLines(file.path(s$run, "analysis.R"))
@@ -410,4 +412,170 @@ test_that("the server's figure catalog matches the one the page draws from (#54)
   ours <- .opnca_app_export_figure_catalog()
   expect_identical(vapply(ours, function(f) f$id, ""), unname(hits[2L, ]))
   expect_identical(vapply(ours, function(f) f$title, ""), unname(hits[3L, ]))
+})
+
+# ---- identifies_subjects (opnca-r#58) -------------------------------------------------------
+
+# A column whose values name a subject or profile.
+IDENTIFIER_COLUMNS <- c("profile_id", "subject", "id", "USUBJID")
+names_a_subject <- function(a) any(vapply(a$columns, function(cl) cl$name %in% IDENTIFIER_COLUMNS, logical(1)))
+
+test_that("every table and figure says whether it shows subject identifiers, and the cases named in #58 hold", {
+  skip_on_cran()
+  s <- manifest_session()
+  dose_prop(s)
+  calc <- calculate(s)
+  save_run(s, calc, time_basis = "actual", names = c(
+    "profiles-linear", "profiles-log", "boxplot-cmax", "mean-linear", "mean-log",
+    "fig-results-grid", "fig-results-overlay", "fig-results-boxplots", "fig-results-mean",
+    "fig-dose-power", "fig-dose-normalized", "fig-dose-elasticity", "fig-something-new"
+  ))
+  m <- read_manifest(s)
+  a <- by_path(m)
+  # the field is there, boolean, on every entry (tables, figures, the script and the record)
+  for (e in m$artifacts) {
+    expect_true(is.logical(e$identifies_subjects) && length(e$identifies_subjects) == 1L && !is.na(e$identifies_subjects), info = e$path)
+  }
+  yes <- c(
+    "results/opnca-parameters-wide.csv", "results/opnca-parameters-long.csv", "results/dose-proportionality-observations.csv",
+    "results/figures/profiles-linear.png", "results/figures/profiles-log.png",
+    "results/figures/fig-results-grid.png", "results/figures/fig-results-overlay.png",
+    "results/figures/fig-something-new.png" # a figure the catalogue does not know: the cautious reading
+  )
+  no <- c(
+    "results/opnca-summary.csv", "results/opnca-mean-profiles.csv",
+    "results/figures/mean-linear.png", "results/figures/mean-log.png", "results/figures/fig-results-mean.png",
+    "results/figures/boxplot-cmax.png", "results/figures/fig-results-boxplots.png",
+    "results/dose-proportionality-estimates.csv", "results/dose-proportionality-cohorts.csv",
+    "results/dose-proportionality-elasticity-segments.csv",
+    "results/figures/fig-dose-power.png", "results/figures/fig-dose-normalized.png", "results/figures/fig-dose-elasticity.png",
+    "analysis.R", "analysis-record.json" # no exclusions in this run
+  )
+  for (p in yes) expect_true(a[[p]]$identifies_subjects, info = p)
+  for (p in no) expect_false(a[[p]]$identifies_subjects, info = p)
+  for (p in grep("^results/opnca-summary-by-", names(a), value = TRUE)) expect_false(a[[p]]$identifies_subjects, info = p)
+
+  # subject_level and identifies_subjects are different questions: a boxplot and the dose-power
+  # scatter have one mark per subject and name nobody
+  expect_true(a[["results/figures/boxplot-cmax.png"]]$subject_level)
+  expect_false(a[["results/figures/boxplot-cmax.png"]]$identifies_subjects)
+  expect_true(a[["results/figures/fig-dose-power.png"]]$subject_level)
+  expect_false(a[["results/figures/fig-dose-power.png"]]$identifies_subjects)
+
+  # for a table the field is not a claim made in the abstract: it holds exactly when the CSV has an
+  # ID column
+  tables <- Filter(function(e) identical(e$kind, "table"), m$artifacts)
+  expect_gte(length(tables), 8L)
+  for (e in tables) expect_identical(e$identifies_subjects, names_a_subject(e), info = e$path)
+})
+
+test_that("a formatted flextable table says the same as its CSV (#58)", {
+  skip_on_cran()
+  skip_if_not_installed("flextable")
+  s <- manifest_session()
+  save_run(s, calculate(s))
+  a <- by_path(read_manifest(s))
+  expect_true(a[["results/tables/opnca-parameters-wide.rds"]]$identifies_subjects)
+  expect_false(a[["results/tables/opnca-summary.rds"]]$identifies_subjects)
+})
+
+test_that("the script and the record name subjects exactly when the run excluded observations (#58)", {
+  skip_on_cran()
+  s <- manifest_session()
+  ex <- .opnca_route_dataset_exclude(req(), resp(), list(
+    id = "USUBJID", time = "ACTUAL_TIME", point_ids = "S01", point_times = 0.5, source = "manual"
+  ), 4242L, s$env)
+  expect_true(ex$ok)
+  calc <- .opnca_route_analysis_calculate(req(), resp(), list(
+    id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "DOSE", route = "ROUTE", excluded = "OPNCA_EXCLUDED",
+    metrics = list("cmax", "auclast")
+  ), 4242L, s$env)
+  expect_true(calc$ok)
+  save_run(s, calc$data)
+  a <- by_path(read_manifest(s))
+  expect_true(a[["analysis.R"]]$identifies_subjects)
+  expect_true(a[["analysis-record.json"]]$identifies_subjects)
+  expect_match(paste(readLines(file.path(s$run, "analysis.R")), collapse = "\n"), "S01", fixed = TRUE)
+})
+
+test_that("the bioequivalence tables: only the sensitivity table lists profiles (#58)", {
+  skip_on_cran()
+  s <- be_manifest_session()
+  be <- .opnca_route_analysis_bioequivalence(req(), resp(), list(joint = TRUE, sensitivity = TRUE, bootstrap = TRUE,
+                                                                bootstrap_replicates = 200, bootstrap_seed = 1), 4242L, s$env)
+  expect_true(be$ok, info = be$error$message)
+  calc <- .opnca_route_analysis_calculate(req(), resp(), list(
+    id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC", dose = "DOSE", route = "ROUTE", metrics = list("cmax")
+  ), 4242L, s$env)$data
+  save_run(s, calc, names = "fig-be-forest")
+  m <- read_manifest(s)
+  a <- by_path(m)
+  expect_true(a[["results/bioequivalence-sensitivity.csv"]]$identifies_subjects)
+  for (p in c("bioequivalence-summary", "bioequivalence-joint", "bioequivalence-bootstrap")) {
+    expect_false(a[[paste0("results/", p, ".csv")]]$identifies_subjects, info = p)
+  }
+  expect_false(a[["results/figures/fig-be-forest.png"]]$identifies_subjects)
+  for (e in Filter(function(e) identical(e$kind, "table"), m$artifacts)) {
+    expect_identical(e$identifies_subjects, names_a_subject(e), info = e$path)
+  }
+})
+
+test_that("the figure catalog states identifies_subjects for every figure, and a figure is described from it (#58)", {
+  catalog <- .opnca_app_export_figure_catalog()
+  for (f in catalog) {
+    expect_true(is.logical(f$identifies_subjects) && length(f$identifies_subjects) == 1L && !is.na(f$identifies_subjects), info = f$id)
+    # nothing is a subject-level claim in reverse: a figure that names subjects has per-subject marks
+    if (f$identifies_subjects) expect_true(f$subject_level, info = f$id)
+    info <- .opnca_app_export_figure_info(paste0("fig-", f$id), saved_tables = f$table)
+    expect_identical(info$identifies_subjects, f$identifies_subjects, info = f$id)
+  }
+  # the same ids as the page's catalog (the test above keeps titles in step): none is added to one side
+  js <- paste(readLines(system.file("www", "figure-export.js", package = "opnca")), collapse = "\n")
+  ids <- regmatches(js, gregexec('\\{ id: "([^"]+)", label: "', js))[[1L]][2L, ]
+  expect_setequal(vapply(catalog, function(f) f$id, ""), ids)
+  # the saved-name patterns, and the cautious reading of a figure nothing knows
+  expect_true(.opnca_app_export_figure_info("profiles-linear", character())$identifies_subjects)
+  expect_false(.opnca_app_export_figure_info("boxplot-auclast", character())$identifies_subjects)
+  expect_false(.opnca_app_export_figure_info("mean-log", character())$identifies_subjects)
+  expect_true(.opnca_app_export_figure_info("fig-brand-new", character())$identifies_subjects)
+  expect_true(.opnca_app_export_figure_info("anything-else", character())$identifies_subjects)
+})
+
+test_that("a table must say whether it identifies subjects (#58)", {
+  expect_error(
+    .opnca_app_export_table("t", "T", data.frame(x = 1), "x", FALSE, list(reason = "r")),
+    "identifies_subjects"
+  )
+  expect_error(
+    .opnca_app_export_table("t", "T", data.frame(x = 1), "x", FALSE, list(reason = "r"), identifies_subjects = NA),
+    "identifies_subjects"
+  )
+  expect_true(.opnca_app_export_table("t", "T", data.frame(x = 1), "x", FALSE, list(reason = "r"), identifies_subjects = TRUE)$identifies_subjects)
+})
+
+test_that("the schema requires identifies_subjects as a boolean and says how it differs from subject_level (#58)", {
+  skip_on_cran()
+  skip_if_not_installed("jsonvalidate")
+  skip_if_not_installed("V8")
+  s <- manifest_session()
+  save_run(s, calculate(s))
+  schema_path <- system.file("schemas", "opnca-artifacts-v2.schema.json", package = "opnca")
+  schema <- jsonlite::fromJSON(schema_path, simplifyVector = FALSE)
+  artifact <- schema$definitions$artifact
+  expect_true("identifies_subjects" %in% unlist(artifact$required))
+  expect_identical(artifact$properties$identifies_subjects$type, "boolean")
+  expect_match(artifact$properties$identifies_subjects$description, "subject_level", fixed = TRUE)
+  expect_match(artifact$properties$subject_level$description, "identifies_subjects", fixed = TRUE)
+
+  valid <- function(manifest) {
+    jsonvalidate::json_validate(as.character(jsonlite::toJSON(manifest, auto_unbox = TRUE, null = "null")), schema_path, engine = "ajv")
+  }
+  m <- read_manifest(s)
+  expect_true(valid(m))
+  missing_field <- m
+  missing_field$artifacts[[1L]]$identifies_subjects <- NULL
+  expect_false(valid(missing_field))
+  not_boolean <- m
+  not_boolean$artifacts[[2L]]$identifies_subjects <- "yes"
+  expect_false(valid(not_boolean))
 })
