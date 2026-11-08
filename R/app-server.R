@@ -318,7 +318,20 @@
       unset <- c(unset, "blq_method")
     }
   }
-  unset
+  # The unit labels (opnca-r#56): declared by the preset or named by the request. A request
+  # without `units` in a session that requires them has not chosen any, so the default
+  # labels are never assumed. (A request that names the default words has chosen them.)
+  c(unset, .opnca_app_unset_units(config, body))
+}
+
+# "units" when the session requires the labels to be chosen and this request has not chosen
+# any (no preset `units`, none in the request), else nothing.
+.opnca_app_unset_units <- function(config, body) {
+  if (isTRUE(config$require_explicit_units) && is.null(config$preset_units) && is.null((body %||% list())[["units"]])) {
+    "units"
+  } else {
+    character()
+  }
 }
 
 # The 400 envelope naming what is unset. A session that requires every setting
@@ -326,12 +339,22 @@
 # BLQ_RULES_REQUIRED, as it always has.
 .opnca_app_settings_required_envelope <- function(config, unset) {
   explicit <- isTRUE(config$require_explicit_settings)
+  has_units <- "units" %in% unset
+  has_other <- length(setdiff(unset, "units")) > 0L
+  # A session that requires only the unit labels answers UNITS_REQUIRED.
+  code <- if (explicit) "SETTINGS_REQUIRED" else if (has_other || !has_units) "BLQ_RULES_REQUIRED" else "UNITS_REQUIRED"
+  what <- if (explicit) {
+    "analysis settings"
+  } else if (has_other && has_units) {
+    "BLQ rules and unit labels"
+  } else if (has_units) {
+    "unit labels (units: concentration, time and dose)"
+  } else {
+    "BLQ rules"
+  }
   .opnca_error_envelope(
-    if (explicit) "SETTINGS_REQUIRED" else "BLQ_RULES_REQUIRED",
-    paste0(
-      "This session needs the ", if (explicit) "analysis settings" else "BLQ rules",
-      " chosen explicitly. Not set: ", paste(unset, collapse = ", "), "."
-    )
+    code,
+    paste0("This session needs the ", what, " chosen explicitly. Not set: ", paste(unset, collapse = ", "), ".")
   )
 }
 
@@ -381,6 +404,61 @@
     return(opnca_units())
   }
   .opnca_check_units(value)
+}
+
+# The unit labels a request runs with, given the session (opnca-r#56). Returns
+# list(body, units, source), `body` being the request with `units` set to the labels used
+# (so the routes below read them unchanged), or list(error = list(code, message)).
+#   - A bad label is INVALID_UNITS, on every route.
+#   - A session whose preset declares `units` runs with exactly those labels; a request that
+#     names different ones is refused (UNITS_LOCKED), never silently overridden. A request that
+#     names none, or the same ones, runs with the preset's.
+#   - Otherwise the request's labels, or opnca()'s defaults when it names none.
+# `source` says where the labels came from: "preset", "page" (named by the request) or
+# "default" (opnca()'s labels: none named, or the default words named in a session that does
+# not require an explicit choice, where typing them cannot be told from leaving them).
+# Labels only; nothing is converted.
+.opnca_app_resolve_units <- function(config, body) {
+  body <- body %||% list()
+  roles <- c("concentration", "time", "dose")
+  preset <- config$preset_units
+  named <- body[["units"]]
+  checked <- NULL
+  if (!is.null(named)) {
+    checked <- tryCatch(.opnca_check_units(named), error = function(e) e)
+    if (inherits(checked, "error")) {
+      return(list(error = list(code = "INVALID_UNITS", message = conditionMessage(checked))))
+    }
+  }
+  if (!is.null(preset)) {
+    if (!is.null(checked) && !identical(unclass(checked)[roles], preset[roles])) {
+      return(list(error = list(
+        code = "UNITS_LOCKED",
+        message = paste0(
+          "This session's unit labels are set by the launcher (concentration ", preset$concentration,
+          ", time ", preset$time, ", dose ", preset$dose, ") and cannot be changed."
+        )
+      )))
+    }
+    units <- .opnca_check_units(preset)
+    source <- "preset"
+  } else {
+    units <- checked %||% opnca_units()
+    source <- if (is.null(checked)) {
+      "default"
+    } else if (!isTRUE(config$require_explicit_units) && .opnca_units_are_default(checked)) {
+      "default"
+    } else {
+      "page"
+    }
+  }
+  body$units <- unclass(units)[roles]
+  list(body = body, units = units, source = source)
+}
+
+# The 400 answer for a request whose units are refused, or NULL (and the resolved list).
+.opnca_app_units_error_envelope <- function(resolved) {
+  .opnca_error_envelope(resolved$error$code, resolved$error$message)
 }
 
 .opnca_app_observation_args <- function(data, body) {
@@ -1498,6 +1576,13 @@
   if (!is.null(required)) {
     return(required)
   }
+  # The session's unit labels (opnca-r#56): the launcher's, when it declared them.
+  units <- .opnca_app_resolve_units(dataset_env$config, body)
+  if (!is.null(units$error)) {
+    response$status <- 400L
+    return(.opnca_app_units_error_envelope(units))
+  }
+  body <- units$body
 
   result <- tryCatch(.opnca_app_run_calculate_full(dataset_env$data, body), error = function(e) e)
   if (inherits(result, "opnca_grouping_error")) {
@@ -1514,7 +1599,8 @@
   # A session that can save runs keeps this result for the save
   # (opnca-r#26); the id lets a save check it is the result on screen.
   config_id <- if (is.null(dataset_env$config$output_dir)) NULL else {
-    .opnca_app_hold_result(dataset_env, body %||% list(), result$fit, result$metrics, result$plan)
+    .opnca_app_hold_result(dataset_env, body %||% list(), result$fit, result$metrics, result$plan,
+                           units_source = units$source)
   }
   .opnca_ok_envelope(list(
     results = result$results,
@@ -1541,6 +1627,12 @@
   if (!is.null(required)) {
     return(required)
   }
+  units <- .opnca_app_resolve_units(dataset_env$config, body)
+  if (!is.null(units$error)) {
+    response$status <- 400L
+    return(.opnca_app_units_error_envelope(units))
+  }
+  body <- units$body
 
   result <- tryCatch(.opnca_app_terminal_fit(dataset_env$data, body), error = function(e) e)
   if (inherits(result, "error")) {
@@ -1572,12 +1664,17 @@
     ))
   }
 
-  units <- tryCatch(.opnca_app_units(body), error = function(e) e)
-  if (inherits(units, "error")) {
+  unset <- .opnca_app_unset_units(dataset_env$config, body)
+  if (length(unset) > 0L) {
     response$status <- 400L
-    return(.opnca_error_envelope("INVALID_UNITS", conditionMessage(units)))
+    return(.opnca_app_settings_required_envelope(dataset_env$config, unset))
   }
-  args$units <- units
+  units <- .opnca_app_resolve_units(dataset_env$config, body)
+  if (!is.null(units$error)) {
+    response$status <- 400L
+    return(.opnca_app_units_error_envelope(units))
+  }
+  args$units <- units$units
   result <- tryCatch(do.call(opnca_morphometry, c(list(data = data), args)), error = function(e) e)
   if (inherits(result, "error")) {
     response$status <- 422L
@@ -1729,11 +1826,11 @@
   }
 
   args$rules <- .opnca_app_build_outlier_rules(body)
-  units <- tryCatch(.opnca_app_units(body), error = function(e) e)
-  if (inherits(units, "error")) {
-    return(fail(400L, .opnca_error_envelope("INVALID_UNITS", conditionMessage(units))))
+  units <- .opnca_app_resolve_units(dataset_env$config, body)
+  if (!is.null(units$error)) {
+    return(fail(400L, .opnca_app_units_error_envelope(units)))
   }
-  args$units <- units
+  args$units <- units$units
   if (!is.null(group_by)) {
     args$group_by <- group_by
   }
@@ -1774,6 +1871,11 @@
     allow_overwrite = !identical(config$allow_overwrite, FALSE),
     require_blq_rules = isTRUE(config$require_blq_rules),
     require_explicit_settings = isTRUE(config$require_explicit_settings),
+    require_explicit_units = isTRUE(config$require_explicit_units),
+    # The launcher's unit labels and where they come from (opnca-r#56): the page shows them
+    # read-only. NULL when the launcher declared none.
+    units = config$preset_units,
+    units_source = if (is.null(config$preset_units)) NULL else "preset",
     guess_roles = !identical(config$guess_roles, FALSE)
   )
 }

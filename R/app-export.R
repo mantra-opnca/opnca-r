@@ -97,7 +97,7 @@
 # written from the record and a later change to a default of opnca() cannot change
 # what an old record says (opnca-r#46). Only the data is left out; the column roles
 # are in `mapping` as well.
-.opnca_app_effective_settings <- function(fit) {
+.opnca_app_effective_settings <- function(fit, units_source = NULL) {
   args <- fit$call_args
   args <- args[setdiff(names(args), "data")]
   # model, imputation and terminal are classed lists (opnca_blq_model, ...): plain lists
@@ -106,6 +106,11 @@
   # jsonlite would unbox a single metric or group column into a scalar
   for (key in intersect(c("metrics", "group_by"), names(args))) {
     if (!is.null(args[[key]])) args[[key]] <- I(args[[key]])
+  }
+  # Where the unit labels came from: "preset" (declared by the launcher), "page" (named by the
+  # request) or "default" (opnca()'s own), next to the labels (opnca-r#56).
+  if (!is.null(units_source)) {
+    args <- append(args, list(units_source = units_source), after = match("units", names(args), nomatch = length(args)))
   }
   args
 }
@@ -330,7 +335,7 @@
 # Called by the calculate route when exporting is enabled: keep what the save
 # needs, and an id the browser echoes back so a save can tell that the result
 # it holds is the one on screen.
-.opnca_app_hold_result <- function(dataset_env, body, fit, metrics, plan = NULL) {
+.opnca_app_hold_result <- function(dataset_env, body, fit, metrics, plan = NULL, units_source = NULL) {
   data_md5 <- .opnca_app_fingerprint(dataset_env$data)$md5
   id_source <- jsonlite::toJSON(
     list(config = body, load_id = dataset_env$load_id %||% 0L, data_md5 = data_md5),
@@ -342,6 +347,7 @@
     fit = fit,
     metrics = metrics,
     plan = plan,
+    units_source = units_source,
     load_id = dataset_env$load_id %||% 0L,
     data_md5 = data_md5,
     ran_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
@@ -460,7 +466,7 @@
       blq_rules = blq_rules
     ),
     # Every option opnca() used, defaults included (the `settings` above is the short form)
-    effective_settings = .opnca_app_effective_settings(held$fit),
+    effective_settings = .opnca_app_effective_settings(held$fit, held$units_source),
     terminal_rules = body[["terminal"]],
     exclusions = list(
       count = counts$excluded_count,
@@ -793,6 +799,15 @@
   if (is.null(held)) {
     return(fail(409L, "NO_RESULT", "Run the analysis before saving it."))
   }
+  # A session that requires the unit labels to be declared or typed never saves a run on the
+  # implicit defaults (opnca-r#56).
+  if (isTRUE(config$require_explicit_units) && !identical(held$units_source, "preset") &&
+      !identical(held$units_source, "page")) {
+    return(fail(400L, "UNITS_REQUIRED", paste0(
+      "This session needs the unit labels chosen explicitly (units: concentration, time and dose); ",
+      "this run used the default labels. Choose them, run the analysis again, then save."
+    )))
+  }
   current_md5 <- .opnca_app_fingerprint(dataset_env$data)$md5
   if (!identical(body$config_id, held$config_id) || !identical(held$load_id, dataset_env$load_id %||% 0L) ||
       !identical(held$data_md5, current_md5)) {
@@ -884,6 +899,8 @@
   }
   .opnca_ok_envelope(list(
     saved = TRUE,
+    effective_settings = list(units = unclass(held$fit$call_args$units)[c("concentration", "time", "dose")],
+                              units_source = held$units_source),
     files = I(vapply(result, function(a) a$path, "")),
     artifacts = "artifacts.json",
     notes = I(as.character(collected$notes))

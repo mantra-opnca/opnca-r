@@ -711,6 +711,13 @@
       window.opncaSetStatus("Fix the highlighted settings, then screen again.", true);
       return;
     }
+    // The unit labels travel with the request: none to send while they are not valid, and a
+    // session that requires them has none until they are typed (opnca-r#56).
+    var unitsProblem = window.opncaUnitsProblem ? window.opncaUnitsProblem() : "";
+    if (unitsProblem) {
+      window.opncaSetStatus(unitsProblem + " Set the unit labels on the Data view first.", true);
+      return;
+    }
     var config = buildConfig();
     var body = {
       id: config.id, time: config.time, concentration: config.concentration,

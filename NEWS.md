@@ -1,3 +1,14 @@
+# opnca (development version)
+
+## Launcher-declared unit labels (#56)
+
+* The preset `mapping` of `opnca_serve()` takes an optional `units` key, `list(concentration = , time = , dose = )`, validated like `opnca_units()` (exactly those three names, the same label rules). A missing, extra or invalid key stops the launch with a message that names it. The labels are metadata: nothing is converted, inferred from column names or values, or rescaled.
+* In a session with preset units, the Data view shows the three fields filled and read-only, marked "set by the launcher" at each field, and hides "Restore the defaults". The public config (`GET api/v1/meta`) carries `units` and `units_source`.
+* Every route that takes `units` (calculate, the terminal fit, outliers, morphometry and bioequivalence) uses the preset labels. A request whose `units` differ is refused with 400 `UNITS_LOCKED`, never silently overridden; the bioequivalence design and dose proportionality routes, which take no labels, refuse a differing `units` the same way. An invalid label is 400 `INVALID_UNITS` on every route, and `analysis/calculate` now returns it instead of 422 `CALCULATION_FAILED`.
+* New `require_explicit_units` argument (`--require-explicit-units`): the session never falls back to the default labels without saying so. Unless the preset declares them, the page starts with empty fields and Run analysis waits until they are typed, and a request without `units` is refused with 400 `SETTINGS_REQUIRED` (or `UNITS_REQUIRED` when only the labels are missing). A save is refused while the run holds the implicit defaults. `require_explicit_settings` now includes this requirement, as it includes the BLQ rules, so a launcher that uses it and declares no labels is asked for them.
+* `effective_settings.units_source` (`"preset"`, `"page"` or `"default"`) is recorded next to `effective_settings.units` in `analysis-record.json` and in the save response. Estimates and `plan_hash` match a run with the default labels on the same data, and a preset without `units` behaves as in 0.3.0.
+* Fix: typing unit labels with browser storage off (`--no-persist-mapping`) no longer loses them when the Data view refreshes after an exclusion.
+
 # opnca 0.3.0
 
 ## Bioequivalence view in the app (#33)

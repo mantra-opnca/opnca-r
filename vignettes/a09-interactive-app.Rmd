@@ -163,7 +163,8 @@ The options do the following:
 - `mapping` (a named list, or a JSON file) gives the column mapping. The Data
   view opens with it, ahead of any mapping remembered in the browser and of
   the app's guesses; a role it leaves out is guessed. Every column it names
-  must exist in the data, or the launch fails.
+  must exist in the data, or the launch fails. Its `units` key declares the
+  unit labels of the session (below).
 - `lock_dataset = TRUE` keeps the dataset: the upload and demo routes answer
   403 and the page shows no upload or demo controls. Excluding observations
   still works, because exclusions are part of the analysis.
@@ -176,8 +177,10 @@ The options do the following:
 - `require_blq_rules = TRUE` (`--require-blq-rules`) means the session never
   picks a BLQ rule for the user, and `require_explicit_settings = TRUE`
   (`--require-explicit-settings`) also leaves the BLQ method to be chosen
-  (below). `guess_roles = FALSE` (`--no-guess-roles`) stops the Data view
-  guessing columns from their names.
+  (below). `require_explicit_units = TRUE` (`--require-explicit-units`) means
+  the session never falls back to the default unit labels without saying so,
+  and `require_explicit_settings` includes it. `guess_roles = FALSE`
+  (`--no-guess-roles`) stops the Data view guessing columns from their names.
 - `allow_overwrite = FALSE` (`--no-overwrite`) makes a saved run immutable:
   once `COMPLETE` exists in `output_dir` the session cannot replace it (below).
 - `persist_mapping = FALSE` stops the browser from remembering the column
@@ -234,6 +237,53 @@ arguments, and dose proportionality works on metric values that are already
 computed. Bioequivalence takes the three BLQ rules as well (its BLQ method is
 not an argument), so in a session that requires them it answers 400 until they
 are chosen on the Analyze view, and runs with those.
+
+### Unit labels a launcher declares
+
+A launcher that has prepared and confirmed one-analyte input can declare its
+concentration, time and dose labels in the preset `mapping`:
+
+```r
+opnca_serve(
+  data_path = "input/analysis.csv",
+  mapping = list(
+    id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC",
+    units = list(concentration = "ug/L", time = "min", dose = "ug")
+  )
+)
+```
+
+The key names exactly `concentration`, `time` and `dose` and follows the label
+rules of `opnca_units()`; a missing, extra or invalid key stops the launch with
+a message naming it. The labels are metadata only: nothing is converted,
+inferred from column names or values, or rescaled, so the estimates and the
+plan hash of a run are the ones the default labels give, and only the words
+beside them change.
+
+Every route that takes `units` then uses the declared labels: calculate, the
+profile viewer's terminal fit, outliers, morphometry and bioequivalence. A
+request that names different labels is refused with 400 `UNITS_LOCKED`; one
+that names none, or the same, runs with the declared ones. An invalid label is
+400 `INVALID_UNITS` on every route (calculate included). On the page the Data
+view shows the three fields filled and read-only, each marked "set by the
+launcher", and hides **Restore the defaults**.
+
+The analysis record states where the labels came from, next to the labels, as
+`effective_settings.units_source`: `"preset"` (declared by the launcher),
+`"page"` (named by the request) or `"default"` (the labels of `opnca()`). The
+save response carries the same two fields. With a preset the saved `analysis.R`
+states `units = opnca_units(...)`, the wide table headers, `artifacts.json`
+`columns[].unit` and the chart axes use the declared labels.
+
+`require_explicit_units = TRUE` (`--require-explicit-units`) is for a session
+that must not assume the default words. Unless the preset declares the labels,
+the three fields start empty, **Run analysis** waits until all three are typed,
+and calculate, the terminal fit, outliers, morphometry and bioequivalence answer
+400 `SETTINGS_REQUIRED` (or `UNITS_REQUIRED` when only the labels are missing)
+for a request that carries no `units`. A save is refused while a run holds the
+implicit defaults. A request that names the default words has chosen them.
+`require_explicit_settings` includes this requirement, so a launcher that uses
+it and declares no labels asks for them too.
 
 `guess_roles = FALSE` (`--no-guess-roles`) goes further for the column roles: a
 role the preset `mapping` or the user has not chosen starts empty, shown as

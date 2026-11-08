@@ -455,10 +455,11 @@
   if (inherits(observation, "error")) {
     return(fail(400L, "INVALID_OBSERVATION_COLUMNS", conditionMessage(observation)))
   }
-  units <- tryCatch(.opnca_app_units(body), error = function(e) e)
-  if (inherits(units, "error")) {
-    return(fail(400L, "INVALID_UNITS", conditionMessage(units)))
+  resolved <- .opnca_app_resolve_units(dataset_env$config, body)
+  if (!is.null(resolved$error)) {
+    return(fail(400L, resolved$error$code, resolved$error$message))
   }
+  units <- resolved$units
 
   # Choices.
   picked <- list()
@@ -663,6 +664,14 @@
     return(missing_dataset)
   }
   body <- body %||% list()
+  # The layout takes no unit labels, but a launcher's declared labels are refused-if-different
+  # on every route (opnca-r#56).
+  if (!is.null(body[["units"]])) {
+    resolved <- .opnca_app_resolve_units(dataset_env$config, body)
+    if (!is.null(resolved$error)) {
+      return(fail(400L, resolved$error$code, resolved$error$message))
+    }
+  }
   data <- dataset_env$data
   text <- function(key) {
     v <- body[[key]]

@@ -24,7 +24,18 @@
 
 .opnca_app_mapping_roles <- function() {
   c(.opnca_app_column_roles(), "group_by", "grouping", "tau", "blq_method",
-    "blq_predose", "blq_postdose", "blq_terminal")
+    "blq_predose", "blq_postdose", "blq_terminal", "units")
+}
+
+# A preset `units` (opnca-r#56): the three unit labels the launcher declares for the
+# session, as opnca_units() takes them. Exactly `concentration`, `time` and `dose`, with
+# the same label rules; labels only, nothing is converted. Returns a plain named list.
+.opnca_app_read_preset_units <- function(value) {
+  checked <- tryCatch(.opnca_check_units(value), error = function(e) e)
+  if (inherits(checked, "error")) {
+    stop("`mapping$units` is not valid: ", conditionMessage(checked), call. = FALSE)
+  }
+  unclass(checked)[c("concentration", "time", "dose")]
 }
 
 # A preset `grouping` (opnca-r#37): additional grouping `columns`, explicit
@@ -148,6 +159,8 @@
         stop("`mapping$", role, "` names a column that is not in the data: ", value, call. = FALSE)
       }
       out[[role]] <- value
+    } else if (identical(role, "units")) {
+      out$units <- .opnca_app_read_preset_units(value)
     } else if (identical(role, "group_by")) {
       value <- as.character(unlist(value, use.names = FALSE))
       missing_cols <- setdiff(value, columns)
@@ -357,6 +370,15 @@
 #'   column must exist in the data. The Data view opens with this mapping, and
 #'   it takes priority over a mapping remembered in the browser and over the
 #'   app's guesses.
+#'
+#'   `units` declares the session's unit labels, as
+#'   `list(concentration = "ug/L", time = "min", dose = "ug")`: exactly those
+#'   three names, with the label rules of [opnca_units()]. Labels only; nothing
+#'   is converted. The Data view shows them filled and read-only ("set by the
+#'   launcher"), every analysis route uses them, and a request whose `units`
+#'   differ is refused with 400 `UNITS_LOCKED`. A missing, extra or invalid
+#'   key stops the launch. The record states `effective_settings.units_source`
+#'   as `"preset"`. Without `units`, the labels are the page's, as before.
 #' @param host Loopback host to bind to (`"127.0.0.1"` or `"localhost"`).
 #' @param port Port to bind to, or `0L` (default) to pick a free one.
 #' @param base_path,allowed_hosts As in [opnca_app()]: the path a reverse
@@ -404,6 +426,8 @@
 #'   still lets `blq_method` default to `"conventional"`. The saved record and
 #'   script state the method. Default `FALSE`.
 #'
+#'   Also implies `require_explicit_units = TRUE`.
+#'
 #'   Requiring settings reaches the outlier screening too: it takes the three
 #'   BLQ rules, so it answers 400 until they are chosen (on the Analyze view) and
 #'   it runs with the ones chosen. Fisher information, morphometry and dose
@@ -412,6 +436,18 @@
 #'   BLQ columns themselves and have no rule arguments, and the dose
 #'   proportionality analysis takes metric values already computed, not
 #'   concentrations.
+#' @param require_explicit_units If `TRUE`, the session never falls back to the
+#'   default unit labels (`ng/mL`, `h`, `mg`) without saying so: the labels
+#'   must be declared by the preset `mapping` (its `units` key) or typed by the
+#'   user. Without a preset `units`, the three label fields on the Data view
+#'   start empty, Calculate stays disabled until all three are filled, and
+#'   `POST api/v1/analysis/calculate`, the profile viewer's terminal fit, the
+#'   outlier screening, morphometry and bioequivalence answer 400
+#'   `SETTINGS_REQUIRED` (or `UNITS_REQUIRED` when only the labels are missing)
+#'   for a request that carries no `units`. A save is refused while the run's
+#'   labels are the implicit defaults. Labels the request names explicitly
+#'   count as chosen, including the default words. Implied by
+#'   `require_explicit_settings`. Default `FALSE`.
 #' @param guess_roles If `FALSE`, the Data view does not guess any column role
 #'   from column names: a role the preset `mapping` (or a choice made in the
 #'   page) does not supply starts empty, including the LLOQ, BLQ and missing
@@ -467,6 +503,7 @@ opnca_serve <- function(data_path,
                         allow_overwrite = TRUE,
                         require_blq_rules = FALSE,
                         require_explicit_settings = FALSE,
+                        require_explicit_units = FALSE,
                         guess_roles = TRUE,
                         lock_dataset = FALSE,
                         max_upload_bytes = 5 * 1024^2,
@@ -480,7 +517,8 @@ opnca_serve <- function(data_path,
     data_path = data_path, label = label, context = context, mapping = mapping, port = port,
     base_path = base_path, allowed_hosts = allowed_hosts, output_dir = output_dir,
     allow_overwrite = allow_overwrite, require_blq_rules = require_blq_rules,
-    require_explicit_settings = require_explicit_settings, guess_roles = guess_roles,
+    require_explicit_settings = require_explicit_settings,
+    require_explicit_units = require_explicit_units, guess_roles = guess_roles,
     lock_dataset = lock_dataset, max_upload_bytes = max_upload_bytes,
     shutdown_token = shutdown_token, api_token = api_token, persist_mapping = persist_mapping,
     storage_namespace = storage_namespace
@@ -497,7 +535,8 @@ opnca_serve <- function(data_path,
 .opnca_serve_prepare <- function(data_path, label = NULL, context = NULL, mapping = NULL, port = 0L,
                                  base_path = NULL, allowed_hosts = NULL, output_dir = NULL,
                                  allow_overwrite = TRUE, require_blq_rules = FALSE,
-                                 require_explicit_settings = FALSE, guess_roles = TRUE,
+                                 require_explicit_settings = FALSE, require_explicit_units = FALSE,
+                                 guess_roles = TRUE,
                                  lock_dataset = FALSE, max_upload_bytes = 5 * 1024^2,
                                  shutdown_token = NULL, api_token = NULL, persist_mapping = TRUE,
                                  storage_namespace = NULL) {
@@ -505,6 +544,7 @@ opnca_serve <- function(data_path,
   allow_overwrite <- .opnca_app_check_flag(allow_overwrite, "allow_overwrite")
   require_blq_rules <- .opnca_app_check_flag(require_blq_rules, "require_blq_rules")
   require_explicit_settings <- .opnca_app_check_flag(require_explicit_settings, "require_explicit_settings")
+  require_explicit_units <- .opnca_app_check_flag(require_explicit_units, "require_explicit_units")
   guess_roles <- .opnca_app_check_flag(guess_roles, "guess_roles")
   persist_mapping <- .opnca_app_check_flag(persist_mapping, "persist_mapping")
   if (!is.null(storage_namespace) &&
@@ -535,6 +575,13 @@ opnca_serve <- function(data_path,
   context <- .opnca_app_check_context(context)
   data <- .opnca_app_read_data_file(data_path)
   preset <- .opnca_app_read_preset_mapping(mapping, data)
+  # The declared unit labels are session metadata, not a column role: they live on the
+  # config (`preset_units`), and the page gets them from the public config.
+  preset_units <- preset$units
+  if (!is.null(preset_units)) {
+    preset$units <- NULL
+    if (length(preset) == 0L) preset <- NULL
+  }
 
   port <- as.integer(port)
   if (length(port) != 1L || is.na(port) || port < 0L) {
@@ -556,6 +603,9 @@ opnca_serve <- function(data_path,
     # whether the rules are required (the gate, the page, the saved script) sees it.
     require_blq_rules = require_blq_rules || require_explicit_settings,
     require_explicit_settings = require_explicit_settings,
+    # Requiring every setting includes the unit labels (opnca-r#56).
+    require_explicit_units = require_explicit_units || require_explicit_settings,
+    preset_units = preset_units,
     guess_roles = guess_roles,
     data_path = normalizePath(data_path, winslash = "/", mustWork = TRUE),
     shutdown_token = shutdown_token,

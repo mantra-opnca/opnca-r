@@ -73,6 +73,11 @@ previous one. Once a dataset is loaded, the view provides:
   chart axis titles (once changed), the Analyze view's generated code
   (`units = opnca_units(...)`, shown only when they differ from the defaults), the
   saved `analysis.R` (which states every option) and the analysis record. Changing only the labels never changes an estimate.
+  When a launcher declares the labels (the `units` key of the preset mapping of
+  `opnca_serve()`), the fields open filled and read-only, each marked "set by the
+  launcher", and the labels cannot be changed in that session. A launcher that requires
+  the labels to be chosen (`require_explicit_units`) leaves the fields empty until you
+  type them.
 * Optional grouping views. *Additional grouping columns* (a searchable list; the
   chosen columns show as removable chips) declare profile metadata such as
   `COHORT` or `ARM` that results can be viewed by. They are not part of the

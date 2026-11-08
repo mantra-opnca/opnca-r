@@ -82,6 +82,10 @@
     if (requireExplicitSettings() && !(form.elements.blq_method && form.elements.blq_method.value)) {
       unset.push("blq_method");
     }
+    // The unit labels, where the launcher requires them to be typed (opnca-r#56).
+    if (window.opncaUnitsUnset && window.opncaUnitsUnset()) {
+      unset.push("units");
+    }
     return unset;
   }
   // True when nothing the session requires is still unchosen (the name predates the method).
@@ -260,8 +264,11 @@
       if (config.group_by.length > 0) {
         argLines.push("group_by = " + rVector(config.group_by));
       }
-      // Stated only when the labels differ from opnca()'s defaults (ng/mL, h, mg).
-      if (window.opncaUnitsAreDefault && !window.opncaUnitsAreDefault() && !window.opncaUnitsProblem()) {
+      // Stated only when the labels differ from opnca()'s defaults (ng/mL, h, mg), or when the
+      // launcher declared them or requires them to be typed (opnca-r#56).
+      var unitsStated = !!((window.opncaUnitsLocked && window.opncaUnitsLocked()) ||
+        (window.opncaUnitsRequired && window.opncaUnitsRequired()));
+      if (window.opncaUnitsAreDefault && (unitsStated || !window.opncaUnitsAreDefault()) && !window.opncaUnitsProblem()) {
         argLines.push("units = opnca_units(concentration = " + R.quote(config.units.concentration) +
           ", time = " + R.quote(config.units.time) + ", dose = " + R.quote(config.units.dose) + ")");
       }
@@ -328,15 +335,22 @@
   function applyQcGate(qc) {
     var blocked = !!(qc && qc.blocking);
     var unset = unsetSettings();
+    var settingsUnset = unset.filter(function (name) { return name !== "units"; });
+    var what = settingsUnset.length > 0 ? (requireExplicitSettings() ? "BLQ method and rules" : "BLQ rules") : "";
+    if (unset.indexOf("units") !== -1) {
+      what = what ? what + " and unit labels" : "unit labels";
+    }
     previewButton.disabled = blocked || unset.length > 0;
     blockedBanner.hidden = !blocked && unset.length === 0;
     blockedBanner.textContent = blocked
       ? "Fix the data first: " + qc.reason
       : (unset.length > 0
-        ? "Choose the " + (requireExplicitSettings() ? "BLQ method and rules" : "BLQ rules") + " first: " + unset.join(", ") + " not set."
+        ? "Choose the " + what + " first: " + unset.join(", ") + " not set."
         : "");
   }
   document.addEventListener("opnca:qc", function (event) { applyQcGate(event.detail); });
+  // Typing the unit labels lifts the gate of a session that requires them.
+  document.addEventListener("opnca:units", function () { applyQcGate(window.opncaQc); });
   if (window.opncaQc) {
     applyQcGate(window.opncaQc);
   }

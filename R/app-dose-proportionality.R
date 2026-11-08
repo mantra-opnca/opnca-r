@@ -138,6 +138,14 @@
     return(list(failed = TRUE, status = 404L, envelope = missing_dataset))
   }
   body <- body %||% list()
+  # The analysis takes no unit labels (it reads metric values), but a session whose launcher
+  # declared them refuses a request that names others, as every route does (opnca-r#56).
+  if (!is.null(body[["units"]])) {
+    resolved <- .opnca_app_resolve_units(dataset_env$config, body)
+    if (!is.null(resolved$error)) {
+      return(fail(400L, resolved$error$code, resolved$error$message))
+    }
+  }
   defaults <- .opnca_app_dose_proportionality_defaults()
   args <- .opnca_app_merge_args(defaults, body)
   for (key in c("min_dose", "max_dose")) {

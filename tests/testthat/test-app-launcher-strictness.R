@@ -29,6 +29,8 @@ base_body <- list(
   metrics = list("cmax", "auclast")
 )
 all_rules <- list(blq_predose = "zero", blq_postdose = "exclude", blq_terminal = "exclude")
+# require_explicit_settings also requires the unit labels to be named (opnca-r#56).
+units_named <- list(units = list(concentration = "ng/mL", time = "h", dose = "mg"))
 
 # ---- require_explicit_settings (item 3) ------------------------------------
 
@@ -53,10 +55,10 @@ test_that("with require_explicit_settings, calculate and the terminal fit need b
   s <- strict_session(require_explicit_settings = TRUE)
   for (call in list(.opnca_route_analysis_calculate, .opnca_route_analysis_terminal)) {
     for (body in list(
-      c(base_body, all_rules),
-      c(base_body, all_rules, list(blq_method = "")),
-      c(base_body, all_rules, list(blq_method = "tobit")),
-      c(base_body, all_rules, list(blq_method = c("conventional", "censored_lognormal")))
+      c(base_body, all_rules, units_named),
+      c(base_body, all_rules, units_named, list(blq_method = "")),
+      c(base_body, all_rules, units_named, list(blq_method = "tobit")),
+      c(base_body, all_rules, units_named, list(blq_method = c("conventional", "censored_lognormal")))
     )) {
       response <- resp_new()
       out <- call(req_ok(), response, body, 4242L, s$env)
@@ -69,20 +71,20 @@ test_that("with require_explicit_settings, calculate and the terminal fit need b
   response <- resp_new()
   out <- .opnca_route_analysis_calculate(req_ok(), response, base_body, 4242L, s$env)
   expect_identical(out$error$code, "SETTINGS_REQUIRED")
-  expect_match(out$error$message, "blq_predose, blq_postdose, blq_terminal, blq_method")
+  expect_match(out$error$message, "blq_predose, blq_postdose, blq_terminal, blq_method, units")
   expect_null(s$env$last_result)
 
   for (method in c("conventional", "censored_lognormal")) {
     response <- resp_new()
     # the censored method needs the LLOQ and BLQ columns and a terminal metric
-    body <- c(base_body, all_rules, list(blq_method = method, lloq = "LLOQ", blq = "BLQ"))
+    body <- c(base_body, all_rules, units_named, list(blq_method = method, lloq = "LLOQ", blq = "BLQ"))
     body$metrics <- list("cmax", "lambda_z")
     done <- .opnca_route_analysis_calculate(req_ok(), response, body, 4242L, s$env)
     expect_true(done$ok, info = method)
     expect_null(response$status)
   }
   expect_true(.opnca_route_analysis_terminal(
-    req_ok(), resp_new(), c(base_body, all_rules, list(blq_method = "conventional")), 4242L, s$env
+    req_ok(), resp_new(), c(base_body, all_rules, units_named, list(blq_method = "conventional")), 4242L, s$env
   )$ok)
 })
 
@@ -99,7 +101,7 @@ test_that("a preset blq_method satisfies the requirement and the saved record an
     blq_method = "conventional", blq_predose = "zero", blq_postdose = "exclude", blq_terminal = "exclude"
   ))
   preset <- s$session$config$preset_mapping
-  body <- c(base_body, preset[c("blq_method", "blq_predose", "blq_postdose", "blq_terminal")])
+  body <- c(base_body, units_named, preset[c("blq_method", "blq_predose", "blq_postdose", "blq_terminal")])
   out <- .opnca_route_analysis_calculate(req_ok(), resp_new(), body, 4242L, s$env)
   expect_true(out$ok)
   saved <- .opnca_route_export_save(
@@ -142,7 +144,7 @@ test_that("the outlier screening needs the BLQ rules where the session requires 
 
 test_that("with require_explicit_settings the screening still needs only the rules: it has no BLQ method", {
   s <- strict_session(require_explicit_settings = TRUE)
-  prep <- .opnca_prepare_outliers(c(base_body, all_rules), s$env)
+  prep <- .opnca_prepare_outliers(c(base_body, all_rules, units_named), s$env)
   expect_false(isTRUE(prep$failed))
   refused <- .opnca_prepare_outliers(base_body, s$env)
   expect_identical(refused$envelope$error$code, "SETTINGS_REQUIRED")

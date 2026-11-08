@@ -33,7 +33,9 @@ const rule = (page, name) => page.locator('select[name="' + name + '"]');
 const method = (page) => page.locator('select[name="blq_method"]');
 
 test("require_explicit_settings leaves the BLQ method to be chosen, and Calculate waits for it", async ({ page }) => {
-  const s = await serve("require_explicit_settings = TRUE");
+  // The unit labels are required too (opnca-r#56), so this session declares them and the test
+  // stays about the BLQ method; launcher-units.spec.js covers the labels.
+  const s = await serve('require_explicit_settings = TRUE, mapping = list(units = list(concentration = "ng/mL", time = "h", dose = "mg"))');
   await page.goto(s.url);
   await expect(page.locator("#dataset-label")).toHaveText(/analysis\.csv/);
   await nav(page, "codegen");
@@ -52,7 +54,8 @@ test("require_explicit_settings leaves the BLQ method to be chosen, and Calculat
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         id: "USUBJID", time: "ACTUAL_TIME", concentration: "CONC", dose: "DOSE", route: "ROUTE",
-        blq_predose: "zero", blq_postdose: "exclude", blq_terminal: "exclude"
+        blq_predose: "zero", blq_postdose: "exclude", blq_terminal: "exclude",
+        units: { concentration: "ng/mL", time: "h", dose: "mg" }
       })
     });
     const body = await r.json();
@@ -89,6 +92,8 @@ test("a preset blq_method fills the select, so Calculate only waits for what the
   await expect(rule(page, "blq_postdose")).toHaveValue("");
   await expect(page.locator("#an-blocked")).toContainText("blq_postdose, blq_terminal");
   await expect(page.locator("#an-blocked")).not.toContainText("blq_method");
+  // require_explicit_settings requires the unit labels as well, and none was declared
+  await expect(page.locator("#an-blocked")).toContainText("unit labels");
 });
 
 test("require_blq_rules alone leaves the BLQ method select as it was", async ({ page }) => {

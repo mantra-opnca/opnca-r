@@ -24,8 +24,11 @@ usage <- function() {
     "  --require-blq-rules     the three BLQ rules must be chosen (or preset);\n",
     "                          none is picked for the user\n",
     "  --require-explicit-settings\n",
-    "                          the BLQ rules and the BLQ method must be chosen (or\n",
-    "                          preset); nothing is defaulted for the user\n",
+    "                          the BLQ rules, the BLQ method and the unit labels must\n",
+    "                          be chosen (or preset); nothing is defaulted for the user\n",
+    "  --require-explicit-units\n",
+    "                          the unit labels must be declared (the --mapping `units`\n",
+    "                          key) or typed; the default labels are never assumed\n",
     "  --no-guess-roles        do not guess column roles from column names; a role\n",
     "                          the --mapping does not give starts empty\n",
     "  --lock-dataset          refuse uploads and demo datasets\n",
@@ -50,7 +53,7 @@ fail <- function(...) {
 
 flags <- c(
   "lock-dataset", "no-persist-mapping", "no-overwrite", "require-blq-rules", "require-explicit-settings",
-  "no-guess-roles", "help"
+  "require-explicit-units", "no-guess-roles", "help"
 )
 repeatable <- c("context", "allowed-host")
 known <- c(
@@ -133,6 +136,7 @@ serve_args <- list(
   allow_overwrite = !isTRUE(args[["no-overwrite"]]),
   require_blq_rules = isTRUE(args[["require-blq-rules"]]),
   require_explicit_settings = isTRUE(args[["require-explicit-settings"]]),
+  require_explicit_units = isTRUE(args[["require-explicit-units"]]),
   guess_roles = !isTRUE(args[["no-guess-roles"]]),
   lock_dataset = isTRUE(args[["lock-dataset"]]),
   shutdown_token = token,

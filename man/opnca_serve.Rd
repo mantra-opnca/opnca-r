@@ -17,6 +17,7 @@ opnca_serve(
   allow_overwrite = TRUE,
   require_blq_rules = FALSE,
   require_explicit_settings = FALSE,
+  require_explicit_units = FALSE,
   guess_roles = TRUE,
   lock_dataset = FALSE,
   max_upload_bytes = 5 * 1024^2,
@@ -53,7 +54,16 @@ and two or more \code{columns}; and \code{default_view}: \code{"none"}, \code{"d
 \code{\link[=opnca]{opnca()}}). Every
 column must exist in the data. The Data view opens with this mapping, and
 it takes priority over a mapping remembered in the browser and over the
-app's guesses.}
+app's guesses.
+
+\code{units} declares the session's unit labels, as
+\code{list(concentration = "ug/L", time = "min", dose = "ug")}: exactly those
+three names, with the label rules of \code{\link[=opnca_units]{opnca_units()}}. Labels only; nothing
+is converted. The Data view shows them filled and read-only ("set by the
+launcher"), every analysis route uses them, and a request whose \code{units}
+differ is refused with 400 \code{UNITS_LOCKED}. A missing, extra or invalid
+key stops the launch. The record states \code{effective_settings.units_source}
+as \code{"preset"}. Without \code{units}, the labels are the page's, as before.}
 
 \item{host}{Loopback host to bind to (\code{"127.0.0.1"} or \code{"localhost"}).}
 
@@ -108,6 +118,8 @@ Implies \code{require_blq_rules = TRUE}, which on its own is unchanged and
 still lets \code{blq_method} default to \code{"conventional"}. The saved record and
 script state the method. Default \code{FALSE}.
 
+Also implies \code{require_explicit_units = TRUE}.
+
 Requiring settings reaches the outlier screening too: it takes the three
 BLQ rules, so it answers 400 until they are chosen (on the Analyze view) and
 it runs with the ones chosen. Fisher information, morphometry and dose
@@ -116,6 +128,19 @@ method to choose: \code{\link[=opnca_fim]{opnca_fim()}} and \code{\link[=opnca_m
 BLQ columns themselves and have no rule arguments, and the dose
 proportionality analysis takes metric values already computed, not
 concentrations.}
+
+\item{require_explicit_units}{If \code{TRUE}, the session never falls back to the
+default unit labels (\code{ng/mL}, \code{h}, \code{mg}) without saying so: the labels
+must be declared by the preset \code{mapping} (its \code{units} key) or typed by the
+user. Without a preset \code{units}, the three label fields on the Data view
+start empty, Calculate stays disabled until all three are filled, and
+\verb{POST api/v1/analysis/calculate}, the profile viewer's terminal fit, the
+outlier screening, morphometry and bioequivalence answer 400
+\code{SETTINGS_REQUIRED} (or \code{UNITS_REQUIRED} when only the labels are missing)
+for a request that carries no \code{units}. A save is refused while the run's
+labels are the implicit defaults. Labels the request names explicitly
+count as chosen, including the default words. Implied by
+\code{require_explicit_settings}. Default \code{FALSE}.}
 
 \item{guess_roles}{If \code{FALSE}, the Data view does not guess any column role
 from column names: a role the preset \code{mapping} (or a choice made in the
