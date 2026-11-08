@@ -1,4 +1,4 @@
-# opnca (development version)
+# opnca 0.3.1
 
 ## Conditional fieldsets take the width of the form
 
