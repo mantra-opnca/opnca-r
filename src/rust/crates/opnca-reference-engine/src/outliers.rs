@@ -141,7 +141,7 @@ fn auc_loto_reference(
 /// already excluded upstream) — independently implemented against
 /// `opnca_tensor_engine::outliers::screening_value` for the reference/tensor differential
 /// tests to compare against.
-fn screening_value_reference(raw: f64, scale: OutlierScale) -> Option<f64> {
+pub(crate) fn screening_value_reference(raw: f64, scale: OutlierScale) -> Option<f64> {
     if scale == OutlierScale::Identity {
         return Some(raw);
     }
@@ -527,10 +527,29 @@ pub fn detect_trajectory_outliers_reference(
     scale: OutlierScale,
     exposure: &ExposureSpec,
 ) -> Result<TrajectoryOutlierReport, String> {
-    let (n_profiles, n_time) = batch.concentration.dim();
+    let n_profiles = batch.concentration.nrows();
     if n_profiles < 3 {
         return Err("trajectory outlier detection requires at least 3 profiles".into());
     }
+    let (mahalanobis_distance, flagged_profiles, _cutoff) =
+        mahalanobis_reference(batch, threshold_quantile, scale)?;
+    let max_loto_auc_swing = max_loto_swings_reference(engine, batch, exposure)?;
+
+    Ok(TrajectoryOutlierReport {
+        mahalanobis_distance,
+        flagged_profiles,
+        max_loto_auc_swing,
+    })
+}
+
+/// Mahalanobis distances of one cohort, the flags against the cohort's own
+/// `threshold_quantile` cutoff, and that cutoff.
+pub(crate) fn mahalanobis_reference(
+    batch: &BatchInput,
+    threshold_quantile: f64,
+    scale: OutlierScale,
+) -> Result<(Vec<f64>, Vec<bool>, f64), String> {
+    let (n_profiles, n_time) = batch.concentration.dim();
 
     // Points that pass the usable mask but can't be transformed under `scale` (a true zero
     // under Log) are excluded here too: `screened[[p,t]] = 0.0` and `usable[[p,t]] = false`,
@@ -623,13 +642,21 @@ pub fn detect_trajectory_outliers_reference(
 
     let mut sorted = mahalanobis_distance.clone();
     sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let cutoff = if sorted.is_empty() {
-        0.0
-    } else {
-        let idx = ((sorted.len() - 1) as f64 * threshold_quantile).round() as usize;
-        sorted[idx.min(sorted.len() - 1)]
-    };
+    // Linear-interpolated quantile (the same definition Tier 1 IQR and Tier 3 use). A rounded
+    // order statistic here agreed with the tensor engine only when (n - 1) * q is an integer.
+    let cutoff = quantile_ref(&sorted, threshold_quantile);
     let flagged_profiles: Vec<bool> = mahalanobis_distance.iter().map(|&d| d > cutoff).collect();
+    Ok((mahalanobis_distance, flagged_profiles, cutoff))
+}
+
+/// Max absolute LOTO AUC swing per profile, by brute-force recomputation. Per profile and
+/// independent of any cohort.
+pub(crate) fn max_loto_swings_reference(
+    engine: &ReferenceEngine,
+    batch: &BatchInput,
+    exposure: &ExposureSpec,
+) -> Result<Vec<f64>, String> {
+    let (n_profiles, n_time) = batch.concentration.dim();
 
     // LOTO max AUC swing under the exposure policy, by brute-force recomputation.
     let prepared =
@@ -656,12 +683,7 @@ pub fn detect_trajectory_outliers_reference(
         }
         max_loto_auc_swing.push(max_swing);
     }
-
-    Ok(TrajectoryOutlierReport {
-        mahalanobis_distance,
-        flagged_profiles,
-        max_loto_auc_swing,
-    })
+    Ok(max_loto_auc_swing)
 }
 
 #[allow(clippy::approx_constant)]

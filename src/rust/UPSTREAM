@@ -3,4 +3,4 @@
 #   .github/scripts/check-crate-versions.sh --fix
 # so the Cargo manifests and Cargo.lock follow. (Not the R package version.)
 version=0.2.0
-commit=20e2b61
+commit=a843758

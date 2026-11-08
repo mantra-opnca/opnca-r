@@ -22,7 +22,7 @@ use crate::{usable_mask, TensorEngine};
 /// Returns `None` under `Log` scale for a non-positive value (true zero, or a BLQ point not
 /// already excluded upstream) — such a point cannot be logged and is excluded from that
 /// screening run's fence-fitting rather than corrupting the statistics with `-inf`/`NaN`.
-fn screening_value(raw: f64, scale: OutlierScale) -> Option<f64> {
+pub(crate) fn screening_value(raw: f64, scale: OutlierScale) -> Option<f64> {
     match scale {
         OutlierScale::Identity => Some(raw),
         OutlierScale::Log => {
@@ -366,10 +366,35 @@ where
         IndexTensor = Array2<i64>,
     >,
 {
-    let (n_profiles, n_time) = batch.concentration.dim();
+    let n_profiles = batch.concentration.nrows();
     if n_profiles < 3 {
         return Err("trajectory outlier detection requires at least 3 profiles".into());
     }
+    let screen = mahalanobis_screen(batch, threshold_quantile, scale)?;
+    let max_loto_auc_swing = max_loto_auc_swings(engine, batch, exposure)?;
+
+    Ok(TrajectoryOutlierReport {
+        mahalanobis_distance: screen.distance,
+        flagged_profiles: screen.flagged,
+        max_loto_auc_swing,
+    })
+}
+
+/// Tier 2 Mahalanobis screen of one cohort: per-profile distances, the flags against the
+/// cohort's own `threshold_quantile` cutoff, and that cutoff.
+pub(crate) struct MahalanobisScreen {
+    pub(crate) distance: Vec<f64>,
+    pub(crate) flagged: Vec<bool>,
+    pub(crate) cutoff: f64,
+}
+
+pub(crate) fn mahalanobis_screen(
+    batch: &BatchInput,
+    threshold_quantile: f64,
+    scale: OutlierScale,
+) -> Result<MahalanobisScreen, String> {
+    let (n_profiles, n_time) = batch.concentration.dim();
+
     let base_usable = usable_mask(batch);
 
     // Points that pass `usable_mask` but can't be transformed under `scale` (a true zero
@@ -467,6 +492,28 @@ where
     sorted_dists.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let cutoff = quantile_sorted(&sorted_dists, threshold_quantile);
     let flagged_profiles: Vec<bool> = mahalanobis_distance.iter().map(|&d| d > cutoff).collect();
+    Ok(MahalanobisScreen {
+        distance: mahalanobis_distance,
+        flagged: flagged_profiles,
+        cutoff,
+    })
+}
+
+/// Leave-one-timepoint-out (LOTO) max absolute AUC swing per profile under the exposure
+/// policy. Per profile and independent of any cohort, so it is the same pooled or grouped.
+pub(crate) fn max_loto_auc_swings<B>(
+    engine: &TensorEngine<B>,
+    batch: &BatchInput,
+    exposure: &ExposureSpec,
+) -> Result<Vec<f64>, String>
+where
+    B: FusedNcaKernels<
+        FloatTensor = Array2<f64>,
+        BoolTensor = Array2<bool>,
+        IndexTensor = Array2<i64>,
+    >,
+{
+    let (n_profiles, n_time) = batch.concentration.dim();
 
     // Compute leave-one-timepoint-out (LOTO) max AUC swing under the exposure policy.
     let prepared =
@@ -488,12 +535,7 @@ where
         }
         max_loto_auc_swing.push(max_swing);
     }
-
-    Ok(TrajectoryOutlierReport {
-        mahalanobis_distance,
-        flagged_profiles,
-        max_loto_auc_swing,
-    })
+    Ok(max_loto_auc_swing)
 }
 
 fn median_slice(sorted: &[f64]) -> f64 {
@@ -508,7 +550,7 @@ fn median_slice(sorted: &[f64]) -> f64 {
     }
 }
 
-fn quantile_sorted(sorted: &[f64], q: f64) -> f64 {
+pub(crate) fn quantile_sorted(sorted: &[f64], q: f64) -> f64 {
     let n = sorted.len();
     if n == 0 {
         return 0.0;

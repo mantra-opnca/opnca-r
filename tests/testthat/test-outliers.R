@@ -205,3 +205,160 @@ test_that("screen_outliers AUC quantities follow the integration rule and reject
   expect_error(screen_outliers(cohort, metrics = "lambda_z"), "not supported")
   expect_error(screen_outliers(cohort, missingness = "multiple-imputation"), "should be one of")
 })
+
+# ---- group_by: compare within groups (opnca#72, opnca-r#55) ------------------------------
+
+grouped_sample <- function() {
+  # 12 profiles, DOSE 10 (S01-S06), 20 (S07-S09) and 40 (S10-S12).
+  read.csv(system.file("extdata", "grouped_sample.csv", package = "opnca"), stringsAsFactors = FALSE)
+}
+
+test_that("group_by = NULL leaves the result structure untouched", {
+  res <- screen_outliers(make_outlier_cohort())
+  expect_null(res$strata)
+  expect_null(res$strata_status)
+  expect_null(res$call_args$group_by)
+  expect_false("stratum" %in% names(res$observation_outliers))
+  expect_false("stratum" %in% names(res$trajectory_outliers))
+  expect_identical(
+    names(res),
+    c("observation_outliers", "trajectory_outliers", "metric_outliers",
+      "sensitivity_leverage", "bias_sensitivity", "call_args")
+  )
+})
+
+test_that("group_by fits the cohort-relative tiers within each group and labels the rows", {
+  d <- grouped_sample()
+  res <- screen_outliers(d, group_by = "DOSE", metrics = c("auclast", "cmax"))
+
+  expect_equal(res$strata$stratum, c("DOSE=10", "DOSE=20", "DOSE=40"))
+  expect_equal(res$strata$n_profiles, c(6L, 3L, 3L))
+  expect_equal(res$call_args$group_by, "DOSE")
+
+  obs <- res$observation_outliers
+  expect_true(all(c("stratum", "stratum_n_profiles") %in% names(obs)))
+  expect_gt(nrow(obs), 0)
+  size <- c("DOSE=10" = 6L, "DOSE=20" = 3L, "DOSE=40" = 3L)
+  expect_equal(obs$stratum_n_profiles, unname(size[obs$stratum]))
+  # The profile identity is the pooled one, so a row's profile belongs to its stratum.
+  dose_of <- tapply(d$DOSE, d$USUBJID, unique)
+  expect_equal(obs$stratum, paste0("DOSE=", dose_of[obs$profile_id]), ignore_attr = TRUE)
+
+  traj <- res$trajectory_outliers
+  expect_equal(nrow(traj), 12L)
+  expect_true(all(traj$stratum_status == "computed"))
+  expect_true(all(c("stratum", "stratum_n_profiles", "stratum_status") %in% names(res$bias_sensitivity)))
+  expect_true(all(c("stratum", "stratum_n_profiles") %in% names(res$metric_outliers)))
+
+  status <- res$strata_status
+  expect_true(all(c("observation", "trajectory", "metric", "bias_sensitivity") %in% status$tier))
+  expect_true(all(status$status == "computed"))
+})
+
+test_that("grouped tensor and reference engines agree", {
+  d <- grouped_sample()
+  a <- screen_outliers(d, group_by = "DOSE", engine = "tensor")
+  b <- screen_outliers(d, group_by = "DOSE", engine = "reference")
+  key <- function(x) sort(paste(x$profile_id, x$actual_time, x$rule, x$stratum))
+  expect_equal(key(a$observation_outliers), key(b$observation_outliers))
+  expect_equal(a$trajectory_outliers$flagged_trajectory, b$trajectory_outliers$flagged_trajectory)
+  expect_equal(a$strata, b$strata)
+  expect_equal(
+    sort(paste(a$metric_outliers$metric, a$metric_outliers$profile_id, a$metric_outliers$rule)),
+    sort(paste(b$metric_outliers$metric, b$metric_outliers$profile_id, b$metric_outliers$rule))
+  )
+})
+
+test_that("one group reproduces the pooled screen", {
+  d <- grouped_sample()
+  d$ALL <- "everyone"
+  pooled <- screen_outliers(d)
+  one <- screen_outliers(d, group_by = "ALL")
+  key <- function(x) sort(paste(x$profile_id, x$actual_time, x$rule))
+  expect_equal(key(pooled$observation_outliers), key(one$observation_outliers))
+  expect_equal(pooled$trajectory_outliers$flagged_trajectory, one$trajectory_outliers$flagged_trajectory)
+  expect_equal(pooled$trajectory_outliers$mahalanobis_distance, one$trajectory_outliers$mahalanobis_distance)
+  expect_equal(nrow(pooled$metric_outliers), nrow(one$metric_outliers))
+})
+
+test_that("curvature and leave-one-timepoint-out do not depend on grouping", {
+  d <- grouped_sample()
+  pooled <- screen_outliers(d)
+  grouped <- screen_outliers(d, group_by = "DOSE")
+  expect_equal(pooled$sensitivity_leverage, grouped$sensitivity_leverage)
+  expect_equal(pooled$trajectory_outliers$max_loto_auc_swing, grouped$trajectory_outliers$max_loto_auc_swing)
+  curv <- function(x) {
+    o <- x$observation_outliers
+    o <- o[grepl("^KineticCurvature", o$rule), c("profile_id", "actual_time", "test_statistic")]
+    o[order(o$profile_id, o$actual_time), ]
+  }
+  expect_gt(nrow(curv(pooled)), 0)
+  expect_equal(curv(pooled), curv(grouped), ignore_attr = TRUE)
+})
+
+test_that("small groups are reported as not screened, never pooled", {
+  d <- grouped_sample()
+  d$DOSE[d$USUBJID == "S12"] <- 80
+  res <- screen_outliers(d, group_by = "DOSE")
+  expect_equal(res$strata$n_profiles, c(6L, 3L, 2L, 1L))
+
+  st <- res$strata_status
+  traj <- st[st$tier == "trajectory", ]
+  expect_equal(traj$status, c("computed", "computed", "insufficient_profiles", "insufficient_profiles"))
+  expect_true(all(is.na(traj$cutoff[3:4])))
+  t <- res$trajectory_outliers
+  skipped <- t$stratum_status == "insufficient_profiles"
+  expect_equal(sum(skipped), 3L)
+  expect_true(all(is.na(t$mahalanobis_distance[skipped])))
+  expect_false(any(t$flagged_trajectory[skipped]))
+
+  bias <- st[st$tier == "bias_sensitivity" & st$metric == "auclast", ]
+  expect_equal(bias$status, c("computed", "computed", "computed", "insufficient_profiles"))
+  expect_true(is.na(bias$cohort_mean[4]))
+
+  printed <- capture.output(print(res))
+  expect_true(any(grepl("Not screened", printed)))
+})
+
+test_that("a stratum with a non-positive exposure is skipped, not fatal", {
+  d <- grouped_sample()
+  d$CONC[d$USUBJID == "S08"] <- 0
+  expect_error(screen_outliers(d), "strictly positive")
+  res <- screen_outliers(d, group_by = "DOSE")
+  bias <- res$strata_status[res$strata_status$tier == "bias_sensitivity" &
+    res$strata_status$metric == "auclast", ]
+  expect_equal(bias$status[bias$stratum == "DOSE=20"], "exposure_not_quantifiable")
+  expect_equal(bias$status[bias$stratum == "DOSE=10"], "computed")
+})
+
+test_that("group_by validates its columns once per profile", {
+  d <- grouped_sample()
+  expect_error(screen_outliers(d, group_by = "NOPE"), "not found in data")
+  d$VARY <- d$ARM
+  d$VARY[d$USUBJID == "S01" & d$ACTUAL_TIME == 0.5] <- "Z"
+  expect_error(screen_outliers(d, group_by = "VARY"), "constant within")
+  d$MISS <- d$ARM
+  d$MISS[d$USUBJID == "S12"] <- NA
+  res <- suppressMessages(screen_outliers(d, group_by = "MISS"))
+  expect_true("MISS=(missing)" %in% res$strata$stratum)
+  expect_equal(res$strata$n_profiles[res$strata$stratum == "MISS=(missing)"], 1L)
+  expect_message(screen_outliers(d, group_by = "MISS"), "missing for 1 profile")
+})
+
+test_that("composite groups and relabelled columns work", {
+  d <- grouped_sample()
+  res <- screen_outliers(d, group_by = c("COHORT", "ARM"))
+  expect_equal(nrow(res$strata), 4L)
+  expect_true("COHORT=1, ARM=A" %in% res$strata$stratum)
+  d$G2 <- d$DOSE
+  res2 <- screen_outliers(d, group_by = c(Dose = "G2"))
+  expect_equal(res2$strata$stratum, c("Dose=10", "Dose=20", "Dose=40"))
+})
+
+test_that("the grouped print says what was compared and counts distinct points", {
+  res <- screen_outliers(grouped_sample(), group_by = "DOSE")
+  printed <- capture.output(print(res))
+  expect_true(any(grepl("Compared within DOSE", printed)))
+  expect_true(any(grepl("distinct flagged points=", printed)))
+  expect_true(any(grepl("rule triggers", printed)))
+})

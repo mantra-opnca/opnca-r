@@ -10,6 +10,7 @@ pub mod grouping;
 pub mod input;
 pub mod metric_id;
 pub mod outliers;
+pub mod outliers_grouped;
 pub mod output;
 pub mod stats;
 pub mod tensors;

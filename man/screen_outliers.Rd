@@ -17,6 +17,7 @@ screen_outliers(
   blq_col = NULL,
   missing_col = NULL,
   excluded_col = NULL,
+  group_by = NULL,
   integration = c("linear-up-log-down", "linear", "log-down"),
   iv_bolus_c0 = c("back-extrapolate", "none"),
   blq_predose = "zero",
@@ -63,6 +64,24 @@ screen_outliers(
 \item{excluded_col}{Optional analytical-exclusion logical column name. Excluded
 observations are left out of the screening statistics and of the exposures derived
 from the remaining points (an interior exclusion is bridged, as in \code{\link[=opnca]{opnca()}}).}
+
+\item{group_by}{Compare within groups (default \code{NULL}: every profile is compared with
+every other, as before). A character vector of columns of \code{data} (for example
+\code{"DOSE"}, or \code{c("COHORT", "ARM")} for the cohort-by-arm cells; names relabel a
+column, as in \code{\link[=opnca]{opnca()}}). The cohort-relative checks (Tier 1 point fences, Tier 2
+trajectory shape, Tier 3 parameter fences and the cohort bias sensitivity) are then
+fitted separately within each group, using the same actual sampling times and
+observation masks. Each value must be constant within a profile (an error names the
+profile otherwise); \code{NA} is its own group; the profile identity in every result is
+unchanged. A group with fewer than 3 profiles is reported as not screened for
+trajectory shape (2 for the cohort bias), never pooled into another group. The
+within-profile \code{max_curvature} rule and the leave-one-timepoint-out sensitivity are
+not changed by grouping, and \code{max_curvature} is a raw-scale threshold that is
+dose/scale sensitive: prefer \code{scale = "log"} for dose-ranging data or set it to
+\code{NULL}. With \code{group_by}, the rows of the tier tables gain \code{stratum} and
+\code{stratum_n_profiles} (and \code{stratum_status} for the trajectory and bias tables), and
+the result has \code{strata} (each group and its profile count) and \code{strata_status} (one
+row per tier, metric and group: whether it was fitted, with its cutoff or mean).}
 
 \item{integration}{AUC integration rule for every AUC-based quantity (the screened
 \code{auclast} values, LOTO swings and impacts, and derivatives), shared with \code{\link[=opnca]{opnca()}}:

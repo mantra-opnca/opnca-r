@@ -134,6 +134,44 @@ fn trajectory_mahalanobis_flags_anomalous_profile() {
     assert!(tensor_rep.max_loto_auc_swing[2] > 10.0);
 }
 
+/// The Tier 2 flag cutoff is the linear-interpolated `q`-quantile of the cohort's own
+/// Mahalanobis distances in both engines. The reference engine used to take a rounded order
+/// statistic, which agrees with interpolation only when `(n - 1) * q` is an integer (n = 6,
+/// q = 0.80 here), so any other quantile (0.90 gives 4.5) made the engines disagree.
+#[test]
+fn trajectory_cutoff_agrees_for_non_integral_quantile_positions() {
+    let batch = create_test_batch();
+    for q in [0.50, 0.55, 0.75, 0.80, 0.90, 0.95] {
+        let tensor_rep = detect_trajectory_outliers(
+            &te(),
+            &batch,
+            q,
+            OutlierScale::Identity,
+            &ExposureSpec::default(),
+        )
+        .unwrap();
+        let ref_rep = detect_trajectory_outliers_reference(
+            &re(),
+            &batch,
+            q,
+            OutlierScale::Identity,
+            &ExposureSpec::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            tensor_rep.flagged_profiles, ref_rep.flagged_profiles,
+            "flags differ at q = {q}"
+        );
+        for (a, b) in tensor_rep
+            .mahalanobis_distance
+            .iter()
+            .zip(&ref_rep.mahalanobis_distance)
+        {
+            assert!((a - b).abs() < 1e-10, "distance differs at q = {q}");
+        }
+    }
+}
+
 #[test]
 fn metric_outliers_screen_differential() {
     use opnca_reference_engine::outliers::screen_metric_outliers_reference;

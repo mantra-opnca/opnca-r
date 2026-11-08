@@ -7,6 +7,14 @@
 use ndarray::{Array2, ArrayD};
 use serde::{Deserialize, Serialize};
 
+pub mod strata;
+pub use strata::{
+    CohortMeanStratumSummary, MetricStratumSummary, ObservationStratumSummary,
+    StratifiedCohortMeanReport, StratifiedMetricOutlierReport, StratifiedObservationReport,
+    StratifiedTrajectoryReport, StratumMap, StratumStatus, TrajectoryStratumSummary,
+    MIN_COHORT_SENSITIVITY_PROFILES, MIN_TRAJECTORY_PROFILES, POOLED_LABEL,
+};
+
 pub mod snapshot;
 pub use snapshot::{
     AnalysisTensorSnapshot, AxisDescriptor, SnapshotCoordinates, SnapshotMetadata,

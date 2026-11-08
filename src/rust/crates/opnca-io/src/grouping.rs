@@ -17,7 +17,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-use opnca_types::{MetricResult, QualityFlag, ResultStatus};
+use opnca_types::{MetricResult, QualityFlag, ResultStatus, StratumMap};
 use serde::ser::{SerializeMap, Serializer};
 use serde::Serialize;
 use thiserror::Error;
@@ -279,6 +279,71 @@ impl ProfileGroups {
         }
     }
 
+    /// The values of `profile` in the columns `cols` (indices into the declared columns).
+    /// Empty when there are no grouping columns. A missing value is its own tuple level.
+    fn tuple_of(
+        &self,
+        profile: &str,
+        cols: &[usize],
+    ) -> Result<Vec<Option<String>>, GroupingError> {
+        if self.is_empty() {
+            return Ok(Vec::new());
+        }
+        let v = self
+            .values_of(profile)
+            .ok_or_else(|| GroupingError::UnknownProfile(profile.to_string()))?;
+        Ok(cols.iter().map(|&c| v[c].clone()).collect())
+    }
+
+    /// The comparison strata of a batch for group-aware outlier screening (issue #72).
+    ///
+    /// `profile_ids` are the batch's profile ids in batch order. `by` selects a subset of
+    /// the declared grouping columns, in the requested order (`None`: every declared column;
+    /// an undeclared or repeated column is an error). Two profiles share a stratum exactly
+    /// when their value tuples are equal; a missing value is its own level, as in
+    /// [`summarize`], so a profile is never dropped and never silently pooled into another
+    /// group. Strata are numbered by first appearance in batch order. With no columns
+    /// selected the map is the pooled one-stratum map.
+    ///
+    /// Membership is validated once per profile: [`ProfileGroups::from_rows`] has already
+    /// required every value to be constant within its profile, and a batch profile with no
+    /// grouping record is an error.
+    pub fn stratum_map<S: AsRef<str>>(
+        &self,
+        profile_ids: &[S],
+        by: Option<&[String]>,
+    ) -> Result<StratumMap, GroupingError> {
+        let cols = resolve_by(self, by)?;
+        if cols.is_empty() {
+            return Ok(StratumMap::pooled(profile_ids.len()));
+        }
+        let columns: Vec<String> = cols.iter().map(|&c| self.columns[c].clone()).collect();
+
+        let mut rank: HashMap<Vec<Option<String>>, usize> = HashMap::new();
+        let mut keys: Vec<Vec<Option<String>>> = Vec::new();
+        let mut profile_stratum = Vec::with_capacity(profile_ids.len());
+        for id in profile_ids {
+            let tuple = self.tuple_of(id.as_ref(), &cols)?;
+            let s = *rank.entry(tuple.clone()).or_insert_with(|| {
+                keys.push(tuple);
+                keys.len() - 1
+            });
+            profile_stratum.push(s);
+        }
+        let labels = keys
+            .iter()
+            .map(|key| {
+                columns
+                    .iter()
+                    .zip(key)
+                    .map(|(c, v)| format!("{c}={}", v.as_deref().unwrap_or("(missing)")))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .collect();
+        StratumMap::new(columns, keys, labels, profile_stratum).map_err(GroupingError::Malformed)
+    }
+
     /// For each grouping column, the number of profiles whose value is missing.
     pub fn missing_counts(&self) -> Vec<(String, usize)> {
         self.columns
@@ -537,14 +602,7 @@ pub fn summarize(
     let mut cells: HashMap<(usize, usize), Vec<&SummaryInput>> = HashMap::new();
 
     for input in inputs {
-        let tuple: Vec<Option<String>> = if groups.is_empty() {
-            Vec::new()
-        } else {
-            let v = groups
-                .values_of(&input.profile_id)
-                .ok_or_else(|| GroupingError::UnknownProfile(input.profile_id.clone()))?;
-            cols.iter().map(|&c| v[c].clone()).collect()
-        };
+        let tuple = groups.tuple_of(&input.profile_id, &cols)?;
         let t = *tuple_rank.entry(tuple.clone()).or_insert_with(|| {
             tuples.push(tuple);
             tuples.len() - 1
@@ -759,6 +817,76 @@ mod tests {
             vec![s("A"), s("A"), s("B"), s("A"), s("A"), None],
         ];
         ProfileGroups::from_rows(&ids, &cols, &values).unwrap()
+    }
+
+    #[test]
+    fn stratum_map_numbers_strata_by_first_appearance_in_batch_order() {
+        // Batch order differs from first-seen order of the groups file on purpose.
+        let g = cohort_arm();
+        let batch = ["S4", "S1", "S3", "S2"];
+        let by = vec!["COHORT".to_string()];
+        let m = g.stratum_map(&batch, Some(&by)).unwrap();
+        assert!(!m.is_pooled());
+        assert_eq!(m.columns, vec!["COHORT".to_string()]);
+        // S4 and S3 are cohort 2 (first seen), S1 and S2 cohort 1.
+        assert_eq!(m.profile_stratum, vec![0, 1, 0, 1]);
+        assert_eq!(
+            m.labels,
+            vec!["COHORT=2".to_string(), "COHORT=1".to_string()]
+        );
+        assert_eq!(m.members(0), vec![0, 2]);
+    }
+
+    #[test]
+    fn stratum_map_composite_keys_and_missing_value_is_its_own_level() {
+        let g = cohort_arm();
+        let batch = ["S1", "S2", "S3", "S4"];
+        let m = g.stratum_map(&batch, None).unwrap();
+        // (1,A) (1,B) (2,A) (2,missing): four strata, none dropped or merged.
+        assert_eq!(m.n_strata(), 4);
+        assert_eq!(m.profile_stratum, vec![0, 1, 2, 3]);
+        assert_eq!(
+            m.labels,
+            vec![
+                "COHORT=1, ARM=A".to_string(),
+                "COHORT=1, ARM=B".to_string(),
+                "COHORT=2, ARM=A".to_string(),
+                "COHORT=2, ARM=(missing)".to_string(),
+            ]
+        );
+        assert_eq!(m.keys[3], vec![s("2"), None]);
+        // "1" and "1.0" were normalised to one value, so S1's rows agree and S1 is one stratum.
+        let by = vec!["ARM".to_string(), "COHORT".to_string()];
+        let reordered = g.stratum_map(&batch, Some(&by)).unwrap();
+        assert_eq!(reordered.labels[0], "ARM=A, COHORT=1");
+    }
+
+    #[test]
+    fn stratum_map_without_columns_is_pooled_and_rejects_bad_requests() {
+        let g = cohort_arm();
+        let batch = ["S1", "S2", "S3", "S4"];
+        let empty: Vec<String> = Vec::new();
+        assert!(g.stratum_map(&batch, Some(&empty)).unwrap().is_pooled());
+        assert!(ProfileGroups::none()
+            .stratum_map(&batch, None)
+            .unwrap()
+            .is_pooled());
+
+        let undeclared = vec!["DOSE".to_string()];
+        assert!(matches!(
+            g.stratum_map(&batch, Some(&undeclared)),
+            Err(GroupingError::UndeclaredColumn { .. })
+        ));
+        let twice = vec!["ARM".to_string(), "ARM".to_string()];
+        assert!(matches!(
+            g.stratum_map(&batch, Some(&twice)),
+            Err(GroupingError::DuplicateColumn(_))
+        ));
+        // A batch profile with no grouping record is an error, never an invented stratum.
+        assert!(matches!(
+            g.stratum_map(&["S1", "ghost"], None),
+            Err(GroupingError::UnknownProfile(p)) if p == "ghost"
+        ));
     }
 
     #[test]

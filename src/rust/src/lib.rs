@@ -1821,6 +1821,26 @@ fn rust_bioequivalence(
     )
 }
 
+/// R's `NA_real_` (a NaN with payload 1954), for a value that does not exist.
+const R_NA_REAL: f64 = f64::from_bits(0x7FF0_0000_0000_07A2);
+/// R's `NA_integer_`.
+const R_NA_INT: i32 = i32::MIN;
+
+/// One row of `screen_outliers(group_by = )`'s per-stratum status table.
+#[derive(Default)]
+struct StratumStatusRow {
+    tier: &'static str,
+    metric: String,
+    stratum: String,
+    n_profiles: usize,
+    status: String,
+    max_occasion_cohort: Option<usize>,
+    cutoff: Option<f64>,
+    clean_mean: Option<f64>,
+    clean_sd: Option<f64>,
+    cohort_mean: Option<f64>,
+}
+
 /// `screen_outliers()`'s Rust half: multi-tiered observation, trajectory, metric, LOTO, and
 /// design-independent cohort bias-sensitivity screening.
 /// @noRd
@@ -1860,6 +1880,8 @@ fn rust_screen_outliers(
     concentration_unit: &str,
     time_unit: &str,
     dose_unit: &str,
+    group_columns: Strings,
+    group_values: List,
 ) -> extendr_api::Result<List> {
     let units = parse_units(concentration_unit, time_unit, dose_unit)?;
     let exposure = parse_exposure_spec(
@@ -1887,6 +1909,38 @@ fn rust_screen_outliers(
     let tensor_engine = TensorEngine::new(NdarrayBackend);
     let reference_engine = ReferenceEngine::new(ReferenceTerminalMode::RollingSufficientStatistics);
 
+    // Comparison strata (opnca#72). `None` is the pooled screen, which runs the unchanged
+    // pooled operators. Membership is validated once per profile by the shared grouping code
+    // (constant within a profile; a missing value is its own stratum).
+    let group_columns = strings_vec(&group_columns);
+    let mut group_notes: Vec<String> = Vec::new();
+    let strata: Option<opnca_types::StratumMap> = if group_columns.is_empty() {
+        None
+    } else {
+        let values = list_of_strings(&group_values, "grouping columns")?;
+        let groups = opnca_io::grouping::ProfileGroups::from_rows(
+            &strings_vec(&ids),
+            &group_columns,
+            &values,
+        )
+        .map_err(|e| Error::from(e.to_string()))?;
+        group_notes = groups.missing_notes();
+        let pids: Vec<&str> = batch
+            .metadata
+            .profile_ids
+            .iter()
+            .map(|p| p.0.as_str())
+            .collect();
+        Some(
+            groups
+                .stratum_map(&pids, Some(&group_columns))
+                .map_err(|e| Error::from(e.to_string()))?,
+        )
+    };
+    let strata_sizes: Vec<usize> = strata.as_ref().map(|sm| sm.sizes()).unwrap_or_default();
+    // One row per (tier, metric, stratum): the per-stratum status table.
+    let mut status_rows: Vec<StratumStatusRow> = Vec::new();
+
     let outlier_scale = match scale {
         "log" => opnca_types::OutlierScale::Log,
         _ => opnca_types::OutlierScale::Identity,
@@ -1907,13 +1961,57 @@ fn rust_screen_outliers(
     // for, or be blocked by, the others - e.g. trajectory screening's own
     // minimum-profile-count requirement below).
     let obs_list = if run_observation {
-        let obs_rep = match engine {
-            "reference" => opnca_reference_engine::outliers::screen_observation_outliers_reference(
-                &batch,
-                &rules,
-                outlier_scale,
-            ),
-            _ => opnca_tensor_engine::outliers::screen_observation_outliers(
+        let obs_rep = match (&strata, engine) {
+            (Some(sm), "reference") => {
+                let r = opnca_reference_engine::outliers_stratified::screen_observation_outliers_stratified_reference(
+                    &batch,
+                    &rules,
+                    outlier_scale,
+                    sm,
+                )
+                .map_err(Error::from)?;
+                for st in &r.strata {
+                    status_rows.push(StratumStatusRow {
+                        tier: "observation",
+                        metric: String::new(),
+                        stratum: sm.labels[st.stratum].clone(),
+                        n_profiles: st.n_profiles,
+                        status: "computed".to_string(),
+                        max_occasion_cohort: Some(st.max_occasion_cohort),
+                        ..Default::default()
+                    });
+                }
+                r.report
+            }
+            (Some(sm), _) => {
+                let r = opnca_tensor_engine::outliers_stratified::screen_observation_outliers_stratified(
+                    &batch,
+                    &rules,
+                    outlier_scale,
+                    sm,
+                )
+                .map_err(Error::from)?;
+                for st in &r.strata {
+                    status_rows.push(StratumStatusRow {
+                        tier: "observation",
+                        metric: String::new(),
+                        stratum: sm.labels[st.stratum].clone(),
+                        n_profiles: st.n_profiles,
+                        status: "computed".to_string(),
+                        max_occasion_cohort: Some(st.max_occasion_cohort),
+                        ..Default::default()
+                    });
+                }
+                r.report
+            }
+            (None, "reference") => {
+                opnca_reference_engine::outliers::screen_observation_outliers_reference(
+                    &batch,
+                    &rules,
+                    outlier_scale,
+                )
+            }
+            (None, _) => opnca_tensor_engine::outliers::screen_observation_outliers(
                 &batch,
                 &rules,
                 outlier_scale,
@@ -1921,6 +2019,8 @@ fn rust_screen_outliers(
             .map_err(|e| Error::from(e.to_string()))?,
         };
 
+        let mut trg_stratum: Vec<String> = Vec::new();
+        let mut trg_stratum_n: Vec<i32> = Vec::new();
         let mut trg_pid = Vec::new();
         let mut trg_time = Vec::new();
         let mut trg_conc = Vec::new();
@@ -1929,6 +2029,11 @@ fn rust_screen_outliers(
         let mut trg_thresh = Vec::new();
 
         for trg in &obs_rep.triggers {
+            if let Some(sm) = &strata {
+                let st = sm.profile_stratum[trg.profile_index];
+                trg_stratum.push(sm.labels[st].clone());
+                trg_stratum_n.push(strata_sizes[st] as i32);
+            }
             trg_pid.push(trg.profile_id.0.clone());
             trg_time.push(trg.actual_time);
             trg_conc.push(trg.concentration);
@@ -1937,40 +2042,72 @@ fn rust_screen_outliers(
             trg_thresh.push(trg.threshold);
         }
 
-        List::from_names_and_values(
-            [
-                "profile_id",
-                "actual_time",
-                "concentration",
-                "rule",
-                "test_statistic",
-                "threshold",
-            ],
-            [
-                Robj::from(trg_pid),
-                Robj::from(trg_time),
-                Robj::from(trg_conc),
-                Robj::from(trg_rule),
-                Robj::from(trg_stat),
-                Robj::from(trg_thresh),
-            ],
-        )?
+        let mut names = vec![
+            "profile_id",
+            "actual_time",
+            "concentration",
+            "rule",
+            "test_statistic",
+            "threshold",
+        ];
+        let mut cols = vec![
+            Robj::from(trg_pid),
+            Robj::from(trg_time),
+            Robj::from(trg_conc),
+            Robj::from(trg_rule),
+            Robj::from(trg_stat),
+            Robj::from(trg_thresh),
+        ];
+        if strata.is_some() {
+            names.extend(["stratum", "stratum_n_profiles"]);
+            cols.extend([Robj::from(trg_stratum), Robj::from(trg_stratum_n)]);
+        }
+        List::from_names_and_values(names, cols)?
     } else {
         List::new(0)
     };
 
     // 2. Trajectory outliers - skippable via run_trajectory.
     let traj_list = if run_trajectory {
-        let traj_rep = match engine {
-            "reference" => opnca_reference_engine::outliers::detect_trajectory_outliers_reference(
-                &reference_engine,
-                &batch,
-                trajectory_quantile,
-                outlier_scale,
-                &exposure,
-            )
-            .map_err(|e| Error::from(e.to_string()))?,
-            _ => opnca_tensor_engine::outliers::detect_trajectory_outliers(
+        let mut traj_strata = None;
+        let traj_rep = match (&strata, engine) {
+            (Some(sm), "reference") => {
+                let r = opnca_reference_engine::outliers_stratified::detect_trajectory_outliers_stratified_reference(
+                    &reference_engine,
+                    &batch,
+                    trajectory_quantile,
+                    outlier_scale,
+                    &exposure,
+                    sm,
+                )
+                .map_err(Error::from)?;
+                traj_strata = Some(r.strata);
+                r.report
+            }
+            (Some(sm), _) => {
+                let r = opnca_tensor_engine::outliers_stratified::detect_trajectory_outliers_stratified(
+                    &tensor_engine,
+                    &batch,
+                    trajectory_quantile,
+                    outlier_scale,
+                    &exposure,
+                    sm,
+                )
+                .map_err(Error::from)?;
+                traj_strata = Some(r.strata);
+                r.report
+            }
+            (None, "reference") => {
+                opnca_reference_engine::outliers::detect_trajectory_outliers_reference(
+                    &reference_engine,
+                    &batch,
+                    trajectory_quantile,
+                    outlier_scale,
+                    &exposure,
+                )
+                .map_err(|e| Error::from(e.to_string()))?
+            }
+            (None, _) => opnca_tensor_engine::outliers::detect_trajectory_outliers(
                 &tensor_engine,
                 &batch,
                 trajectory_quantile,
@@ -1979,6 +2116,28 @@ fn rust_screen_outliers(
             )
             .map_err(|e| Error::from(e.to_string()))?,
         };
+        let mut traj_stratum: Vec<String> = Vec::new();
+        let mut traj_stratum_n: Vec<i32> = Vec::new();
+        let mut traj_stratum_status: Vec<String> = Vec::new();
+        if let (Some(sm), Some(ts)) = (&strata, &traj_strata) {
+            for st in ts {
+                status_rows.push(StratumStatusRow {
+                    tier: "trajectory",
+                    metric: String::new(),
+                    stratum: sm.labels[st.stratum].clone(),
+                    n_profiles: st.n_profiles,
+                    status: st.status.name().to_string(),
+                    cutoff: st.cutoff,
+                    ..Default::default()
+                });
+            }
+            for p in 0..batch.metadata.profile_ids.len() {
+                let s = sm.profile_stratum[p];
+                traj_stratum.push(sm.labels[s].clone());
+                traj_stratum_n.push(strata_sizes[s] as i32);
+                traj_stratum_status.push(ts[s].status.name().to_string());
+            }
+        }
 
         let mut traj_pid = Vec::new();
         let mut traj_dist = Vec::new();
@@ -1992,20 +2151,27 @@ fn rust_screen_outliers(
             traj_loto.push(traj_rep.max_loto_auc_swing.get(i).copied().unwrap_or(0.0));
         }
 
-        List::from_names_and_values(
-            [
-                "profile_id",
-                "mahalanobis_distance",
-                "flagged_trajectory",
-                "max_loto_auc_swing",
-            ],
-            [
-                Robj::from(traj_pid),
-                Robj::from(traj_dist),
-                Robj::from(traj_flag),
-                Robj::from(traj_loto),
-            ],
-        )?
+        let mut names = vec![
+            "profile_id",
+            "mahalanobis_distance",
+            "flagged_trajectory",
+            "max_loto_auc_swing",
+        ];
+        let mut cols = vec![
+            Robj::from(traj_pid),
+            Robj::from(traj_dist),
+            Robj::from(traj_flag),
+            Robj::from(traj_loto),
+        ];
+        if strata.is_some() {
+            names.extend(["stratum", "stratum_n_profiles", "stratum_status"]);
+            cols.extend([
+                Robj::from(traj_stratum),
+                Robj::from(traj_stratum_n),
+                Robj::from(traj_stratum_status),
+            ]);
+        }
+        List::from_names_and_values(names, cols)?
     } else {
         List::new(0)
     };
@@ -2026,6 +2192,8 @@ fn rust_screen_outliers(
         )));
     }
     let metric_list = if run_metric {
+        let mut m_stratum: Vec<String> = Vec::new();
+        let mut m_stratum_n: Vec<i32> = Vec::new();
         let mut m_metric = Vec::new();
         let mut m_pid = Vec::new();
         let mut m_val = Vec::new();
@@ -2039,26 +2207,72 @@ fn rust_screen_outliers(
                 _ => tensor_engine.profile_metric_values(&batch, m, &exposure),
             }
             .map_err(Error::from)?;
-            let rep = match engine {
-                "reference" => opnca_reference_engine::outliers::screen_metric_outliers_reference(
-                    &vals,
-                    &batch.metadata.profile_ids,
-                    m,
-                    &rules,
-                    outlier_scale,
-                )
-                .map_err(|e| Error::from(e.to_string()))?,
-                _ => opnca_tensor_engine::outliers::screen_metric_outliers(
-                    &vals,
-                    &batch.metadata.profile_ids,
-                    m,
-                    &rules,
-                    outlier_scale,
-                )
-                .map_err(|e| Error::from(e.to_string()))?,
+            let triggers = match (&strata, engine) {
+                (Some(sm), eng) => {
+                    let r = if eng == "reference" {
+                        opnca_reference_engine::outliers_stratified::screen_metric_outliers_stratified_reference(
+                            &vals,
+                            &batch.metadata.profile_ids,
+                            m,
+                            &rules,
+                            outlier_scale,
+                            sm,
+                        )
+                    } else {
+                        opnca_tensor_engine::outliers_stratified::screen_metric_outliers_stratified(
+                            &vals,
+                            &batch.metadata.profile_ids,
+                            m,
+                            &rules,
+                            outlier_scale,
+                            sm,
+                        )
+                    }
+                    .map_err(Error::from)?;
+                    for st in &r.strata {
+                        status_rows.push(StratumStatusRow {
+                            tier: "metric",
+                            metric: metric_id::token(m).to_string(),
+                            stratum: sm.labels[st.stratum].clone(),
+                            n_profiles: st.n_profiles,
+                            status: "computed".to_string(),
+                            clean_mean: st.clean_mean.is_finite().then_some(st.clean_mean),
+                            clean_sd: st.clean_sd.is_finite().then_some(st.clean_sd),
+                            ..Default::default()
+                        });
+                    }
+                    r.triggers
+                }
+                (None, "reference") => {
+                    opnca_reference_engine::outliers::screen_metric_outliers_reference(
+                        &vals,
+                        &batch.metadata.profile_ids,
+                        m,
+                        &rules,
+                        outlier_scale,
+                    )
+                    .map_err(|e| Error::from(e.to_string()))?
+                    .triggers
+                }
+                (None, _) => {
+                    opnca_tensor_engine::outliers::screen_metric_outliers(
+                        &vals,
+                        &batch.metadata.profile_ids,
+                        m,
+                        &rules,
+                        outlier_scale,
+                    )
+                    .map_err(|e| Error::from(e.to_string()))?
+                    .triggers
+                }
             };
-            let m_str = metric_id::token(rep.metric).to_string();
-            for trg in rep.triggers {
+            let m_str = metric_id::token(m).to_string();
+            for trg in triggers {
+                if let Some(sm) = &strata {
+                    let st = sm.profile_stratum[trg.profile_index];
+                    m_stratum.push(sm.labels[st].clone());
+                    m_stratum_n.push(strata_sizes[st] as i32);
+                }
                 m_metric.push(m_str.clone());
                 m_pid.push(trg.profile_id.0);
                 m_val.push(trg.value);
@@ -2068,24 +2282,27 @@ fn rust_screen_outliers(
             }
         }
 
-        List::from_names_and_values(
-            [
-                "metric",
-                "profile_id",
-                "value",
-                "rule",
-                "test_statistic",
-                "threshold",
-            ],
-            [
-                Robj::from(m_metric),
-                Robj::from(m_pid),
-                Robj::from(m_val),
-                Robj::from(m_rule),
-                Robj::from(m_stat),
-                Robj::from(m_thresh),
-            ],
-        )?
+        let mut names = vec![
+            "metric",
+            "profile_id",
+            "value",
+            "rule",
+            "test_statistic",
+            "threshold",
+        ];
+        let mut cols = vec![
+            Robj::from(m_metric),
+            Robj::from(m_pid),
+            Robj::from(m_val),
+            Robj::from(m_rule),
+            Robj::from(m_stat),
+            Robj::from(m_thresh),
+        ];
+        if strata.is_some() {
+            names.extend(["stratum", "stratum_n_profiles"]);
+            cols.extend([Robj::from(m_stratum), Robj::from(m_stratum_n)]);
+        }
+        List::from_names_and_values(names, cols)?
     } else {
         List::new(0)
     };
@@ -2161,7 +2378,12 @@ fn rust_screen_outliers(
         };
 
     // 5. Design-independent cohort bias sensitivity (Tier 6; requires >= 2 profiles)
-    let bias_list = if bias_sensitivity && batch.metadata.profile_ids.len() >= 2 {
+    let bias_list = if bias_sensitivity
+        && (strata.is_some() || batch.metadata.profile_ids.len() >= 2)
+    {
+        let mut b_stratum: Vec<String> = Vec::new();
+        let mut b_stratum_n: Vec<i32> = Vec::new();
+        let mut b_stratum_status: Vec<String> = Vec::new();
         let mut b_metric = Vec::new();
         let mut b_mean_kind = Vec::new();
         let mut b_cohort_mean = Vec::new();
@@ -2172,6 +2394,77 @@ fn rust_screen_outliers(
         let mut b_leverage = Vec::new();
 
         for &m in parsed_metrics.iter().filter(|m| **m != MetricId::Clast) {
+            if let Some(sm) = &strata {
+                let rep = if engine == "reference" {
+                    opnca_reference_engine::outliers_stratified::compute_cohort_mean_sensitivity_stratified_reference(
+                        &reference_engine,
+                        &batch,
+                        m,
+                        &exposure,
+                        sm,
+                    )
+                } else {
+                    opnca_tensor_engine::outliers_stratified::compute_cohort_mean_sensitivity_stratified(
+                        &tensor_engine,
+                        &batch,
+                        m,
+                        &exposure,
+                        sm,
+                    )
+                }
+                .map_err(Error::from)?;
+                let m_str = metric_id::token(m).to_string();
+                let mean_kind_str = match rep.mean_kind {
+                    opnca_types::MeanKind::Geometric => "geometric",
+                    opnca_types::MeanKind::Arithmetic => "arithmetic",
+                };
+                for st in &rep.strata {
+                    let label = sm.labels[st.stratum].clone();
+                    status_rows.push(StratumStatusRow {
+                        tier: "bias_sensitivity",
+                        metric: m_str.clone(),
+                        stratum: label.clone(),
+                        n_profiles: st.n_profiles,
+                        status: st.status.name().to_string(),
+                        cohort_mean: st.cohort_mean,
+                        ..Default::default()
+                    });
+                    let mean = st.cohort_mean.unwrap_or(R_NA_REAL);
+                    let samples: Vec<_> = rep
+                        .top_influential_samples
+                        .iter()
+                        .filter(|e| sm.profile_stratum[e.profile_index] == st.stratum)
+                        .collect();
+                    let mut push_common = |pid: String, t: f64, c: f64, d: f64, lev: f64| {
+                        b_metric.push(m_str.clone());
+                        b_mean_kind.push(mean_kind_str.to_string());
+                        b_cohort_mean.push(mean);
+                        b_pid.push(pid);
+                        b_time.push(t);
+                        b_conc.push(c);
+                        b_deriv.push(d);
+                        b_leverage.push(lev);
+                        b_stratum.push(label.clone());
+                        b_stratum_n.push(st.n_profiles as i32);
+                        b_stratum_status.push(st.status.name().to_string());
+                    };
+                    if samples.is_empty() {
+                        // A skipped stratum, or a metric with no nonzero-derivative points
+                        // (Tmax): one placeholder row keeps the stratum's status and mean.
+                        push_common(String::new(), f64::NAN, f64::NAN, f64::NAN, f64::NAN);
+                    }
+                    for e in samples {
+                        push_common(
+                            e.profile_id.0.clone(),
+                            e.actual_time,
+                            e.concentration,
+                            e.d_gmr_d_conc,
+                            e.leverage_score,
+                        );
+                    }
+                }
+                continue;
+            }
             let rep = match engine {
                 "reference" => {
                     opnca_reference_engine::outliers::compute_cohort_mean_sensitivity_reference(
@@ -2221,30 +2514,131 @@ fn rust_screen_outliers(
             }
         }
 
-        List::from_names_and_values(
-            [
-                "metric",
-                "mean_kind",
-                "cohort_mean",
-                "profile_id",
-                "actual_time",
-                "concentration",
-                "d_mean_d_conc",
-                "leverage_score",
-            ],
-            [
-                Robj::from(b_metric),
-                Robj::from(b_mean_kind),
-                Robj::from(b_cohort_mean),
-                Robj::from(b_pid),
-                Robj::from(b_time),
-                Robj::from(b_conc),
-                Robj::from(b_deriv),
-                Robj::from(b_leverage),
-            ],
-        )?
+        let mut names = vec![
+            "metric",
+            "mean_kind",
+            "cohort_mean",
+            "profile_id",
+            "actual_time",
+            "concentration",
+            "d_mean_d_conc",
+            "leverage_score",
+        ];
+        let mut cols = vec![
+            Robj::from(b_metric),
+            Robj::from(b_mean_kind),
+            Robj::from(b_cohort_mean),
+            Robj::from(b_pid),
+            Robj::from(b_time),
+            Robj::from(b_conc),
+            Robj::from(b_deriv),
+            Robj::from(b_leverage),
+        ];
+        if strata.is_some() {
+            names.extend(["stratum", "stratum_n_profiles", "stratum_status"]);
+            cols.extend([
+                Robj::from(b_stratum),
+                Robj::from(b_stratum_n),
+                Robj::from(b_stratum_status),
+            ]);
+        }
+        List::from_names_and_values(names, cols)?
     } else {
         List::new(0)
+    };
+
+    // The comparison strata and the per-(tier, metric, stratum) status table (empty when
+    // pooled).
+    let (strata_list, strata_status_list) = match &strata {
+        None => (List::new(0), List::new(0)),
+        Some(sm) => {
+            let labels: Vec<String> = sm.labels.clone();
+            let sizes: Vec<i32> = strata_sizes.iter().map(|&n| n as i32).collect();
+            let opt_f = |v: Option<f64>| v.unwrap_or(R_NA_REAL);
+            let opt_i = |v: Option<usize>| v.map(|x| x as i32).unwrap_or(R_NA_INT);
+            (
+                List::from_names_and_values(
+                    ["stratum", "n_profiles"],
+                    [Robj::from(labels), Robj::from(sizes)],
+                )?,
+                List::from_names_and_values(
+                    [
+                        "tier",
+                        "metric",
+                        "stratum",
+                        "n_profiles",
+                        "status",
+                        "max_occasion_cohort",
+                        "cutoff",
+                        "clean_mean",
+                        "clean_sd",
+                        "cohort_mean",
+                    ],
+                    [
+                        Robj::from(
+                            status_rows
+                                .iter()
+                                .map(|r| r.tier.to_string())
+                                .collect::<Vec<_>>(),
+                        ),
+                        Robj::from(
+                            status_rows
+                                .iter()
+                                .map(|r| r.metric.clone())
+                                .collect::<Vec<_>>(),
+                        ),
+                        Robj::from(
+                            status_rows
+                                .iter()
+                                .map(|r| r.stratum.clone())
+                                .collect::<Vec<_>>(),
+                        ),
+                        Robj::from(
+                            status_rows
+                                .iter()
+                                .map(|r| r.n_profiles as i32)
+                                .collect::<Vec<_>>(),
+                        ),
+                        Robj::from(
+                            status_rows
+                                .iter()
+                                .map(|r| r.status.clone())
+                                .collect::<Vec<_>>(),
+                        ),
+                        Robj::from(
+                            status_rows
+                                .iter()
+                                .map(|r| opt_i(r.max_occasion_cohort))
+                                .collect::<Vec<_>>(),
+                        ),
+                        Robj::from(
+                            status_rows
+                                .iter()
+                                .map(|r| opt_f(r.cutoff))
+                                .collect::<Vec<_>>(),
+                        ),
+                        Robj::from(
+                            status_rows
+                                .iter()
+                                .map(|r| opt_f(r.clean_mean))
+                                .collect::<Vec<_>>(),
+                        ),
+                        Robj::from(
+                            status_rows
+                                .iter()
+                                .map(|r| opt_f(r.clean_sd))
+                                .collect::<Vec<_>>(),
+                        ),
+                        Robj::from(
+                            status_rows
+                                .iter()
+                                .map(|r| opt_f(r.cohort_mean))
+                                .collect::<Vec<_>>(),
+                        ),
+                    ],
+                )?,
+            )
+        }
     };
 
     List::from_names_and_values(
@@ -2254,6 +2648,9 @@ fn rust_screen_outliers(
             "metric_outliers",
             "sensitivity_leverage",
             "bias_sensitivity",
+            "strata",
+            "strata_status",
+            "notes",
         ],
         [
             Robj::from(obs_list),
@@ -2261,6 +2658,9 @@ fn rust_screen_outliers(
             Robj::from(metric_list),
             Robj::from(sensitivity_list),
             Robj::from(bias_list),
+            Robj::from(strata_list),
+            Robj::from(strata_status_list),
+            Robj::from(group_notes),
         ],
     )
 }

@@ -1067,6 +1067,23 @@ print.opnca_be <- function(x, ...) {
 #' @param excluded_col Optional analytical-exclusion logical column name. Excluded
 #'   observations are left out of the screening statistics and of the exposures derived
 #'   from the remaining points (an interior exclusion is bridged, as in [opnca()]).
+#' @param group_by Compare within groups (default `NULL`: every profile is compared with
+#'   every other, as before). A character vector of columns of `data` (for example
+#'   `"DOSE"`, or `c("COHORT", "ARM")` for the cohort-by-arm cells; names relabel a
+#'   column, as in [opnca()]). The cohort-relative checks (Tier 1 point fences, Tier 2
+#'   trajectory shape, Tier 3 parameter fences and the cohort bias sensitivity) are then
+#'   fitted separately within each group, using the same actual sampling times and
+#'   observation masks. Each value must be constant within a profile (an error names the
+#'   profile otherwise); `NA` is its own group; the profile identity in every result is
+#'   unchanged. A group with fewer than 3 profiles is reported as not screened for
+#'   trajectory shape (2 for the cohort bias), never pooled into another group. The
+#'   within-profile `max_curvature` rule and the leave-one-timepoint-out sensitivity are
+#'   not changed by grouping, and `max_curvature` is a raw-scale threshold that is
+#'   dose/scale sensitive: prefer `scale = "log"` for dose-ranging data or set it to
+#'   `NULL`. With `group_by`, the rows of the tier tables gain `stratum` and
+#'   `stratum_n_profiles` (and `stratum_status` for the trajectory and bias tables), and
+#'   the result has `strata` (each group and its profile count) and `strata_status` (one
+#'   row per tier, metric and group: whether it was fitted, with its cutoff or mean).
 #' @param integration AUC integration rule for every AUC-based quantity (the screened
 #'   `auclast` values, LOTO swings and impacts, and derivatives), shared with [opnca()]:
 #'   `"linear-up-log-down"` (default), `"linear"`, or `"log-down"`. Releases before
@@ -1119,6 +1136,7 @@ screen_outliers <- function(data,
                             blq_col = NULL,
                             missing_col = NULL,
                             excluded_col = NULL,
+                            group_by = NULL,
                             integration = c("linear-up-log-down", "linear", "log-down"),
                             iv_bolus_c0 = c("back-extrapolate", "none"),
                             blq_predose = "zero",
@@ -1147,6 +1165,7 @@ screen_outliers <- function(data,
   }
 
   .opnca_check_route(data, route, id, time)
+  spec <- .opnca_group_spec(group_by, data)
   raw_res <- rust_screen_outliers(
     ids = as.character(data[[id]]),
     actual_time = as.double(data[[time]]),
@@ -1180,23 +1199,33 @@ screen_outliers <- function(data,
     engine = engine,
     concentration_unit = units$concentration,
     time_unit = units$time,
-    dose_unit = units$dose
+    dose_unit = units$dose,
+    group_columns = if (is.null(spec)) character(0) else spec$labels,
+    group_values = if (is.null(spec)) list() else lapply(spec$columns, function(col) .opnca_group_text(data[[col]]))
   )
 
-  structure(
-    list(
-      observation_outliers = as.data.frame(raw_res$observation_outliers, stringsAsFactors = FALSE),
-      trajectory_outliers = as.data.frame(raw_res$trajectory_outliers, stringsAsFactors = FALSE),
-      metric_outliers = as.data.frame(raw_res$metric_outliers, stringsAsFactors = FALSE),
-      sensitivity_leverage = if (length(raw_res$sensitivity_leverage) > 0) as.data.frame(raw_res$sensitivity_leverage, stringsAsFactors = FALSE) else NULL,
-      bias_sensitivity = if (length(raw_res$bias_sensitivity) > 0) as.data.frame(raw_res$bias_sensitivity, stringsAsFactors = FALSE) else NULL,
-      call_args = list(
-        engine = engine, scale = scale, trajectory_quantile = trajectory_quantile, metrics = metrics,
-        integration = integration, missingness = missingness, units = units
-      )
-    ),
-    class = "opnca_outliers"
+  for (note in raw_res$notes) {
+    message(note)
+  }
+  out <- list(
+    observation_outliers = as.data.frame(raw_res$observation_outliers, stringsAsFactors = FALSE),
+    trajectory_outliers = as.data.frame(raw_res$trajectory_outliers, stringsAsFactors = FALSE),
+    metric_outliers = as.data.frame(raw_res$metric_outliers, stringsAsFactors = FALSE),
+    sensitivity_leverage = if (length(raw_res$sensitivity_leverage) > 0) as.data.frame(raw_res$sensitivity_leverage, stringsAsFactors = FALSE) else NULL,
+    bias_sensitivity = if (length(raw_res$bias_sensitivity) > 0) as.data.frame(raw_res$bias_sensitivity, stringsAsFactors = FALSE) else NULL
   )
+  call_args <- list(
+    engine = engine, scale = scale, trajectory_quantile = trajectory_quantile, metrics = metrics,
+    integration = integration, missingness = missingness, units = units
+  )
+  if (!is.null(spec)) {
+    # Grouped runs only, so an ungrouped result keeps exactly its previous structure.
+    out$strata <- as.data.frame(raw_res$strata, stringsAsFactors = FALSE)
+    out$strata_status <- as.data.frame(raw_res$strata_status, stringsAsFactors = FALSE)
+    call_args$group_by <- spec$labels
+  }
+  out$call_args <- call_args
+  structure(out, class = "opnca_outliers")
 }
 
 #' @rdname screen_outliers
@@ -1224,6 +1253,26 @@ print.opnca_outliers <- function(x, ...) {
     "<opnca_outliers> engine=%s | Observation Triggers=%d | Trajectory Outliers=%d | Metric Outliers=%d\n",
     x$call_args$engine, n_obs_trg, n_traj_flg, n_metric_flg
   ))
+  if (!is.null(x$strata)) {
+    # "Observation Triggers" counts rule hits (one row per rule per point); say how many
+    # distinct points that is, and which groups the comparison was made within.
+    n_points <- if (n_obs_trg > 0) {
+      nrow(unique(x$observation_outliers[c("profile_id", "actual_time")]))
+    } else {
+      0L
+    }
+    cat(sprintf(
+      "Compared within %s: %s | distinct flagged points=%d (from %d rule triggers)\n",
+      paste(x$call_args$group_by, collapse = " x "),
+      paste(sprintf("%s (n=%d)", x$strata$stratum, x$strata$n_profiles), collapse = ", "),
+      n_points, n_obs_trg
+    ))
+    skipped <- x$strata_status[x$strata_status$status != "computed", , drop = FALSE]
+    if (nrow(skipped) > 0) {
+      cat("Not screened (never pooled into another group):\n")
+      print(unique(skipped[c("tier", "metric", "stratum", "n_profiles", "status")]), row.names = FALSE)
+    }
+  }
   if (n_obs_trg > 0) {
     cat("\nObservation-Level Triggers:\n")
     print(x$observation_outliers)

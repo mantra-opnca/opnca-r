@@ -23,6 +23,7 @@ pub mod dose;
 pub mod exposure;
 pub mod leading;
 pub mod outliers;
+pub mod outliers_stratified;
 pub mod snapshot;
 pub mod sparse;
 pub mod terminal;
@@ -44,6 +45,10 @@ pub use dose::{
 };
 pub use exposure::ExposureMetricsBatch;
 pub use outliers::{detect_trajectory_outliers, screen_observation_outliers};
+pub use outliers_stratified::{
+    compute_cohort_mean_sensitivity_stratified, detect_trajectory_outliers_stratified,
+    screen_metric_outliers_stratified, screen_observation_outliers_stratified,
+};
 pub use sparse::SparseAucBatch;
 pub use terminal::TerminalMetricsBatch;
 
