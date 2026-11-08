@@ -1,4 +1,4 @@
-# opnca (development version)
+# opnca 0.3.0
 
 ## Bioequivalence view in the app (#33)
 
