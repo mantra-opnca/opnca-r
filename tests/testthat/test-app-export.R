@@ -62,6 +62,10 @@ test_that("a save writes the documented file set, every hash checks out, and the
     "results/opnca-parameters-wide.csv", "results/opnca-parameters-long.csv", "results/opnca-summary.csv",
     "results/figures/profiles-linear.png", "results/figures/profiles-log.svg", "input/analysis.csv"
   )
+  # a formatted flextable beside each CSV table when flextable is installed (opnca-r#54)
+  if (requireNamespace("flextable", quietly = TRUE)) {
+    expected <- c(expected, paste0("results/tables/", c("opnca-parameters-wide", "opnca-parameters-long", "opnca-summary"), ".rds"))
+  }
   expect_setequal(list.files(s$run, recursive = TRUE), expected)
   expect_length(list.files(s$run, pattern = "^\\.staging-", all.files = TRUE), 0L)
 

@@ -246,37 +246,21 @@
   )
 }
 
-.opnca_app_render_script <- function(held, source, data, saved_at, selected = NULL, mapped_column = NULL, mean = NULL) {
+# `collected` is .opnca_app_export_collect(): the registered views' preambles and the
+# replay lines of every table, so the script is built from the registry, not a fixed list.
+.opnca_app_render_script <- function(held, source, data, saved_at, collected, mapped_column = NULL) {
   exclusion <- .opnca_app_render_exclusion_code(data, held$config, mapped_column)
   group_by <- held$plan$union %||% .opnca_app_group_by(held$config[["group_by"]])
-  views <- .opnca_app_export_views(held$plan)
-  tables_fn <- paste(deparse(.opnca_app_export_tables), collapse = "\n")
-  view_lines <- if (length(views)) {
-    c(
-      "# The grouping views declared for this run. Each is summary(fit, by = <columns>) on the",
-      "# one fit above; changing the view never recalculates the parameters.",
-      "views <- list(",
-      paste0(
-        "  list(label = ", vapply(views, function(v) .opnca_app_r_string(v$label), ""),
-        ", slug = ", vapply(views, function(v) .opnca_app_r_string(v$slug), ""),
-        ", columns = ", vapply(views, function(v) if (length(v$columns)) .opnca_app_r_strings(v$columns) else "character()", ""),
-        ")", c(rep(",", length(views) - 1L), "")
-      ),
-      ")"
-    )
-  }
-  views_arg <- if (length(views)) {
-    paste0(", views = views, selected = ", .opnca_app_r_string(.opnca_app_selected_slug(held$plan, selected)))
-  } else {
-    ""
-  }
-  summary_lines <- if (length(views)) {
-    c(
-      "for (slug in names(tables$summaries)) {",
-      "  write.csv(tables$summaries[[slug]], file.path(\"replay\", paste0(\"opnca-summary-by-\", slug, \".csv\")), row.names = FALSE, na = \"\")",
-      "}"
-    )
-  }
+  sections <- unlist(lapply(collected$views, function(v) {
+    replay <- unlist(lapply(v$tables, function(t) {
+      if (!is.null(t$replay$lines)) {
+        t$replay$lines
+      } else {
+        paste0("# ", t$path, " is not reproduced by this script: ", t$replay$reason)
+      }
+    }), use.names = FALSE)
+    c("", v$preamble, replay)
+  }), use.names = FALSE)
   c(
     "# opnca analysis script, saved by the app's \"Save to run folder\"",
     paste0("# opnca ", as.character(utils::packageVersion("opnca")), ", saved ", saved_at),
@@ -291,18 +275,8 @@
     .opnca_app_render_call_effective(.opnca_app_effective_settings(held$fit), "df", has_exclusions = length(exclusion) > 0L,
       group_by = if (!is.null(held$plan)) group_by),
     "",
-    if (length(view_lines)) c(view_lines, ""),
-    "# The tables, built exactly as the app saved them in results/. They are",
-    "# written to replay/ so a replay never overwrites the saved run.",
-    paste0("export_tables <- ", tables_fn),
-    paste0("tables <- export_tables(fit, metrics = ", .opnca_app_r_strings(held$metrics), ", group_by = ",
-           if (length(group_by)) .opnca_app_r_strings(group_by) else "character()", views_arg, ")"),
     "dir.create(\"replay\", showWarnings = FALSE)",
-    "write.csv(tables$wide, file.path(\"replay\", \"opnca-parameters-wide.csv\"), row.names = FALSE, na = \"\")",
-    "write.csv(tables$long, file.path(\"replay\", \"opnca-parameters-long.csv\"), row.names = FALSE, na = \"\")",
-    "write.csv(tables$summary, file.path(\"replay\", \"opnca-summary.csv\"), row.names = FALSE, na = \"\")",
-    summary_lines,
-    .opnca_app_render_mean_lines(mean)
+    sections
   )
 }
 
@@ -431,7 +405,8 @@
 
 # ---- Record and artifact index ---------------------------------------------
 
-.opnca_app_export_record <- function(held, dataset_env, config, saved_at, figures, input_sha256, selected = NULL, mean = NULL) {
+# `blocks` are the named lists the registered views add (mean_profiles, dose_proportionality, ...).
+.opnca_app_export_record <- function(held, dataset_env, config, saved_at, figures, input_sha256, selected = NULL, blocks = NULL) {
   data <- dataset_env$data
   source <- dataset_env$source
   body <- held$config
@@ -509,8 +484,8 @@
     script = "analysis.R",
     figures = I(vapply(figures, function(f) paste0("results/figures/", f$name, ".", f$format), ""))
   )
-  if (!is.null(mean)) {
-    out$mean_profiles <- .opnca_app_mean_record(mean)
+  for (key in names(blocks)) {
+    out[[key]] <- blocks[[key]]
   }
   out
 }
@@ -675,8 +650,20 @@
 
 # Write `files` (a named list: relative path -> raw vector) into `root` as
 # one run. `before_commit` (tests) runs after staging, before anything moves.
+#
+# `descriptors` (opnca-r#54) is a named list, saved path -> description, and makes
+# artifacts.json schema_version 2: every file must have one, so a file that nothing
+# describes is an error and never ships. `manifest` is list(flextable = list(written, reason)).
+# Without `descriptors` the index is the original v1 list of path, type, size and hash.
 .opnca_app_commit_run <- function(root, files, overwrite = FALSE, before_commit = NULL,
-                                  can_overwrite = TRUE) {
+                                  can_overwrite = TRUE, descriptors = NULL, manifest = NULL) {
+  if (!is.null(descriptors)) {
+    undescribed <- setdiff(names(files), names(descriptors))
+    if (length(undescribed) > 0L) {
+      stop("These files are not described in the manifest, so nothing was saved: ",
+           paste(undescribed, collapse = ", "), call. = FALSE)
+    }
+  }
   complete <- file.path(root, "COMPLETE")
   results <- file.path(root, "results")
   targets <- c(file.path(root, c(.opnca_app_export_top_files(), "COMPLETE")), results, .opnca_app_export_lock_path(root))
@@ -734,10 +721,20 @@
     rust_sync_path(path)
   }
   artifacts <- lapply(names(files), function(rel) {
-    path <- file.path(staging, rel)
-    list(path = rel, media_type = .opnca_app_media_type(rel), bytes = file.size(path), sha256 = .opnca_app_sha256_file(path))
+    .opnca_app_export_artifact_entry(rel, file.path(staging, rel), descriptors[[rel]])
   })
-  index <- jsonlite::toJSON(list(artifacts = artifacts), auto_unbox = TRUE, pretty = TRUE, null = "null")
+  index <- if (is.null(descriptors)) {
+    list(artifacts = artifacts)
+  } else {
+    list(
+      schema_version = .opnca_app_artifacts_schema_version,
+      opnca_version = as.character(utils::packageVersion("opnca")),
+      record = "analysis-record.json",
+      flextable = manifest$flextable %||% list(written = FALSE, reason = NULL),
+      artifacts = artifacts
+    )
+  }
+  index <- jsonlite::toJSON(index, auto_unbox = TRUE, pretty = TRUE, null = "null")
   writeLines(as.character(index), file.path(staging, "artifacts.json"), useBytes = TRUE)
   rust_sync_path(file.path(staging, "artifacts.json"))
 
@@ -836,30 +833,35 @@
       return(fail(422L, "MEAN_PROFILES_FAILED", conditionMessage(mean)))
     }
   }
-  tables <- .opnca_app_export_tables(held$fit, held$metrics, group_by, views, selected$slug)
+  # What every registered view saves for this run (opnca-r#54): its tables, replay code and record blocks.
+  ctx <- .opnca_app_export_context(held, dataset_env, selected, group_by, views, mean, mean_options, data_md5 = current_md5)
+  collected <- tryCatch(.opnca_app_export_collect(ctx), error = function(e) e)
+  if (inherits(collected, "error")) {
+    return(fail(422L, "EXPORT_TABLES_FAILED", conditionMessage(collected)))
+  }
   input_sha256 <- .opnca_app_sha256_file(config$data_path)
-  record <- .opnca_app_export_record(held, dataset_env, config, saved_at, figures, input_sha256, selected$id, mean)
-  script <- .opnca_app_render_script(held, source, dataset_env$data, saved_at, selected$id,
-    mapped_column = .opnca_app_exclusion_seed_column(dataset_env), mean = mean)
+  record <- .opnca_app_export_record(held, dataset_env, config, saved_at, figures, input_sha256, selected$id, collected$record)
+  script <- .opnca_app_render_script(held, source, dataset_env$data, saved_at, collected,
+    mapped_column = .opnca_app_exclusion_seed_column(dataset_env))
   text <- function(x) charToRaw(enc2utf8(x))
   files <- list(
     "analysis.R" = text(paste0(paste(script, collapse = "\n"), "\n")),
     "analysis-record.json" = text(paste0(as.character(jsonlite::toJSON(
       record, auto_unbox = TRUE, pretty = TRUE, null = "null", na = "null", digits = NA
-    )), "\n")),
-    "results/opnca-parameters-wide.csv" = text(.opnca_app_export_csv_text(tables$wide)),
-    "results/opnca-parameters-long.csv" = text(.opnca_app_export_csv_text(tables$long)),
-    "results/opnca-summary.csv" = text(.opnca_app_export_csv_text(tables$summary))
+    )), "\n"))
   )
-  for (slug in names(tables$summaries)) {
-    files[[paste0("results/opnca-summary-by-", slug, ".csv")]] <- text(.opnca_app_export_csv_text(tables$summaries[[slug]]))
+  for (t in collected$tables) {
+    files[[t$path]] <- text(.opnca_app_export_csv_text(t$data))
   }
-  if (!is.null(mean)) {
-    files[["results/opnca-mean-profiles.csv"]] <- text(.opnca_app_export_csv_text(mean$table))
+  # A formatted flextable of each table next to its CSV, when flextable is installed.
+  flextables <- .opnca_app_export_flextables(collected$tables)
+  for (rel in names(flextables$files)) {
+    files[[rel]] <- flextables$files[[rel]]
   }
   for (f in figures) {
     files[[paste0("results/figures/", f$name, ".", f$format)]] <- f$bytes
   }
+  descriptors <- .opnca_app_export_descriptors(collected, figures, flextables, record)
 
   result <- tryCatch(
     .opnca_app_commit_run(
@@ -867,7 +869,9 @@
       # A session launched with allow_overwrite = FALSE never replaces a saved
       # run, whatever the request says (opnca-r#41).
       overwrite = isTRUE(body$overwrite) && !identical(config$allow_overwrite, FALSE),
-      can_overwrite = !identical(config$allow_overwrite, FALSE)
+      can_overwrite = !identical(config$allow_overwrite, FALSE),
+      descriptors = descriptors,
+      manifest = list(flextable = list(written = flextables$written, reason = flextables$reason))
     ),
     opnca_export_error = function(e) e,
     error = function(e) e
@@ -881,6 +885,7 @@
   .opnca_ok_envelope(list(
     saved = TRUE,
     files = I(vapply(result, function(a) a$path, "")),
-    artifacts = "artifacts.json"
+    artifacts = "artifacts.json",
+    notes = I(as.character(collected$notes))
   ))
 }

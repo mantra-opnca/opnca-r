@@ -365,7 +365,8 @@
 #'   path in generated code is given relative to it when the input is inside
 #'   it, and the Export view's *Save to run folder* writes the run into it:
 #'   `analysis.R`, `analysis-record.json`, `results/` (tables and figures),
-#'   `artifacts.json` (each file's SHA-256) and, last, `COMPLETE`. See
+#'   `artifacts.json` (each file's SHA-256, with a description of what it is and whether
+#'   `analysis.R` reproduces it) and, last, `COMPLETE`. See
 #'   `vignette("a09-interactive-app")`. Only one save writes into a folder at a
 #'   time, also across processes: a second `opnca_serve()` saving into the same
 #'   `output_dir` meanwhile is refused with 409 `SAVE_IN_PROGRESS` and can try

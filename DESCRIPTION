@@ -19,10 +19,12 @@ Depends:
 Imports:
     R6
 Suggests:
+    flextable,
     ggplot2,
     httpuv,
     httr2,
     jsonlite,
+    jsonvalidate,
     knitr,
     plumber2 (>= 0.2.0),
     processx,
@@ -30,6 +32,7 @@ Suggests:
     reticulate,
     rmarkdown,
     testthat (>= 3.2.0),
+    V8,
     withr
 Config/roxygen2/version: 8.1.0
 Config/testthat/edition: 3

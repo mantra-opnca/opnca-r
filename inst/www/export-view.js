@@ -374,7 +374,8 @@
       // Never read a hidden checkbox as consent to replace a saved run.
       body.overwrite = overwriteAllowed() && document.getElementById("ex-save-overwrite").checked;
       var saved = await api.postJson("/api/v1/export/save", body);
-      status.textContent = "Saved " + saved.files.length + " files and artifacts.json to the run folder.";
+      status.textContent = "Saved " + saved.files.length + " files and artifacts.json to the run folder." +
+        (saved.notes && saved.notes.length ? " " + saved.notes.join(" ") : "");
       if (!overwriteAllowed()) {
         savedConfigId = results.configId;
         renderSaveBox();

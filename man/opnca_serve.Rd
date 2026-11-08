@@ -66,7 +66,8 @@ proxy exposes the app under, and extra \code{Host} header values to accept.}
 path in generated code is given relative to it when the input is inside
 it, and the Export view's \emph{Save to run folder} writes the run into it:
 \code{analysis.R}, \code{analysis-record.json}, \verb{results/} (tables and figures),
-\code{artifacts.json} (each file's SHA-256) and, last, \code{COMPLETE}. See
+\code{artifacts.json} (each file's SHA-256, with a description of what it is and whether
+\code{analysis.R} reproduces it) and, last, \code{COMPLETE}. See
 \code{vignette("a09-interactive-app")}. Only one save writes into a folder at a
 time, also across processes: a second \code{opnca_serve()} saving into the same
 \code{output_dir} meanwhile is refused with 409 \code{SAVE_IN_PROGRESS} and can try

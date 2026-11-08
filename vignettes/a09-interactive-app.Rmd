@@ -297,7 +297,9 @@ view. The server writes the run itself, from the last analysis it holds, so
 the files describe exactly what was calculated; the browser sends only the
 figures, which exist only there. One save writes:
 
-- `analysis.R`, which reads the input by its relative path, recreates any
+- `analysis.R`, which starts with a comment saying that it is for research use only
+  and has not been validated for clinical or regulatory decisions, reads the input
+  by its relative path, recreates any
   exclusions made in the app, repeats the `opnca()` call and writes the tables
   to `replay/`. The call states every option the run used, including the ones
   left at `opnca()`'s defaults (the integration rule, the missingness policy,
@@ -323,8 +325,30 @@ figures, which exist only there. One save writes:
   with an SD, an SE or no error bars. There is no default time basis: the mean
   figures are refused until one is chosen. `analysis-record.json` states the
   choices (`mean_profiles`: time basis, statistic, error measure, BLQ treatment and
-  the substituted-value count), and `analysis.R` recomputes the table into `replay/`;
-- `artifacts.json`, listing every file with its media type, size and SHA-256;
+  the substituted-value count), and `analysis.R` recomputes the table into `replay/`.
+  If the dose-proportionality view has been run on the current data, the save also
+  holds its estimates, its summary by dose level, its local elasticity between dose
+  levels and the observations it analysed (`results/dose-proportionality-*.csv`),
+  records the settings as `dose_proportionality` and repeats the analysis in
+  `analysis.R`; a result from before the data changed is left out, and the save says
+  so. When the flextable package is installed, every table is also written as a
+  formatted flextable, `results/tables/<id>.rds`, built from the same values as the
+  CSV: only the digits shown, the header labels with their units, merged group
+  labels, a caption and footnotes differ;
+- `artifacts.json` (schema version 2), which lists every file with its media type,
+  size and SHA-256 and describes it, so that a tool can use a file without knowing
+  the analysis that made it. Each entry has a stable `id`, a `title`, its `kind`
+  (`table`, `figure`, `script` or `record`) and `format`, the `analysis` that made it,
+  the grouping view it follows, whether its rows or marks are per subject
+  (`subject_level`), a JSON pointer into `analysis-record.json` to the choices that
+  made it (`settings`) and whether `analysis.R` reproduces it (`replay`, with the file
+  under `replay/`, or the reason it does not). A table lists its columns with a label
+  and a unit and may carry a caption and a footnote; a figure names the table that
+  holds its data. The figures are drawn in the browser and are not reproduced, but
+  their data tables are. The schema is installed with the package, as
+  `schemas/opnca-artifacts-v2.schema.json`. The version 1 fields (`path`,
+  `media_type`, `bytes` and `sha256`) are unchanged, so a reader of version 1 still
+  works;
 - `COMPLETE`, written last.
 
 Running `Rscript analysis.R` from the run folder reproduces the tables in

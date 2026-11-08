@@ -23,6 +23,112 @@
   )
 }
 
+# The tables a saved run holds for the view (opnca-r#54), and that analysis.R rebuilds
+# from a fresh opnca_dose_proportionality() call: self-contained, because the script
+# carries this function's source. `unavailable` gives the reason for each NaN estimate.
+.opnca_app_dose_proportionality_tables <- function(result, data, settings, unavailable = list()) {
+  scalars <- setdiff(names(result), c("cohorts", "elasticity_segments"))
+  rows <- lapply(scalars, function(f) {
+    v <- result[[f]]
+    is_text <- is.character(v) || is.logical(v)
+    nan <- is.double(v) && length(v) == 1L && is.nan(v)
+    data.frame(
+      estimate = f,
+      value = if (is_text || length(v) != 1L || nan) NA_real_ else as.double(v),
+      text = if (is_text) as.character(v) else NA_character_,
+      note = if (nan) (if (!is.null(unavailable[[f]])) unavailable[[f]] else "Not available for these data.") else NA_character_,
+      stringsAsFactors = FALSE
+    )
+  })
+  list(
+    estimates = do.call(rbind, rows),
+    cohorts = as.data.frame(result$cohorts),
+    elasticity_segments = as.data.frame(result$elasticity_segments),
+    observations = data.frame(
+      subject = as.character(data[[settings$subject]]),
+      dose = as.double(data[[settings$dose]]),
+      value = as.double(data[[settings$metric_value]]),
+      stringsAsFactors = FALSE
+    )
+  )
+}
+
+# The held result, when it still describes the data a save would write (else NULL).
+.opnca_app_dose_proportionality_current <- function(ctx) {
+  held <- ctx$dataset_env$last_dose_proportionality
+  if (is.null(held) || !identical(held$data_md5, ctx$data_md5)) NULL else held
+}
+
+# Registers the view with the export registry (R/app-export-registry.R calls this).
+.opnca_app_register_dose_proportionality_export <- function() {
+  .opnca_app_register_export_view(
+    "dose_proportionality", order = 30,
+    tables = function(ctx) {
+      held <- .opnca_app_dose_proportionality_current(ctx)
+      if (is.null(held)) {
+        return(NULL)
+      }
+      tables <- .opnca_app_dose_proportionality_tables(held$result, ctx$dataset_env$data, held$settings,
+                                                        .opnca_app_dose_proportionality_unavailable())
+      line <- function(name, id) list(lines = .opnca_app_replay_write_line(paste0("dp_tables$", name), paste0(id, ".csv")))
+      one <- function(name, id, title, subject_level, ...) {
+        .opnca_app_export_table(id, title, tables[[name]], "dose_proportionality", subject_level, line(name, id),
+                                settings = "/dose_proportionality", ...)
+      }
+      out <- list(one("estimates", "dose-proportionality-estimates", "Dose-proportionality estimates (power model)", FALSE,
+        footnote = "Power model log(exposure) = alpha + beta * log(dose); a note says why an estimate is not available."))
+      if (nrow(tables$cohorts)) {
+        out[[length(out) + 1L]] <- one("cohorts", "dose-proportionality-cohorts", "Dose-proportionality: summary by dose level", FALSE)
+      }
+      if (nrow(tables$elasticity_segments)) {
+        out[[length(out) + 1L]] <- one("elasticity_segments", "dose-proportionality-elasticity-segments",
+                                       "Dose-proportionality: local elasticity between dose levels", FALSE)
+      }
+      out[[length(out) + 1L]] <- one("observations", "dose-proportionality-observations",
+                                     "Dose-proportionality: the observations analysed", TRUE)
+      out
+    },
+    preamble = function(ctx) {
+      held <- .opnca_app_dose_proportionality_current(ctx)
+      settings <- held$settings
+      call <- paste0("dp_fit <- opnca_dose_proportionality(df, ",
+                     paste(names(settings), vapply(settings, .opnca_app_r_value, ""), sep = " = ", collapse = ", "), ")")
+      c(
+        "# Dose proportionality: the power model of the loaded exposure table, with the settings the app used.",
+        paste0("dose_proportionality_tables <- ", paste(deparse(.opnca_app_dose_proportionality_tables), collapse = "\n")),
+        call,
+        paste0("dp_tables <- dose_proportionality_tables(dp_fit, df, ", .opnca_app_r_constructor("list", settings[c("subject", "dose", "metric_value")]),
+               ", unavailable = ", .opnca_app_r_constructor("list", .opnca_app_dose_proportionality_unavailable()), ")")
+      )
+    },
+    record = function(ctx) {
+      held <- .opnca_app_dose_proportionality_current(ctx)
+      if (is.null(held)) {
+        return(NULL)
+      }
+      list(dose_proportionality = list(
+        ran_at = held$ran_at,
+        settings = held$settings,
+        n_observations = held$result$n_observations,
+        n_subjects = held$result$n_subjects,
+        data_md5 = held$data_md5,
+        files = I(c(
+          "results/dose-proportionality-estimates.csv",
+          if (nrow(held$result$cohorts)) "results/dose-proportionality-cohorts.csv",
+          if (nrow(held$result$elasticity_segments)) "results/dose-proportionality-elasticity-segments.csv",
+          "results/dose-proportionality-observations.csv"
+        ))
+      ))
+    },
+    notes = function(ctx) {
+      held <- ctx$dataset_env$last_dose_proportionality
+      if (!is.null(held) && is.null(.opnca_app_dose_proportionality_current(ctx))) {
+        "The dose-proportionality result is out of date (the data changed after it ran), so it was not saved. Run it again to include it."
+      }
+    }
+  )
+}
+
 .opnca_prepare_dose_proportionality <- function(body, dataset_env) {
   fail <- function(status, code, message) {
     list(failed = TRUE, status = status, envelope = .opnca_error_envelope(code, message))
@@ -106,6 +212,15 @@
   }
 
   post <- function(result) {
+    # A session that can save runs keeps this result for the save (opnca-r#54), as it
+    # does the calculate result; the data fingerprint lets a save tell whether the
+    # table still describes the data it would be saved with.
+    if (!is.null(dataset_env$config$output_dir)) {
+      dataset_env$last_dose_proportionality <- list(
+        settings = args, result = result, data_md5 = .opnca_app_fingerprint(data)$md5,
+        ran_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+      )
+    }
     unavailable <- .opnca_app_dose_proportionality_unavailable()
     fields <- setdiff(names(result), c("cohorts", "elasticity_segments"))
     scalars <- list()
