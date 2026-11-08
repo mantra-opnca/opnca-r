@@ -287,6 +287,45 @@
   x[!is.na(x) & nzchar(x)]
 }
 
+# Column roles a session that does not guess them (`guess_roles = FALSE`, opnca-r#57) has not
+# been given by a request. The routes fill an omitted role with a default column name
+# (USUBJID, ACTUAL_TIME, ...), which is a guess, so such a session refuses the request
+# instead. `required` roles must name a column (a blank is no choice); `present` roles must be
+# in the request but may be blank, the page's explicit "none" for an optional role (the dose
+# column of an analysis that does not need one). Always empty for a session that guesses.
+.opnca_app_missing_roles <- function(config, body, required, present = character()) {
+  if (!identical((config %||% list())$guess_roles, FALSE)) {
+    return(character())
+  }
+  body <- body %||% list()
+  given <- function(role) {
+    value <- body[[role]]
+    is.character(value) && length(value) == 1L && !is.na(value)
+  }
+  filled <- function(role) given(role) && nzchar(trimws(body[[role]]))
+  c(
+    required[!vapply(required, filled, logical(1))],
+    setdiff(present[!vapply(present, given, logical(1))], required)
+  )
+}
+
+# The 400 envelope naming the roles a request must carry.
+.opnca_app_role_required_envelope <- function(missing) {
+  .opnca_error_envelope(
+    "ROLE_REQUIRED",
+    paste0(
+      "This session does not guess column roles, so the request must name each one. Not set: ",
+      paste(missing, collapse = ", "), "."
+    )
+  )
+}
+
+# The NCA-style column roles of an analysis request: id, time, concentration and route name a
+# column; dose may be blank (no dose column) but is never defaulted.
+.opnca_app_nca_roles_required <- function(config, body) {
+  .opnca_app_missing_roles(config, body, c("id", "time", "concentration", "route"), present = "dose")
+}
+
 # The calculate action behind the Analyze view: the per-profile results (core
 # columns, with the selected grouping columns after profile_id), the grouped
 # summary from summary.opnca_fit() (the same shared implementation as the CLI
@@ -1090,7 +1129,7 @@
     scale = "identity", trajectory_quantile = 0.90, metrics = c("auclast", "cmax"),
     run_observation = TRUE, run_trajectory = TRUE, run_metric = TRUE,
     loto_sensitivity = TRUE, bias_sensitivity = TRUE, engine = "tensor"
-  ), lapply(rules, eval))
+  ), lapply(rules, eval, envir = environment(screen_outliers)))
 }
 
 # point_outlier_rules()'s own defaults - kept separate from
@@ -1572,6 +1611,11 @@
     response$status <- 404L
     return(missing_dataset)
   }
+  roles <- .opnca_app_nca_roles_required(dataset_env$config, body)
+  if (length(roles) > 0L) {
+    response$status <- 400L
+    return(.opnca_app_role_required_envelope(roles))
+  }
   required <- .opnca_app_blq_rules_required(response, dataset_env, body)
   if (!is.null(required)) {
     return(required)
@@ -1623,6 +1667,11 @@
     response$status <- 404L
     return(missing_dataset)
   }
+  roles <- .opnca_app_nca_roles_required(dataset_env$config, body)
+  if (length(roles) > 0L) {
+    response$status <- 400L
+    return(.opnca_app_role_required_envelope(roles))
+  }
   required <- .opnca_app_blq_rules_required(response, dataset_env, body)
   if (!is.null(required)) {
     return(required)
@@ -1648,6 +1697,12 @@
   if (!is.null(missing_dataset)) {
     response$status <- 404L
     return(missing_dataset)
+  }
+
+  roles <- .opnca_app_nca_roles_required(dataset_env$config, body)
+  if (length(roles) > 0L) {
+    response$status <- 400L
+    return(.opnca_app_role_required_envelope(roles))
   }
 
   data <- dataset_env$data
@@ -1697,6 +1752,11 @@
   missing_dataset <- .opnca_app_require_dataset(dataset_env)
   if (!is.null(missing_dataset)) {
     return(fail(404L, missing_dataset))
+  }
+
+  roles <- .opnca_app_nca_roles_required(dataset_env$config, body)
+  if (length(roles) > 0L) {
+    return(fail(400L, .opnca_app_role_required_envelope(roles)))
   }
 
   data <- dataset_env$data
@@ -1797,6 +1857,11 @@
   missing_dataset <- .opnca_app_require_dataset(dataset_env)
   if (!is.null(missing_dataset)) {
     return(fail(404L, missing_dataset))
+  }
+
+  roles <- .opnca_app_nca_roles_required(dataset_env$config, body)
+  if (length(roles) > 0L) {
+    return(fail(400L, .opnca_app_role_required_envelope(roles)))
   }
 
   # The screening takes the three BLQ rules: where the session requires an explicit

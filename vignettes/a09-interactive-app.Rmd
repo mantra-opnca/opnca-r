@@ -290,6 +290,20 @@ role the preset `mapping` or the user has not chosen starts empty, shown as
 "choose a column...", including the LLOQ, BLQ and missing flag columns, and the
 required roles have to be chosen before an analysis can run.
 
+The server holds to this too, because a program can call the API without the
+page. In such a session `POST api/v1/analysis/calculate`, the profile viewer's
+terminal fit, the outlier screening, Fisher information, morphometry, dose
+proportionality, bioequivalence and its design route refuse a request that
+omits a column role. They answer 400 `ROLE_REQUIRED` and name the roles that
+are not set, instead of falling back to `USUBJID`, `ACTUAL_TIME` and the other
+defaults. A blank `dose` is accepted, because it is the page's explicit "no dose
+column"; a blank `id`, `time`, `concentration` or `route` is not a choice. Without
+`guess_roles = FALSE` an omitted role still means the default column, as before.
+The Bioequivalence view also leaves its period, treatment, sequence and subject
+columns unselected, and the dose proportionality view starts on "choose the
+column"; neither can run until the required columns are chosen. The preset
+`mapping` can name `period`, `treatment` and `sequence`, and those open selected.
+
 Two guesses were removed because they changed the science silently. A column
 named `NTIM` or `NRRLT` is a nominal time, so it is no longer guessed as the
 actual time (the app guesses `ACTUAL_TIME`, `TIME` or `ARRLT`); `NTIM` and

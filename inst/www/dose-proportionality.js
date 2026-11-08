@@ -58,13 +58,22 @@
   function fmt(x, digits) { return isNum(x) ? Number(x.toPrecision(digits || 4)).toString() : "not available"; }
   function pct(x) { return isNum(x) ? (x * 100).toFixed(1) + "%" : "not available"; }
 
-  // Column pickers follow the loaded data; a recognised name is preselected.
+  // Column pickers follow the loaded data; a recognised name is preselected, unless the
+  // launcher turned guessing off (opnca_serve(guess_roles = FALSE), opnca-r#57): then each
+  // starts on "choose a column..." and has to be chosen before the analysis can run.
   function fillColumns() {
     var columns = (window.opncaColumns || []).filter(function (c) { return !/^OPNCA_/.test(c); });
+    var guessing = !(window.opncaConfig && window.opncaConfig.guess_roles === false);
     ["subject", "dose", "metric_value"].forEach(function (role) {
       var select = form.elements[FIELD[role]];
       var keep = select.value;
       select.innerHTML = "";
+      select.required = !guessing;
+      if (!guessing) {
+        var choose = el("option", null, "(choose the column)");
+        choose.value = "";
+        select.appendChild(choose);
+      }
       columns.forEach(function (c) {
         var option = el("option", null, c);
         option.value = c;
@@ -72,14 +81,14 @@
       });
       var upper = columns.map(function (c) { return c.toUpperCase(); });
       var pick = columns.indexOf(keep) !== -1 ? keep : "";
-      if (!pick) {
+      if (!pick && guessing) {
         COLUMN_GUESSES[role].some(function (name) {
           var at = upper.indexOf(name);
           if (at !== -1) { pick = columns[at]; }
           return at !== -1;
         });
       }
-      select.value = pick || columns[0] || "";
+      select.value = pick || (guessing ? columns[0] : "") || "";
     });
   }
 

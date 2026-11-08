@@ -17,7 +17,10 @@
 .opnca_app_bioequivalence_defaults <- function() {
   defaults <- formals(opnca_bioequivalence)
   defaults$data <- NULL
-  lapply(defaults, eval)
+  # Evaluated in the package, not wherever lapply() happens to run: the `units` default is a
+  # call (opnca_units()), which only resolves when the package is attached, and a launcher runs
+  # opnca::opnca_serve() without attaching it (the bioequivalence route answered 500).
+  lapply(defaults, eval, envir = environment(opnca_bioequivalence))
 }
 
 # The values a choice argument accepts; "custom" is the app's name for a design file.
@@ -410,6 +413,14 @@
   }
   body <- body %||% list()
 
+  # A session that does not guess roles gets no default column: every role is named.
+  roles <- .opnca_app_missing_roles(
+    dataset_env$config, body, c("id", "time", "concentration", "dose", "route", "period", "treatment")
+  )
+  if (length(roles) > 0L) {
+    return(list(failed = TRUE, status = 400L, envelope = .opnca_app_role_required_envelope(roles)))
+  }
+
   # Where the session requires the BLQ rules to be chosen, the run uses the ones chosen
   # on the Analyze view and refuses to run before they are (the BLQ method is not an
   # argument of this function).
@@ -664,6 +675,10 @@
     return(missing_dataset)
   }
   body <- body %||% list()
+  roles <- .opnca_app_missing_roles(dataset_env$config, body, c("id", "period", "treatment"))
+  if (length(roles) > 0L) {
+    return(fail(400L, "ROLE_REQUIRED", .opnca_app_role_required_envelope(roles)$error$message))
+  }
   # The layout takes no unit labels, but a launcher's declared labels are refused-if-different
   # on every route (opnca-r#56).
   if (!is.null(body[["units"]])) {

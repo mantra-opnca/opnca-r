@@ -1,5 +1,12 @@
 # opnca (development version)
 
+## Honour guess_roles = FALSE on the server and in the Bioequivalence view (#57)
+
+* With `guess_roles = FALSE` (`--no-guess-roles`), the analysis routes refuse a request that omits a column role instead of filling in `USUBJID`, `ACTUAL_TIME` and the other defaults. They answer 400 `ROLE_REQUIRED` and name the roles that are not set. This covers calculate, the terminal fit, the outlier screening (and its job), Fisher information, morphometry, dose proportionality, bioequivalence and the bioequivalence design route. `id`, `time`, `concentration` and `route` must name a column; `dose` must be in the request but may be blank, the page's explicit "no dose column". A session that guesses behaves exactly as before.
+* Under `guess_roles = FALSE` the Bioequivalence view leaves period, treatment, sequence and subject unselected and cannot run until period and treatment are chosen, and the dose proportionality view starts each column on "choose the column" instead of the first column in the data.
+* The preset `mapping` takes `period`, `treatment` and `sequence`, validated as single column names of the data. They open selected in the Bioequivalence view, which gives a launcher a way to satisfy the new requirement.
+* Fix: the bioequivalence route answered 500 when the server was started with `opnca::opnca_serve()` in a process that had not attached the package (for example `Rscript -e 'opnca::opnca_serve(...)'`), because the `units = opnca_units()` default of `opnca_bioequivalence()` was evaluated outside the package. The defaults of the bioequivalence, dose proportionality and outlier routes are now evaluated in the package.
+
 ## Launcher-declared unit labels (#56)
 
 * The preset `mapping` of `opnca_serve()` takes an optional `units` key, `list(concentration = , time = , dose = )`, validated like `opnca_units()` (exactly those three names, the same label rules). A missing, extra or invalid key stops the launch with a message that names it. The labels are metadata: nothing is converted, inferred from column names or values, or rescaled.

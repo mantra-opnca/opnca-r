@@ -43,6 +43,8 @@ copied into the analysis record.}
 JSON file holding one object, with the app's role names: \code{id}, \code{time},
 \code{concentration}, \code{dose}, \code{route}, \code{excluded}, \code{nominal_time},
 \code{infusion_duration}, \code{lloq}, \code{blq}, \code{missing} (each one column name),
+\code{period}, \code{treatment} and \code{sequence} (the study-design columns the
+Bioequivalence view opens with; each one column name),
 \code{group_by} (column names; opens as extra grouping columns plus one explicit
 combination of them all, the default view), \code{grouping} (a list with
 \code{columns}, the additional grouping columns; \code{combinations}, each a \code{label}
@@ -146,7 +148,14 @@ count as chosen, including the default words. Implied by
 from column names: a role the preset \code{mapping} (or a choice made in the
 page) does not supply starts empty, including the LLOQ, BLQ and missing
 flag columns, and the required roles have to be chosen before an analysis
-can run. Default \code{TRUE}.}
+can run. The Bioequivalence view's period, treatment, sequence and
+subject columns start unselected too. The server enforces it as well: the
+analysis routes (calculate, the terminal fit, outliers, Fisher
+information, morphometry, dose proportionality, bioequivalence and its
+design) refuse a request that omits a column role with 400
+\code{ROLE_REQUIRED}, naming it, instead of defaulting to \code{USUBJID} and the
+like. A blank \code{dose} is the page's explicit "no dose column" and is
+accepted. Default \code{TRUE}.}
 
 \item{lock_dataset}{If \code{TRUE}, the dataset cannot be replaced: the upload
 and demo routes answer 403 and the app shows no upload or demo controls.

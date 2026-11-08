@@ -9,7 +9,7 @@
 .opnca_app_dose_proportionality_defaults <- function() {
   defaults <- formals(opnca_dose_proportionality)
   defaults$data <- NULL
-  lapply(defaults, eval)
+  lapply(defaults, eval, envir = environment(opnca_dose_proportionality))
 }
 
 # Why a returned value can be NaN, so the page can say so instead of showing 0.
@@ -138,6 +138,10 @@
     return(list(failed = TRUE, status = 404L, envelope = missing_dataset))
   }
   body <- body %||% list()
+  roles <- .opnca_app_missing_roles(dataset_env$config, body, c("subject", "dose", "metric_value"))
+  if (length(roles) > 0L) {
+    return(list(failed = TRUE, status = 400L, envelope = .opnca_app_role_required_envelope(roles)))
+  }
   # The analysis takes no unit labels (it reads metric values), but a session whose launcher
   # declared them refuses a request that names others, as every route does (opnca-r#56).
   if (!is.null(body[["units"]])) {

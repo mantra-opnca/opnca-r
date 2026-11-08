@@ -84,6 +84,17 @@
   // specific to a study design and follow the loaded data: a recognised name is preselected, a
   // choice is kept while the data stay the same, and a new dataset starts from its own names
   // (a column left over from the previous dataset is not carried over).
+  // A launcher that turned guessing off (opnca_serve(guess_roles = FALSE), opnca-r#57) leaves
+  // these four unselected; its preset mapping can still name period, treatment and sequence.
+  function guessing() { return !(window.opncaConfig && window.opncaConfig.guess_roles === false); }
+  function presetColumn(role, columns) {
+    var cfg = window.opncaConfig || {};
+    var ds = window.opncaDataset;
+    var preset = ds && ds.source && ds.source.kind === "file" ? cfg.preset_mapping : null;
+    var name = preset && typeof preset[role] === "string" ? preset[role] : "";
+    return columns.indexOf(name) !== -1 ? name : "";
+  }
+
   var filledSig;
   function fillColumns() {
     var fresh = window.opncaSchemaSig !== filledSig;
@@ -102,7 +113,8 @@
         select.appendChild(option);
       });
       var pick = columns.indexOf(keep) !== -1 ? keep : "";
-      if (!pick && COLUMN_GUESSES[role] && role !== "subject") {
+      if (!pick) { pick = presetColumn(role, columns); }
+      if (!pick && guessing() && COLUMN_GUESSES[role] && role !== "subject") {
         COLUMN_GUESSES[role].some(function (name) {
           var at = upper.indexOf(name);
           if (at !== -1) { pick = columns[at]; }

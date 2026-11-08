@@ -22,8 +22,15 @@
   c("conventional", "censored_lognormal")
 }
 
+# The study-design columns of the Bioequivalence view (opnca-r#57). They are column names a
+# preset can supply so that a session that does not guess roles has them chosen; they are not
+# role columns of the Data view (a grouping column may be one of them).
+.opnca_app_design_roles <- function() {
+  c("period", "treatment", "sequence")
+}
+
 .opnca_app_mapping_roles <- function() {
-  c(.opnca_app_column_roles(), "group_by", "grouping", "tau", "blq_method",
+  c(.opnca_app_column_roles(), .opnca_app_design_roles(), "group_by", "grouping", "tau", "blq_method",
     "blq_predose", "blq_postdose", "blq_terminal", "units")
 }
 
@@ -151,7 +158,7 @@
     if (is.null(value) || (length(value) == 1L && is.na(value))) {
       next
     }
-    if (role %in% .opnca_app_column_roles()) {
+    if (role %in% c(.opnca_app_column_roles(), .opnca_app_design_roles())) {
       if (!is.character(value) || length(value) != 1L) {
         stop("`mapping$", role, "` must be a single column name.", call. = FALSE)
       }
@@ -358,6 +365,8 @@
 #'   JSON file holding one object, with the app's role names: `id`, `time`,
 #'   `concentration`, `dose`, `route`, `excluded`, `nominal_time`,
 #'   `infusion_duration`, `lloq`, `blq`, `missing` (each one column name),
+#'   `period`, `treatment` and `sequence` (the study-design columns the
+#'   Bioequivalence view opens with; each one column name),
 #'   `group_by` (column names; opens as extra grouping columns plus one explicit
 #'   combination of them all, the default view), `grouping` (a list with
 #'   `columns`, the additional grouping columns; `combinations`, each a `label`
@@ -452,7 +461,14 @@
 #'   from column names: a role the preset `mapping` (or a choice made in the
 #'   page) does not supply starts empty, including the LLOQ, BLQ and missing
 #'   flag columns, and the required roles have to be chosen before an analysis
-#'   can run. Default `TRUE`.
+#'   can run. The Bioequivalence view's period, treatment, sequence and
+#'   subject columns start unselected too. The server enforces it as well: the
+#'   analysis routes (calculate, the terminal fit, outliers, Fisher
+#'   information, morphometry, dose proportionality, bioequivalence and its
+#'   design) refuse a request that omits a column role with 400
+#'   `ROLE_REQUIRED`, naming it, instead of defaulting to `USUBJID` and the
+#'   like. A blank `dose` is the page's explicit "no dose column" and is
+#'   accepted. Default `TRUE`.
 #' @param lock_dataset If `TRUE`, the dataset cannot be replaced: the upload
 #'   and demo routes answer 403 and the app shows no upload or demo controls.
 #'   Excluding observations still works.
