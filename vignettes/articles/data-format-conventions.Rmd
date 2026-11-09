@@ -49,7 +49,8 @@ required because it decides which parameters can be estimated: after an
 extravascular dose clearance and volume are only identifiable as CL/F and Vz/F,
 an IV bolus is extrapolated back to time zero, and an IV infusion needs its
 duration (`infusion_duration`). The route is read from each profile's earliest
-row, and must be one of these values. Matching ignores case and treats `-`, `_`
+retained row (a row flagged in `excluded` is out of the analysis, so it can
+neither supply nor block a route), and must be one of these values. Matching ignores case and treats `-`, `_`
 and spaces as nothing, so `"IV_Bolus"` and `"iv bolus"` both work.
 
 | Route | Accepted values |
@@ -69,6 +70,58 @@ rule, although its `route` argument may also be a single route string for every
 row. The interactive app follows the same rule: the Route column is marked
 required, and the Data checks report an unmapped, blank or unrecognised route as
 an error that blocks the analysis.
+
+## Excluded, predose, BLQ and missing rows
+
+An ADaM-style concentration table often keeps rows that are not part of the
+analysis, so that every sample stays traceable: a predose sample, a result
+below the quantification limit, a sample that was never assayed, and the rows
+of a subject who was left out. opnca resolves the state of each row before it
+fits anything, using only the columns you map. It never infers the meaning of a
+flag such as `ANL01FL`; map the column that says a row is excluded to
+`excluded`, and recode it to `TRUE` and `FALSE` first.
+
+| State | Mapped with | What happens to the row |
+| :--- | :--- | :--- |
+| Excluded | `excluded` | Out of the analysis. It may have a blank dose, route or concentration. It never supplies or blocks the dose, route, infusion duration or interval of its profile, and it is counted as excluded. |
+| Missing | `missing` | A sample with no assay result. It is dropped, and a blank concentration is not turned into a zero. |
+| BLQ | `blq` and `lloq` | A real result below the limit. It is handled by the BLQ rules, and is never replaced by half the LLOQ unless you choose that rule. |
+| Predose | a negative `time` | Kept as supplied, never moved to time 0 or clamped. `opnca()` applies its documented predose BLQ rules. `opnca_fim()` leaves a retained predose row out of the fit, because its model starts at the dose, and counts it. |
+
+Dose, route, infusion duration and interval are read from the first retained
+(non-excluded) row of each profile, never from another profile. A profile whose
+rows are all excluded has no data and no dose. It is reported with the status
+`insufficient_data` and the flag `no_quantifiable_observation`, it does not
+stop the other profiles, and it is left out of the cohort-relative checks
+(`screen_outliers()`, `opnca_morphometry()`, `opnca_bioequivalence()`), so it
+does not count in a cohort denominator. `opnca_bioequivalence()` lists such a
+profile in `excluded_profiles` and takes a profile's period and treatment from
+its first retained row.
+
+A missing flag value (`NA`) in `blq`, `missing` or `excluded` is an error that
+names the row.
+
+## Which functions take which table
+
+Only some functions read concentration-time rows. The others need a table of a
+different shape, and none of them derives it from your concentration table
+without being asked.
+
+| Function | Input |
+| :--- | :--- |
+| `opnca()`, `validate_engines()`, `opnca_tensors()` | Concentration-time rows (this page). |
+| `opnca_bioequivalence()` | Concentration-time rows with `period` and `treatment` columns. |
+| `screen_outliers()`, `opnca_morphometry()` | Concentration-time rows. |
+| `opnca_fim()` | Concentration-time rows, with the row states above and an optional per-profile LLOQ. |
+| `opnca_dose_proportionality()` | One exposure-metric row per subject and dose. Run `opnca()` first, then join the metric you need. |
+| `opnca_metabolite()` | Paired or derived metric columns (parent and metabolite exposure). The `unbound_saturable` mode takes time and total concentration rows per subject, without a row-state mapping. |
+| `opnca_cqt()` | Concentration with QTc outcome rows. |
+| `opnca_sampling_design()` | A table of prior scenarios (clearance, volume, absorption rate), not observations. |
+
+Do not send an ADaM concentration table straight to a tool that wants one of
+the other shapes. If you derive a metric table from concentration data, call
+`opnca()` and join on the subject, analyte and period yourself, so that each
+pairing is something you can see.
 
 ### IV bolus and the time origin
 

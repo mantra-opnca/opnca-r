@@ -24,9 +24,11 @@ use crate::{usable_mask, TensorEngine};
 /// screening run's fence-fitting rather than corrupting the statistics with `-inf`/`NaN`.
 pub(crate) fn screening_value(raw: f64, scale: OutlierScale) -> Option<f64> {
     match scale {
-        OutlierScale::Identity => Some(raw),
+        // A non-finite value (the metric of a profile with no usable data, for example a
+        // fully excluded one) cannot be screened and must not reach the sorts below.
+        OutlierScale::Identity => raw.is_finite().then_some(raw),
         OutlierScale::Log => {
-            if raw > 0.0 {
+            if raw > 0.0 && raw.is_finite() {
                 Some(raw.ln())
             } else {
                 None

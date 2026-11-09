@@ -83,10 +83,11 @@ pub use geometry::{
     BatesWattsDiagnostics, CandidateFitFailure, CohortBaseModelReport, CohortCandidateSupport,
     CohortParameterSummary, CorpusFimEvaluationReport, DispositionStructure, EhrStructure,
     EliminationStructure, FimCalibrationAssessment, FimCalibrationConfig, FimCalibrationReport,
-    FimCalibrationScenario, FimDiagnostics, FimProfile, IdentifiabilityStatus, MacroConstants,
-    MechanismSelectionSummary, ModelFitResult, ModelSearchConfig, ModelStructure, NcaAnchors,
-    OralAbsorptionStructure, ParameterTransform, PkManifoldModel, PooledTransitScreening,
-    ResidualErrorStructure, RobustInitialEstimateReport, SamplingDensity, SamplingSimplexManifold,
+    FimCalibrationScenario, FimDiagnostics, FimObservation, FimProfile, IdentifiabilityStatus,
+    MacroConstants, MechanismSelectionSummary, ModelFitResult, ModelSearchConfig, ModelStructure,
+    NcaAnchors, ObservationState, OralAbsorptionStructure, ParameterTransform, PkManifoldModel,
+    PooledTransitScreening, PredosePolicy, ResidualErrorStructure, RobustInitialEstimateReport,
+    SamplingDensity, SamplingSimplexManifold,
 };
 pub use metabolite::{
     compute_constant_unbound_exposure, compute_constant_unbound_exposure_with_uncertainty,

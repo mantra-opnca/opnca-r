@@ -59,6 +59,41 @@ fn censored_terminal_metric(metric: MetricId) -> bool {
     CENSORED_TERMINAL_METRICS.contains(&metric)
 }
 
+/// A profile whose every sampled cell is excluded has no data to analyse. Report it as
+/// insufficient data with [`QualityFlag::NoQuantifiableObservation`] on every metric, never a
+/// number, whatever its (placeholder) dose and route cells held. Applied once per batch to
+/// both engines' output, so the two stay in agreement without sharing any computation.
+fn mark_all_excluded_profiles(batch: &BatchInput, results: &mut [Vec<MetricResult>]) {
+    for (i, profile) in results.iter_mut().enumerate() {
+        if i >= batch.excluded.nrows() {
+            break;
+        }
+        let mut sampled = 0usize;
+        let mut excluded = 0usize;
+        for t in 0..batch.excluded.ncols() {
+            if !batch.structural[[i, t]] {
+                sampled += 1;
+                if batch.excluded[[i, t]] {
+                    excluded += 1;
+                }
+            }
+        }
+        if sampled == 0 || excluded != sampled {
+            continue;
+        }
+        for result in profile.iter_mut() {
+            result.value = None;
+            result.status = ResultStatus::InsufficientData;
+            if !result
+                .flags
+                .contains(&QualityFlag::NoQuantifiableObservation)
+            {
+                result.flags.push(QualityFlag::NoQuantifiableObservation);
+            }
+        }
+    }
+}
+
 fn check_supported(metrics: &[MetricId]) -> Result<(), GatherError> {
     for &m in metrics {
         if !metric_id::is_supported(m) {
@@ -147,7 +182,9 @@ where
         },
         exposure_strategy,
     };
-    execute_tensor_plan(engine, batch, &plan).map_err(GatherError::from)
+    let mut results = execute_tensor_plan(engine, batch, &plan).map_err(GatherError::from)?;
+    mark_all_excluded_profiles(batch, &mut results);
+    Ok(results)
 }
 
 fn criterion_token(criterion: LikelihoodCriterion) -> &'static str {
@@ -687,7 +724,10 @@ pub fn gather_reference(
         // never be steered by this field (reference/tensor independence).
         exposure_strategy: ExposureStrategy::default(),
     };
-    execute_reference_plan(engine, batch, &plan, engine_label).map_err(GatherError::from)
+    let mut results =
+        execute_reference_plan(engine, batch, &plan, engine_label).map_err(GatherError::from)?;
+    mark_all_excluded_profiles(batch, &mut results);
+    Ok(results)
 }
 
 /// Compute [`MetricResult`]s for raw columns across one or more chunks using the tensor engine,
@@ -1101,6 +1141,126 @@ mod tests {
             interval: None,
         })
         .unwrap()
+    }
+
+    fn adam_like_cols(with_excluded_rows: bool) -> crate::input::RawColumns {
+        // S1: IV bolus, optionally with an excluded predose row whose dose/route are blank.
+        // S2: fully excluded, no dose, no route.
+        let mut ids: Vec<String> = Vec::new();
+        let mut time: Vec<f64> = Vec::new();
+        let mut conc: Vec<f64> = Vec::new();
+        let mut dose: Vec<f64> = Vec::new();
+        let mut route: Vec<String> = Vec::new();
+        let mut excluded: Vec<bool> = Vec::new();
+        if with_excluded_rows {
+            ids.push("S1".into());
+            time.push(-0.25);
+            conc.push(0.0);
+            dose.push(f64::NAN);
+            route.push("".into());
+            excluded.push(true);
+        }
+        for i in 0..6 {
+            ids.push("S1".into());
+            time.push(i as f64);
+            conc.push(80.0 * (-0.2 * i as f64).exp());
+            dose.push(500.0);
+            route.push("iv-bolus".into());
+            excluded.push(false);
+        }
+        if with_excluded_rows {
+            for t in [0.0, 1.0, 2.0] {
+                ids.push("S2".into());
+                time.push(t);
+                conc.push(0.0);
+                dose.push(f64::NAN);
+                route.push("".into());
+                excluded.push(true);
+            }
+        }
+        crate::input::RawColumns {
+            ids,
+            actual_time: time,
+            nominal_time: None,
+            concentration: conc,
+            dose,
+            route,
+            infusion_duration: None,
+            lloq: None,
+            blq: None,
+            missing: None,
+            excluded: Some(excluded),
+            interval: None,
+        }
+    }
+
+    #[test]
+    fn excluded_rows_neither_block_nor_change_a_retained_profile_in_either_engine() {
+        let metrics = [
+            MetricId::Cmax,
+            MetricId::AucLast,
+            MetricId::Cl,
+            MetricId::Vz,
+            MetricId::HalfLife,
+        ];
+        let with = crate::input::batch_from_columns(&adam_like_cols(true)).unwrap();
+        let without = crate::input::batch_from_columns(&adam_like_cols(false)).unwrap();
+
+        let tensor_engine = TensorEngine::new(NdarrayBackend);
+        let run_tensor = |batch: &BatchInput| {
+            gather_tensor(
+                &tensor_engine,
+                batch,
+                &metrics,
+                &integration(),
+                &terminal(),
+                &route(),
+                &blq(),
+                MissingnessPolicy::ExcludeAndBridge,
+            )
+            .unwrap()
+        };
+        let reference_engine =
+            ReferenceEngine::new(ReferenceTerminalMode::RollingSufficientStatistics);
+        let run_reference = |batch: &BatchInput| {
+            gather_reference(
+                &reference_engine,
+                batch,
+                &metrics,
+                &integration(),
+                &terminal(),
+                &route(),
+                &blq(),
+                MissingnessPolicy::ExcludeAndBridge,
+                "reference:rolling",
+            )
+            .unwrap()
+        };
+
+        for (with_out, without_out) in [
+            (run_tensor(&with), run_tensor(&without)),
+            (run_reference(&with), run_reference(&without)),
+        ] {
+            assert_eq!(with_out.len(), 2);
+            // S1 equals the same profile with the excluded row physically removed.
+            for (a, b) in with_out[0].iter().zip(without_out[0].iter()) {
+                assert_eq!(a.status, ResultStatus::Ok, "{:?}", a.metric);
+                let (av, bv) = (a.value.unwrap(), b.value.unwrap());
+                assert!(
+                    (av - bv).abs() <= 1e-9 * av.abs().max(1.0),
+                    "{:?}: {av} vs {bv}",
+                    a.metric
+                );
+            }
+            // S2 is reported, never computed.
+            for result in &with_out[1] {
+                assert_eq!(result.status, ResultStatus::InsufficientData);
+                assert!(result.value.is_none());
+                assert!(result
+                    .flags
+                    .contains(&QualityFlag::NoQuantifiableObservation));
+            }
+        }
     }
 
     #[test]

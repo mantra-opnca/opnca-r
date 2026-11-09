@@ -213,14 +213,21 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
 }
 
 # Check one route value per row the way the engine reads them: one value per
-# profile, taken from the profile's earliest row. `label` names where the values
-# came from (a column, or a literal) for the message. Fails up front with the
-# offending values and profiles and the accepted spellings, instead of the
-# engine's "row 0" parse error (or, for opnca_fim(), a silent default).
-.opnca_check_route_values <- function(values, ids, times, label) {
+# profile, taken from the profile's earliest RETAINED row (a row flagged excluded
+# is out of the analysis, so it can neither supply nor block a profile's route;
+# a profile whose every row is excluded has no route to check). `retained` is a
+# logical vector, TRUE for rows that take part, or NULL when no row is excluded.
+# `label` names where the values came from (a column, or a literal) for the
+# message. Fails up front with the offending values and profiles and the
+# accepted spellings, instead of the engine's "row 0" parse error (or, for
+# opnca_fim(), a silent default).
+.opnca_check_route_values <- function(values, ids, times, label, retained = NULL) {
   values <- as.character(values)
   ids <- as.character(ids)
-  ord <- order(suppressWarnings(as.double(times)), seq_along(ids))
+  if (is.null(retained)) retained <- rep(TRUE, length(ids))
+  retained <- retained & !is.na(retained)
+  candidates <- which(retained)
+  ord <- candidates[order(suppressWarnings(as.double(times[candidates])), candidates)]
   keep <- logical(length(ids))
   keep[ord[!duplicated(ids[ord])]] <- TRUE
   who <- function(rows) {
@@ -242,8 +249,18 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
   invisible(TRUE)
 }
 
+# The rows of `data` that take part in the analysis: TRUE unless the `excluded`
+# column flags the row. An NA flag is not an exclusion here; the engines refuse
+# an NA state flag by name, so it never passes silently.
+.opnca_retained_rows <- function(data, excluded) {
+  if (is.null(excluded) || length(excluded) != 1L || !(excluded %in% names(data))) {
+    return(NULL)
+  }
+  !(as.logical(data[[excluded]]) %in% TRUE)
+}
+
 # The route column of a data frame, checked.
-.opnca_check_route <- function(data, route, id = NULL, time = NULL) {
+.opnca_check_route <- function(data, route, id = NULL, time = NULL, excluded = NULL) {
   if (is.null(route) || !is.character(route) || length(route) != 1L || is.na(route) || !nzchar(route)) {
     stop("`route` must be the name of the column in `data` that holds the administration route. ", .opnca_route_hint(), call. = FALSE)
   }
@@ -256,7 +273,10 @@ imputation_model <- function(method = c("none", "occasion_lognormal"),
     seq_len(nrow(data))
   }
   times <- if (!is.null(time) && time %in% names(data)) data[[time]] else seq_len(nrow(data))
-  .opnca_check_route_values(data[[route]], ids, times, paste0("route column '", route, "'"))
+  .opnca_check_route_values(
+    data[[route]], ids, times, paste0("route column '", route, "'"),
+    retained = .opnca_retained_rows(data, excluded)
+  )
 }
 
 #' Run a tensor-native (or reference-engine) NCA calculation
@@ -494,7 +514,7 @@ opnca <- function(data,
   }
 
   ids <- .opnca_profile_ids(data, id)
-  .opnca_check_route(data, route, id, time)
+  .opnca_check_route(data, route, id, time, excluded)
   groups <- .opnca_profile_groups(data, ids, group_by)
   optional <- .opnca_optional_columns(
     data, lloq, nominal_time, infusion_duration, blq, missing, excluded
@@ -893,6 +913,10 @@ point_outlier_rules <- function(zscore = 3.0,
 #'   role in one consistent unit. See [opnca_units()] for the rules and for what the
 #'   labels do not do.
 #' @return An `opnca_be` object. Use `as.data.frame()` or `print()` to inspect.
+#'   Its `excluded_profiles` element lists the profiles (subject by period) whose every
+#'   observation is excluded: they are left out of the analysis. An excluded row never
+#'   defines a profile's period, treatment or sequence, and a subject left without a
+#'   required period is refused by the design check, not reassigned or imputed.
 #' @examples
 #' be <- read.csv(system.file("extdata", "be_2x2_sample.csv", package = "opnca"))
 #' result <- opnca_bioequivalence(be, design = "2x2", metrics = c("auclast", "cmax"))
@@ -954,7 +978,7 @@ opnca_bioequivalence <- function(data,
     ids_raw
   }
 
-  .opnca_check_route(data, route, id, time)
+  .opnca_check_route(data, route, id, time, excluded)
   raw_res <- rust_bioequivalence(
     ids = ids_vec,
     actual_time = as.double(data[[time]]),
@@ -1000,6 +1024,7 @@ opnca_bioequivalence <- function(data,
       joint = if (length(raw_res$joint_summary) > 0) as.list(raw_res$joint_summary) else NULL,
       bootstrap = if (length(raw_res$bootstrap_summary) > 0) as.data.frame(raw_res$bootstrap_summary, stringsAsFactors = FALSE) else NULL,
       sensitivity = if (length(raw_res$sensitivity_report) > 0) as.data.frame(raw_res$sensitivity_report, stringsAsFactors = FALSE) else NULL,
+      excluded_profiles = as.character(raw_res$excluded_profiles),
       call_args = list(
         design = design, design_file = design_file, engine = engine, metrics = metrics,
         alpha = alpha, lower_limit = lower_limit, upper_limit = upper_limit, rba_alpha = rba_alpha,
@@ -1164,7 +1189,7 @@ screen_outliers <- function(data,
     stop("rules must be constructed with point_outlier_rules()", call. = FALSE)
   }
 
-  .opnca_check_route(data, route, id, time)
+  .opnca_check_route(data, route, id, time, excluded_col)
   spec <- .opnca_group_spec(group_by, data)
   raw_res <- rust_screen_outliers(
     ids = as.character(data[[id]]),
@@ -1361,7 +1386,7 @@ opnca_morphometry <- function(data,
                               dense_points = 100L,
                               units = opnca_units()) {
   units <- .opnca_check_units(units)
-  .opnca_check_route(data, route, id, time)
+  .opnca_check_route(data, route, id, time, excluded)
   raw_res <- rust_morphometry(
     ids = as.character(data[[id]]),
     actual_time = as.double(data[[time]]),
@@ -1877,7 +1902,35 @@ print.opnca_metabolite <- function(x, ...) {
 #'   as in [opnca()]: every profile needs one of the values in the "Route" section
 #'   there, and anything else (or a missing column) is an error.
 #' @param infusion_duration Column name for fixed IV infusion duration in hours, or a single numeric scalar.
-#' @param lloq Column name for Lower Limit of Quantification (LLOQ), or a single numeric scalar.
+#' @param lloq Column name for the Lower Limit of Quantification (LLOQ), or a single numeric scalar.
+#'   The LLOQ is applied per profile: profiles may have different LLOQs, but one profile's retained rows
+#'   must carry a single value (otherwise the call stops and names the profile). Used by the `"lognormal"`
+#'   error model, which treats a flagged BLQ row, a zero, and any concentration at or below the LLOQ as
+#'   left-censored. Without an LLOQ, a BLQ-flagged row is an error: no LLOQ (or LLOQ/2) is assumed.
+#' @param excluded,blq,missing Optional names of logical state-mask columns of `data` (a name that is not a
+#'   column is an error; `NA` in a mask is an error naming the row). They are resolved before anything is
+#'   fitted, as in [opnca()]:
+#'   \itemize{
+#'     \item `excluded` rows are out of the analysis. They may have a blank dose, route or concentration
+#'       without affecting their profile, they never define the profile's dose, route or infusion
+#'       duration, and a profile whose rows are all excluded is skipped (it is not in any cohort
+#'       denominator, count or estimate) and reported in `observation_accounting`.
+#'     \item `missing` rows have no assay result and are dropped. A blank concentration is not turned into
+#'       a zero.
+#'     \item `blq` rows are real results below the quantification limit and stay in the fit as left-censored
+#'       observations at the profile's LLOQ (lognormal model only).
+#'   }
+#'   Dose, route and infusion duration are read from each profile's retained (non-excluded) rows, must agree
+#'   there, and are never taken from another profile. A retained row with a missing dose, or two retained
+#'   rows with different doses or routes, stops the call and names the profile and the data rows.
+#' @param predose What to do with a retained observation at a negative time (a predose sample). The model
+#'   starts at the dose, so a predose observation cannot be fitted: `"omit"` (default) leaves it out of the
+#'   fit and counts it in `observation_accounting`; `"error"` stops. A predose value is never moved to time 0,
+#'   treated as a postdose observation, or forced to zero. To keep it out of the count as well, flag it in
+#'   `excluded`. [opnca()] is unaffected: its own predose handling is documented there.
+#' @param profile_id (`mode = "profile"` and `"initial_estimates"`) The profile to fit. By default the first
+#'   profile in `data`. If the chosen profile cannot be fitted (for example all its observations are excluded)
+#'   the call stops and says why; it never fits a different subject in its place.
 #' @param mode Analysis mode: `"cohort"` (default, whole-cohort structural synthesis and IIV screen), `"profile"` (individual candidate ranking), or `"initial_estimates"` (NCA-anchored initial estimates).
 #' @param error_model Residual error structure: `"lognormal"` (default, lognormal with left-censoring for BLQ/zero), `"additive"`, `"proportional"`, or `"combined"`.
 #' @param sigma Residual standard deviation for lognormal model (default 0.10).
@@ -1910,6 +1963,8 @@ print.opnca_metabolite <- function(x, ...) {
 #'     \item \code{fitted_curve} (`mode = "profile"` only): Data frame of a dense `time`/`concentration` curve from the winning fit's own model, for plotting a fitted-curve-vs-observed overlay.
 #'     \item \code{fitted_curves} (`mode = "profile"` with `top_k > 0`): Long-format data frame (`structure`, `rank`, `time`, `concentration`) of fitted curves for the top `top_k` ranked candidates.
 #'     \item \code{candidate_parameters} (`mode = "profile"` with `top_k > 0`): Long-format data frame (`structure`, `rank`, `parameter`, `estimate`, `standard_error`, `rse_pct`) for the same candidates.
+#'     \item \code{observation_accounting}: One row per profile in `data`: `supplied`, `retained`, `excluded`, `missing`, `predose` (omitted) and `blq` row counts, a `status` (`"fit"` or `"skipped"`) and, for a skipped profile, a `reason` (`ALL_EXCLUDED` or `INELIGIBLE`, with the cause). `retained` is the number of observations the fit used.
+#'     \item \code{skipped_profiles}: The `observation_accounting` rows with `status == "skipped"`.
 #'   }
 #' @examples
 #' \donttest{
@@ -1927,6 +1982,11 @@ opnca_fim <- function(
     route = "ROUTE",
     infusion_duration = NULL,
     lloq = NULL,
+    excluded = NULL,
+    blq = NULL,
+    missing = NULL,
+    predose = c("omit", "error"),
+    profile_id = NULL,
     mode = c("cohort", "profile", "initial_estimates"),
     error_model = c("lognormal", "additive", "proportional", "combined"),
     sigma = 0.10,
@@ -1949,6 +2009,11 @@ opnca_fim <- function(
   }
   mode <- match.arg(mode)
   error_model <- match.arg(error_model)
+  predose <- match.arg(predose)
+  if (!is.null(profile_id) &&
+      (length(profile_id) != 1L || !is.character(profile_id) || is.na(profile_id) || !nzchar(profile_id))) {
+    stop("`profile_id` must be NULL or one profile identifier", call. = FALSE)
+  }
   if (length(top_k) != 1L || !is.numeric(top_k) || is.na(top_k) || top_k < 0) {
     stop("`top_k` must be a single non-negative integer", call. = FALSE)
   }
@@ -1983,7 +2048,21 @@ opnca_fim <- function(
   }
   route_label <- if (route %in% names(data)) paste0("route column '", route, "'") else paste0("route \"", route, "\" (not a column of `data`; used as a value for every row)")
   route_raw <- as.character(col_vec(route, is_num = FALSE))
-  .opnca_check_route_values(route_raw, id_vec, time_vec, route_label)
+  # Observation-state masks: each is the name of a column, never a literal value.
+  state_col <- function(name, label) {
+    if (is.null(name)) return(NULL)
+    if (!is.character(name) || length(name) != 1L || is.na(name) || !(name %in% names(data))) {
+      stop("`", label, "` must be the name of a column in `data`", call. = FALSE)
+    }
+    as.logical(data[[name]])
+  }
+  excluded_vec <- state_col(excluded, "excluded")
+  blq_vec <- state_col(blq, "blq")
+  missing_vec <- state_col(missing, "missing")
+  .opnca_check_route_values(
+    route_raw, id_vec, time_vec, route_label,
+    retained = if (is.null(excluded_vec)) NULL else !(excluded_vec %in% TRUE)
+  )
   route_vec <- .opnca_route_canonical(route_raw)
   route_vec[is.na(route_vec)] <- route_raw[is.na(route_vec)]
   
@@ -1998,6 +2077,11 @@ opnca_fim <- function(
     route = route_vec,
     infusion_duration = tinf_vec,
     lloq = lloq_vec,
+    excluded = excluded_vec,
+    blq = blq_vec,
+    missing = missing_vec,
+    predose = predose,
+    profile_id = profile_id,
     mode = mode,
     error_model = error_model,
     sigma = as.double(sigma),
@@ -2054,6 +2138,12 @@ opnca_fim <- function(
   } else {
     raw_res$refined_parameters <- as.data.frame(raw_res$refined_parameters, stringsAsFactors = FALSE)
   }
+
+  raw_res$observation_accounting <- as.data.frame(raw_res$observation_accounting, stringsAsFactors = FALSE)
+  raw_res$skipped_profiles <- raw_res$observation_accounting[
+    raw_res$observation_accounting$status == "skipped", , drop = FALSE
+  ]
+  rownames(raw_res$skipped_profiles) <- NULL
 
   structure(raw_res, class = c("opnca_fim", "list"))
 }
@@ -2118,6 +2208,22 @@ print.opnca_fim <- function(x, ...) {
     cat(x$nlmixr2_block, "\n\n")
     cat("  --- NONMEM $THETA Block ---\n")
     cat(x$nonmem_theta_block, "\n\n")
+  }
+  acc <- x$observation_accounting
+  if (!is.null(acc) && nrow(acc) > 0L) {
+    left_out <- acc[, c("excluded", "missing", "predose")]
+    cat(sprintf(
+      "  OBSERVATIONS: %d fitted profile(s), %d skipped; rows left out: %d excluded, %d missing, %d predose (%d BLQ kept as censored)\n",
+      sum(acc$status == "fit"), sum(acc$status == "skipped"),
+      sum(left_out$excluded), sum(left_out$missing), sum(left_out$predose), sum(acc$blq)
+    ))
+    if (any(acc$status == "skipped")) {
+      skipped <- acc[acc$status == "skipped", , drop = FALSE]
+      for (i in seq_len(nrow(skipped))) {
+        cat(sprintf("    skipped %s: %s\n", skipped$profile_id[i], skipped$reason[i]))
+      }
+    }
+    cat("\n")
   }
   cat("========================================================================================\n")
   invisible(x)

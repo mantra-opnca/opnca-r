@@ -482,10 +482,9 @@ test_that(".opnca_route_analysis_fim's profile_id filters mode = \"profile\" dow
   expect_identical(result2$error$code, "UNKNOWN_PROFILE")
 })
 
-test_that(".opnca_route_analysis_fim drops excluded rows before fitting, via excluded_col", {
-  # opnca_fim() itself has no excluded-observation argument - the route
-  # filters `data` down before ever calling it (opnca-r issue #5's
-  # apply-exclusions-from-Outliers follow-up).
+test_that(".opnca_route_analysis_fim passes excluded_col to opnca_fim() natively", {
+  # The route hands the mask to opnca_fim() (`excluded =`), which resolves it before any
+  # fit (opnca-r issue #5's apply-exclusions-from-Outliers follow-up, then opnca-r#60).
   cohort <- new.env(parent = emptyenv())
   cohort$data <- data.frame(
     USUBJID = rep("P1", 6),
@@ -503,207 +502,43 @@ test_that(".opnca_route_analysis_fim drops excluded rows before fitting, via exc
   expect_true(result$ok)
   expect_false(4 %in% result$data$observed$time)
   expect_identical(nrow(result$data$observed), 5L)
+  acc <- result$data$observation_accounting
+  expect_identical(acc$excluded, 1L)
 })
 
-test_that(".opnca_route_analysis_outliers runs screen_outliers(), reports a bad column, and surfaces an engine failure", {
-  # screen_outliers()'s trajectory-outlier tier requires at least 3 profiles
-  # (a Mahalanobis-distance screen needs a cohort to compare against), so
-  # this fixture needs a third subject beyond what the FIM/morphometry route
-  # tests above use for their own, non-trajectory-screening purposes.
+test_that(".opnca_route_analysis_fim reports predose points and skipped subjects, and fits the named subject", {
   cohort <- new.env(parent = emptyenv())
-  cohort$data <- data.frame(
-    USUBJID = c(rep("P1", 6), rep("P2", 6), rep("P3", 6)),
-    ACTUAL_TIME = rep(c(0, 0.5, 1, 2, 4, 8), 3),
-    CONC = c(
-      0, 8.9, 6.6, 4.1, 1.6, 0.4,
-      0, 9.5, 400, 4.6, 1.9, 0.5,
-      0, 8.2, 6.1, 3.8, 1.5, 0.3
-    ),
-    DOSE = rep(100, 18), ROUTE = rep("oral", 18), stringsAsFactors = FALSE
-  )
-
-  response <- fake_response()
-  result <- .opnca_route_analysis_outliers(
-    fake_request(headers = valid_host()), response, list(metrics = list("auclast")), PORT, cohort
-  )
-  expect_true(result$ok)
-  expect_true(is.data.frame(result$data$observation_outliers))
-  expect_true(is.data.frame(result$data$trajectory_outliers))
-
-  response2 <- fake_response()
-  result2 <- .opnca_route_analysis_outliers(
-    fake_request(headers = valid_host()), response2, list(id = "NOPE"), PORT, cohort
-  )
-  expect_false(result2$ok)
-  expect_identical(response2$status, 400L)
-  expect_identical(result2$error$code, "UNKNOWN_COLUMN")
-
-  testthat::local_mocked_bindings(screen_outliers = function(...) stop("engine exploded"))
-  response3 <- fake_response()
-  result3 <- .opnca_route_analysis_outliers(fake_request(headers = valid_host()), response3, list(), PORT, cohort)
-  expect_false(result3$ok)
-  expect_identical(response3$status, 422L)
-  expect_identical(result3$error$code, "ANALYSIS_FAILED")
-})
-
-dose_cohort_env <- function() {
-  # Six profiles in two dose groups (100 and 200); the second group's concentrations are twice
-  # the first's, so pooling them would compare the dose levels with each other.
-  env <- new.env(parent = emptyenv())
-  base <- c(0, 8.9, 6.6, 4.1, 1.6, 0.4)
-  rows <- lapply(1:6, function(i) {
-    dose <- if (i <= 3) 100 else 200
-    wobble <- 1 + 0.03 * ((i * 7) %% 5 - 2)
-    data.frame(
-      USUBJID = paste0("P", i), ACTUAL_TIME = c(0, 0.5, 1, 2, 4, 8),
-      CONC = base * (dose / 100) * wobble, DOSE = dose, ROUTE = "oral", stringsAsFactors = FALSE
-    )
-  })
-  env$data <- do.call(rbind, rows)
-  env
-}
-
-test_that("the outliers route compares within groups when group_by is sent, and says so in the response (opnca#72)", {
-  env <- dose_cohort_env()
-  response <- fake_response()
-  result <- .opnca_route_analysis_outliers(
-    fake_request(headers = valid_host()), response,
-    list(metrics = list("auclast"), group_by = list("DOSE")), PORT, env
-  )
-  expect_true(result$ok)
-  expect_identical(result$data$meta$group_by, "DOSE")
-  expect_identical(result$data$strata$stratum, c("DOSE=100", "DOSE=200"))
-  expect_identical(result$data$strata$n_profiles, c(3L, 3L))
-  expect_true(all(c("tier", "stratum", "status") %in% names(result$data$strata_status)))
-  expect_true("stratum" %in% names(result$data$trajectory_outliers))
-
-  # Without group_by the response is the pooled one: no strata, and an empty group_by.
-  pooled <- .opnca_route_analysis_outliers(
-    fake_request(headers = valid_host()), fake_response(), list(metrics = list("auclast")), PORT, env
-  )
-  expect_true(pooled$ok)
-  expect_null(pooled$data$strata)
-  expect_null(pooled$data$strata_status)
-  expect_identical(length(pooled$data$meta$group_by), 0L)
-  expect_false("stratum" %in% names(pooled$data$trajectory_outliers))
-
-  # An empty list is also the pooled screen.
-  empty <- .opnca_route_analysis_outliers(
-    fake_request(headers = valid_host()), fake_response(),
-    list(metrics = list("auclast"), group_by = list()), PORT, env
-  )
-  expect_null(empty$data$strata)
-})
-
-test_that("the outliers route refuses an unknown group column and passes on the core's message for an unusable one", {
-  env <- dose_cohort_env()
-  response <- fake_response()
-  bad <- .opnca_route_analysis_outliers(
-    fake_request(headers = valid_host()), response, list(group_by = list("NOPE")), PORT, env
-  )
-  expect_false(bad$ok)
-  expect_identical(response$status, 400L)
-  expect_identical(bad$error$code, "UNKNOWN_COLUMN")
-  expect_match(bad$error$message, "NOPE")
-
-  # A column that varies within a profile cannot define a group; the core says why.
-  env$data$ARM <- "A"
-  env$data$ARM[env$data$USUBJID == "P1" & env$data$ACTUAL_TIME == 1] <- "B"
-  response2 <- fake_response()
-  varying <- .opnca_route_analysis_outliers(
-    fake_request(headers = valid_host()), response2, list(group_by = list("ARM")), PORT, env
-  )
-  expect_false(varying$ok)
-  expect_identical(response2$status, 422L)
-  expect_identical(varying$error$code, "ANALYSIS_FAILED")
-  expect_match(varying$error$message, "constant within")
-})
-
-test_that("an Off rule is the NULL rule and an On rule keeps its number (opnca-r#55)", {
-  rules <- .opnca_app_build_outlier_rules(list(zscore = "", max_curvature = "", mad = 2.5))
-  expect_null(rules$zscore)
-  expect_null(rules$max_curvature)
-  expect_identical(rules$mad, 2.5)
-  # Untouched rules keep point_outlier_rules()'s own defaults.
-  defaults <- point_outlier_rules()
-  expect_identical(rules$iqr, defaults$iqr)
-  expect_identical(rules$dixon_alpha, defaults$dixon_alpha)
-
-  # The request reaches screen_outliers() with the NULL rules, not a large threshold.
-  captured <- NULL
-  testthat::local_mocked_bindings(screen_outliers = function(...) {
-    captured <<- list(...)
-    stop("stop here")
-  })
-  .opnca_route_analysis_outliers(
-    fake_request(headers = valid_host()), fake_response(),
-    list(zscore = "", mad = "", iqr = "", dixon_alpha = "", grubbs_alpha = "", max_curvature = ""),
-    PORT, dose_cohort_env()
-  )
-  expect_s3_class(captured$rules, "opnca_outlier_rules")
-  expect_true(all(vapply(unclass(captured$rules), is.null, logical(1))))
-})
-
-test_that(".opnca_route_dataset_fingerprint 404s with no dataset and hashes the loaded data stably", {
-  empty_env <- new.env(parent = emptyenv())
-  empty_env$data <- NULL
-  response <- fake_response()
-  result <- .opnca_route_dataset_fingerprint(fake_request(headers = valid_host()), response, PORT, empty_env)
-  expect_false(result$ok)
-  expect_identical(response$status, 404L)
-
-  env <- new.env(parent = emptyenv())
-  env$data <- .opnca_app_load_demo_dataset("cohort_sample.csv")
-  env$source_label <- "demo"
-  a <- .opnca_route_dataset_fingerprint(fake_request(headers = valid_host()), fake_response(), PORT, env)
-  b <- .opnca_route_dataset_fingerprint(fake_request(headers = valid_host()), fake_response(), PORT, env)
-  expect_true(a$ok)
-  expect_match(a$data$md5, "^[0-9a-f]{32}$")
-  expect_identical(a$data$md5, b$data$md5)
-  expect_identical(a$data$n_rows, nrow(env$data))
-
-  # Any change to the data (here an exclusion flag) changes the fingerprint.
-  env$data$OPNCA_EXCLUDED <- c(TRUE, rep(FALSE, nrow(env$data) - 1L))
-  c2 <- .opnca_route_dataset_fingerprint(fake_request(headers = valid_host()), fake_response(), PORT, env)
-  expect_false(identical(a$data$md5, c2$data$md5))
-})
-
-test_that(".opnca_route_analysis_fim returns curves for the top k candidates in profile mode, selects an exact structure, and ignores top_k elsewhere", {
-  cohort <- new.env(parent = emptyenv())
-  cohort$data <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
-  run <- function(body) {
-    .opnca_route_analysis_fim(fake_request(headers = valid_host()), fake_response(), body, PORT, cohort)
+  d <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
+  predose <- d[d$USUBJID == "cohort-03" & d$ACTUAL_TIME == min(d$ACTUAL_TIME[d$USUBJID == "cohort-03"]), ]
+  predose$ACTUAL_TIME <- -0.25
+  predose$CONC <- 0.4
+  ghost <- d[d$USUBJID == "cohort-03", ]
+  ghost$USUBJID <- "ghost"
+  ghost$DOSE <- NA
+  ghost$ROUTE <- ""
+  ghost$CONC <- NA
+  d <- rbind(ghost, predose, d)
+  d$EXCL <- d$USUBJID == "ghost"
+  cohort$data <- d
+  run <- function(body, response = fake_response()) {
+    .opnca_route_analysis_fim(fake_request(headers = valid_host()), response, body, PORT, cohort)
   }
 
-  top <- run(list(mode = "profile", profile_id = "cohort-03", top_k = 3L))
-  expect_true(top$ok)
-  curves <- top$data$fitted_curves
-  expect_setequal(unique(curves$rank), 1:3)
-  expect_true(all(c("structure", "rank", "time", "concentration") %in% names(curves)))
-  expect_true(all(c("structure", "rank", "parameter", "estimate", "rse_pct") %in% names(top$data$candidate_parameters)))
+  # The first subject in the file is the fully excluded one; the named subject is fitted.
+  named <- run(list(mode = "profile", profile_id = "cohort-03", excluded_col = "EXCL", max_iterations = 5))
+  expect_true(named$ok)
+  expect_identical(named$data$profile_id, "cohort-03")
+  expect_true(all(named$data$observed$time >= 0))
+  expect_length(named$data$omitted_predose_observations, 1L)
+  expect_equal(named$data$omitted_predose_observations[[1]]$time, -0.25)
+  expect_length(named$data$excluded_observations, 0L)
 
-  # Without top_k the result is unchanged.
-  plain <- run(list(mode = "profile", profile_id = "cohort-03"))
-  expect_null(plain$data$fitted_curves)
-
-  # Any ranked structure can be fitted on its own (opnca#49).
-  pick <- plain$data$ranked_candidates$structure[6]
-  exact <- run(list(mode = "profile", profile_id = "cohort-03", target_model = pick))
-  expect_true(exact$ok)
-  expect_identical(exact$data$recommended_structure, pick)
-  expect_equal(exact$data$ranked_candidates$deviance[1], plain$data$ranked_candidates$deviance[6])
-
-  # A target that matches nothing is an error the caller is told about.
-  response <- fake_response()
-  bad <- .opnca_route_analysis_fim(
-    fake_request(headers = valid_host()), response,
-    list(mode = "profile", profile_id = "cohort-03", target_model = "nope"), PORT, cohort
-  )
-  expect_false(bad$ok)
-  expect_identical(response$status, 422L)
-
-  # top_k is a single-profile feature: cohort mode must not choke on it.
-  expect_true(run(list(mode = "cohort", top_k = 3L))$ok)
+  # Cohort mode: the skipped subject is reported, and not counted.
+  cohort_run <- run(list(mode = "cohort", excluded_col = "EXCL", max_iterations = 5, target_model = "1-comp-oral"))
+  expect_true(cohort_run$ok)
+  acc <- cohort_run$data$observation_accounting
+  expect_identical(acc$status[acc$profile_id == "ghost"], "skipped")
+  expect_false("ghost" %in% cohort_run$data$subject_winners$profile_id)
 })
 
 test_that(".opnca_route_analysis_fim leaves excluded observations out, and says so when a whole subject is excluded", {

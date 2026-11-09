@@ -696,15 +696,23 @@ fn read_crossover_csv_raw(
                 idx,
             )?);
         }
-        if record[conc_idx].trim().is_empty() && (row_missing || row_blq) {
+        if record[conc_idx].trim().is_empty() && (row_missing || row_blq || row_excluded) {
             concentration.push(0.0);
         } else {
             concentration.push(parse_f64(&columns.base.concentration, conc_idx)?);
         }
-        dose.push(parse_f64(&columns.base.dose, dose_idx)?);
+        // A blank metadata cell on an excluded row is not an error (see `read_csv`).
+        let parse_unless_excluded_blank = |col: &str, idx: usize| -> Result<f64, IoError> {
+            if row_excluded && record[idx].trim().is_empty() {
+                Ok(f64::NAN)
+            } else {
+                parse_f64(col, idx)
+            }
+        };
+        dose.push(parse_unless_excluded_blank(&columns.base.dose, dose_idx)?);
         route.push(record[route_idx].trim().to_string());
         if let (Some(idx), Some(values)) = (duration_idx, infusion_duration.as_mut()) {
-            values.push(parse_f64(
+            values.push(parse_unless_excluded_blank(
                 columns
                     .base
                     .infusion_duration
@@ -714,7 +722,7 @@ fn read_crossover_csv_raw(
             )?);
         }
         if let (Some(idx), Some(values)) = (lloq_idx, lloq.as_mut()) {
-            values.push(parse_f64(
+            values.push(parse_unless_excluded_blank(
                 columns.base.lloq.as_deref().unwrap_or("LLOQ"),
                 idx,
             )?);
@@ -761,7 +769,20 @@ fn read_crossover_csv_raw(
         .map(|_| Vec::with_capacity(batch.metadata.profile_ids.len()));
 
     for pid in &batch.metadata.profile_ids {
-        if let Some(r_idx) = raw_cols.ids.iter().position(|id| id == &pid.0) {
+        // Subject, period, treatment and sequence come from the profile's first retained
+        // row, so an excluded row can never define a period; a fully excluded profile falls
+        // back to its first row (it contributes no data either way).
+        let is_retained = |r: &usize| !raw_cols.excluded.as_ref().is_some_and(|x| x[*r]);
+        let matching = || {
+            raw_cols
+                .ids
+                .iter()
+                .enumerate()
+                .filter(|(_, id)| *id == &pid.0)
+                .map(|(r, _)| r)
+        };
+        let first_row = matching().find(is_retained).or_else(|| matching().next());
+        if let Some(r_idx) = first_row {
             prof_subject_ids.push(raw_subjects[r_idx].clone());
             prof_periods.push(raw_periods[r_idx]);
             prof_treatments.push(raw_treatments[r_idx].clone());

@@ -142,10 +142,11 @@ fn auc_loto_reference(
 /// `opnca_tensor_engine::outliers::screening_value` for the reference/tensor differential
 /// tests to compare against.
 pub(crate) fn screening_value_reference(raw: f64, scale: OutlierScale) -> Option<f64> {
+    // Non-finite values (a profile with no usable data) cannot be screened.
     if scale == OutlierScale::Identity {
-        return Some(raw);
+        return raw.is_finite().then_some(raw);
     }
-    if raw > 0.0 {
+    if raw > 0.0 && raw.is_finite() {
         Some(raw.ln())
     } else {
         None

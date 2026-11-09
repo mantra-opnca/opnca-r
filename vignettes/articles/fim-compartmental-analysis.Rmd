@@ -49,6 +49,56 @@ fim_profile <- opnca_fim(theoph, mode = "profile", max_iterations = 25L)
 fim_profile
 ```
 
+## Excluded, predose, BLQ and missing rows
+
+A concentration table that keeps every sample for traceability can be passed as
+it is. Map the state columns, and `opnca_fim()` decides which rows are fitted
+before it builds any profile:
+
+* `excluded` rows are left out. They may have a blank dose or route, and a
+  subject whose rows are all excluded is skipped, so it is not in any cohort
+  count, parameter estimate or denominator.
+* `missing` rows have no assay result and are dropped. A blank concentration is
+  never turned into a zero.
+* `blq` rows stay in the fit as left-censored observations at the profile's
+  LLOQ, under the default lognormal error model. A BLQ row with no LLOQ is an
+  error, because no limit is assumed.
+* A retained row at a negative time is a predose sample. The model starts at the
+  dose, so `predose = "omit"` (the default) leaves it out of the fit and counts
+  it. It is never moved to time 0. Flag it in `excluded` to keep it out of the
+  count too, or use `predose = "error"` to refuse it.
+
+The LLOQ is applied per profile, so profiles measured with different limits can
+be fitted together. A profile whose own rows carry more than one LLOQ is
+refused. Dose, route and infusion duration are read from each profile's first
+retained row, two different doses on one profile are an error that names it, and
+a profile with no dose is refused rather than filled in from another subject.
+
+```{r fim-excluded}
+cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
+first <- cohort[cohort$USUBJID == "cohort-03", ][1, ]
+
+# An excluded earliest row with no dose or route, and a subject excluded entirely.
+spare <- first
+spare[c("ACTUAL_TIME", "CONC", "DOSE")] <- list(-0.25, NA_real_, NA_real_)
+spare$ROUTE <- ""
+ghost <- spare
+ghost$USUBJID <- "cohort-ghost"
+cohort <- rbind(spare, ghost, cohort)
+cohort$EXCLUDED <- cohort$ACTUAL_TIME < 0
+
+fit <- opnca_fim(cohort, mode = "profile", profile_id = "cohort-03",
+                 target_model = "1-comp-oral", excluded = "EXCLUDED",
+                 max_iterations = 10L)
+fit$observation_accounting
+```
+
+`observation_accounting` has one row per profile with the counts of supplied,
+retained, excluded, missing, predose and BLQ rows, and a status. `skipped_profiles`
+holds the skipped rows with their reason (`ALL_EXCLUDED`, or `INELIGIBLE` with the
+cause). A profile that you select with `profile_id` and that cannot be fitted
+stops the call with that reason. It never fits a different subject in its place.
+
 ## Initial-estimates mode
 
 `mode = "initial_estimates"` anchors a chosen structure to NCA-derived

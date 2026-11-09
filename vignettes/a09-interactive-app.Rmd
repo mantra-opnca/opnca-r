@@ -527,10 +527,10 @@ MCMC/output), each pre-filled with its real default; a copyable
 render depends on the selected mode, matching the mode-dependent output of
 `opnca_fim()` itself: `cohort` mode charts candidate-structure coverage
 and mean delta-GIC alongside its tables; `profile` mode reveals a profile
-selector (`opnca_fim()` itself always analyzes whichever subject is first in
-the data, so the app narrows the dataset down to the chosen subject before
-calling it) and plots that subject's fitted curve against its observed
-points; `initial_estimates` mode keeps its code-block-only output. Every
+selector (the app passes the chosen subject as `profile_id`, and
+`opnca_fim()` fits that subject, or the first one in the data when none is
+chosen) and plots that subject's fitted curve against its observed points,
+with excluded points as crosses and omitted predose points as open diamonds; `initial_estimates` mode keeps its code-block-only output. Every
 `opnca_fim()` parameter (residual error model, candidate search, cohort
 IIV screening thresholds, initial-estimate export) is exposed and
 reflected in a copyable, live-updating `opnca_fim()` call.

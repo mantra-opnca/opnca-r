@@ -148,6 +148,10 @@ labels do not do.}
 }
 \value{
 An \code{opnca_be} object. Use \code{as.data.frame()} or \code{print()} to inspect.
+Its \code{excluded_profiles} element lists the profiles (subject by period) whose every
+observation is excluded: they are left out of the analysis. An excluded row never
+defines a profile's period, treatment or sequence, and a subject left without a
+required period is refused by the design check, not reassigned or imputed.
 }
 \description{
 Performs tensor-native (or reference) average bioequivalence across standard

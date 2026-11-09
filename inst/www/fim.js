@@ -198,6 +198,9 @@
         { name: "route", value: config.route, raw: R.quote(config.route) },
         { name: "infusion_duration", value: config.infusion_duration, raw: R.quote(config.infusion_duration) },
         { name: "lloq", value: config.lloq, raw: R.quote(config.lloq) },
+        // exclusionCode is null while nothing is excluded: leave the argument out
+        { name: "excluded", value: exclusionCode === null ? null : config.excluded_col, raw: R.quote(config.excluded_col) },
+        { name: "profile_id", value: config.mode === "cohort" ? null : config.profile_id, raw: R.quote(config.profile_id) },
         { name: "mode", value: config.mode, default: "cohort", raw: R.quote(config.mode) },
         { name: "error_model", value: config.error_model, default: DEFAULTS.error_model, raw: R.quote(config.error_model) },
         { name: "sigma", value: config.sigma, default: DEFAULTS.sigma, raw: String(config.sigma) },
@@ -218,20 +221,6 @@
       var source = R.dataName();
       var prelude = R.loadLines();
       if (exclusionCode) { prelude.push("", exclusionCode); }
-      if (config.mode === "profile" && config.profile_id && config.id) {
-        // opnca_fim() analyses the first profile in the data it is given, so restrict to the chosen subject.
-        prelude.push("", "fim_data <- " + source + "[" + source + "[[" + R.quote(config.id) + "]] == " + R.quote(config.profile_id) + ", ]");
-        source = "fim_data";
-      }
-      if (config.excluded_col && exclusionCode !== null) {
-        // opnca_fim() has no `excluded`/`excluded_col` argument of its own
-        // (unlike opnca()/opnca_morphometry()) - this app drops excluded rows
-        // from the data itself before calling it (see the FIM route), so the
-        // generated code does the same as a plain data-filtering line rather
-        // than a fabricated opnca_fim() argument that doesn't really exist.
-        prelude.push("", "fim_data <- " + source + "[!(" + source + "$" + config.excluded_col + " %in% TRUE), ]");
-        source = "fim_data";
-      }
       return prelude.join("\n") + "\n\n" + R.render("fim_fit", "opnca_fim", source, args);
     });
   }
@@ -434,6 +423,12 @@
     });
     traces.push({ x: observed.map(function (r) { return r.time; }), y: observed.map(function (r) { return r.concentration; }),
       mode: "markers", name: "Observed", marker: { color: c.fg, size: 8 } });
+    var predose = result.omitted_predose_observations || [];
+    if (predose.length) {
+      traces.push({ x: predose.map(function (r) { return r.time; }), y: predose.map(function (r) { return r.concentration; }),
+        mode: "markers", name: "Predose (omitted from the fit)",
+        marker: { symbol: "diamond-open", color: c.muted, size: 9, line: { width: 2, color: c.muted } } });
+    }
     var dropped = result.excluded_observations || [];
     if (dropped.length) {
       traces.push({ x: dropped.map(function (r) { return r.time; }), y: dropped.map(function (r) { return r.concentration; }),
@@ -477,6 +472,31 @@
       ];
     }
     R.stats(card, pairs);
+    var accounting = [].concat(result.observation_accounting || []);
+    if (accounting.length) {
+      var total = function (key) {
+        return accounting.reduce(function (sum, row) { return sum + (Number(row[key]) || 0); }, 0);
+      };
+      var skipped = accounting.filter(function (row) { return row.status === "skipped"; });
+      var left = [];
+      if (total("excluded")) { left.push(total("excluded") + " excluded"); }
+      if (total("predose")) { left.push(total("predose") + " predose (omitted: the model starts at the dose)"); }
+      if (total("missing")) { left.push(total("missing") + " missing"); }
+      var note = document.createElement("p");
+      note.className = "muted small";
+      note.textContent = "Rows left out of the fit: " + (left.length ? left.join(", ") : "none") +
+        (total("blq") ? "; " + total("blq") + " BLQ kept as censored observations" : "") + ".";
+      card.appendChild(note);
+      if (skipped.length) {
+        var list = document.createElement("p");
+        list.className = "muted small";
+        list.textContent = "Skipped (not in the fit or any cohort count): " + skipped.map(function (row) {
+          return row.profile_id + " (" + String(row.reason).split(":")[0].toLowerCase().replace("_", " ") + ")";
+        }).join(", ") + ".";
+        list.title = skipped.map(function (row) { return row.profile_id + ": " + row.reason; }).join("\n");
+        card.appendChild(list);
+      }
+    }
     if (result.mode === "cohort") {
       var hint = document.createElement("p");
       hint.className = "muted small";

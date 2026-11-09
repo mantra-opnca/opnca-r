@@ -23,9 +23,159 @@ pub struct FimProfile {
     pub concentrations: Vec<f64>,
     pub dose: f64,
     pub administration: Administration,
+    /// Lower limit of quantification of this profile's assay. When set it replaces the
+    /// search configuration's LLOQ for this profile only (lognormal error model); a
+    /// concentration at or below it is left-censored. `None` keeps the configuration's own
+    /// LLOQ (or its inference rule), so profiles built without it behave as before.
+    #[serde(default)]
+    pub lloq: Option<f64>,
+}
+
+/// State of one observation row, resolved by the caller from its own flags before a profile
+/// is built. BLQ and missing are distinct: a BLQ row is a real assay result below the limit
+/// (left-censored at the profile LLOQ), a missing row has no assay result and is dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ObservationState {
+    Quantified,
+    Blq,
+    Missing,
+    Excluded,
+}
+
+/// One row of a profile before eligibility is applied. `concentration` may be `None` for a
+/// BLQ, missing or excluded row (a blank cell); a quantified row must carry one.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FimObservation {
+    pub time: f64,
+    pub concentration: Option<f64>,
+    pub state: ObservationState,
+}
+
+/// What to do with a retained observation at a negative time. The physical PK model starts
+/// at the dose, so a predose observation cannot be fitted; a baseline/carryover model would
+/// be a separate method.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PredosePolicy {
+    /// Leave predose rows out of the fit and count them. Never clamped to t = 0 and never
+    /// treated as a postdose observation.
+    #[default]
+    Omit,
+    /// Refuse a profile that has a retained predose row.
+    Error,
+}
+
+/// Row accounting for one profile. `excluded`, `missing` and `predose` are rows left out of
+/// the fit (disjoint, in that order of precedence); `blq` counts retained BLQ rows, which
+/// stay in the fit as left-censored observations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct FimAccounting {
+    pub supplied: usize,
+    pub retained: usize,
+    pub excluded: usize,
+    pub missing: usize,
+    pub predose: usize,
+    pub blq: usize,
 }
 
 impl FimProfile {
+    /// Build a profile from observation rows: drop excluded and missing rows, apply the
+    /// predose policy, sort by time, and report what was left out. No value is invented: a
+    /// missing assay is dropped (never zero-filled), a BLQ row is kept as a censored
+    /// observation at the profile LLOQ, and a BLQ row without an LLOQ is an error rather
+    /// than a guess. The result is not validated; call [`FimProfile::validate`] to learn
+    /// whether it is fit-eligible.
+    pub fn from_observations(
+        profile_id: &str,
+        dose: f64,
+        administration: Administration,
+        lloq: Option<f64>,
+        observations: &[FimObservation],
+        predose: PredosePolicy,
+    ) -> Result<(FimProfile, FimAccounting), MlError> {
+        let mut accounting = FimAccounting {
+            supplied: observations.len(),
+            ..FimAccounting::default()
+        };
+        let mut kept: Vec<(f64, f64)> = Vec::new();
+        for observation in observations {
+            match observation.state {
+                ObservationState::Excluded => {
+                    accounting.excluded += 1;
+                    continue;
+                }
+                ObservationState::Missing => {
+                    accounting.missing += 1;
+                    continue;
+                }
+                ObservationState::Quantified | ObservationState::Blq => {}
+            }
+            if observation.time.is_finite() && observation.time < 0.0 {
+                if predose == PredosePolicy::Error {
+                    return Err(MlError::InvalidRequest(format!(
+                        "profile {profile_id:?} has a retained predose observation at time {}; \
+                         the model starts at dosing (use predose = \"omit\" to leave it out)",
+                        observation.time
+                    )));
+                }
+                accounting.predose += 1;
+                continue;
+            }
+            let value = match observation.state {
+                ObservationState::Blq => {
+                    if !lloq.is_some_and(|v| v.is_finite() && v > 0.0) {
+                        return Err(MlError::InvalidRequest(format!(
+                            "profile {profile_id:?} has a BLQ observation but no positive LLOQ; \
+                             supply the LLOQ rather than letting one be assumed"
+                        )));
+                    }
+                    accounting.blq += 1;
+                    // Censored by the likelihood at the profile LLOQ; the stored value only
+                    // has to sit at or below it.
+                    0.0
+                }
+                _ => observation
+                    .concentration
+                    .filter(|v| v.is_finite())
+                    .ok_or_else(|| {
+                        MlError::InvalidRequest(format!(
+                        "profile {profile_id:?} has a quantified observation at time {} with no \
+                         finite concentration (flag it BLQ, missing or excluded)",
+                        observation.time
+                    ))
+                    })?,
+            };
+            kept.push((observation.time, value));
+        }
+        kept.sort_by(|a, b| a.0.total_cmp(&b.0));
+        accounting.retained = kept.len();
+        Ok((
+            FimProfile {
+                profile_id: profile_id.to_string(),
+                times: kept.iter().map(|(t, _)| *t).collect(),
+                concentrations: kept.iter().map(|(_, c)| *c).collect(),
+                dose,
+                administration,
+                lloq,
+            },
+            accounting,
+        ))
+    }
+
+    /// The residual-error model to fit this profile with: the configured one, with the
+    /// profile's own LLOQ substituted for the lognormal model. Other error models have no
+    /// censoring and are returned unchanged.
+    pub fn residual_error(&self, configured: &ResidualErrorStructure) -> ResidualErrorStructure {
+        match (configured, self.lloq) {
+            (ResidualErrorStructure::LogNormal { sigma_log, .. }, Some(lloq)) => {
+                ResidualErrorStructure::LogNormal {
+                    sigma_log: *sigma_log,
+                    lloq: Some(lloq),
+                }
+            }
+            _ => configured.clone(),
+        }
+    }
+
     pub fn validate(&self) -> Result<(), MlError> {
         self.administration.validate()?;
         if self.profile_id.trim().is_empty() {
@@ -1029,7 +1179,7 @@ pub fn identify_base_model(
                 &initial,
                 &profile.times,
                 &profile.concentrations,
-                &config.error_structure,
+                &profile.residual_error(&config.error_structure),
                 config.max_iterations,
                 config.tolerance,
             )
@@ -1139,7 +1289,7 @@ pub fn provide_robust_initial_estimates(
         &initial,
         &profile.times,
         &profile.concentrations,
-        &config.error_structure,
+        &profile.residual_error(&config.error_structure),
         config.max_iterations.min(15),
         config.tolerance,
     )?;
@@ -1788,6 +1938,7 @@ pub fn evaluate_corpus_fim_analysis(
             concentrations,
             dose: corpus.observed.metadata.dose[[index, 0]].max(10.0),
             administration,
+            lloq: None,
         };
         let Ok(report) = identify_base_model(&profile, &config) else {
             continue;
@@ -1875,6 +2026,124 @@ pub fn evaluate_corpus_fim_analysis(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn obs(time: f64, concentration: Option<f64>, state: ObservationState) -> FimObservation {
+        FimObservation {
+            time,
+            concentration,
+            state,
+        }
+    }
+
+    #[test]
+    fn from_observations_drops_excluded_missing_and_predose_and_counts_them() {
+        use ObservationState::*;
+        let rows = [
+            obs(1.0, Some(8.0), Quantified),
+            obs(-0.25, Some(0.3), Quantified), // predose, retained: omitted and counted
+            obs(0.0, Some(0.0), Excluded),
+            obs(2.0, None, Missing),
+            obs(4.0, None, Blq),
+            obs(0.5, Some(9.0), Quantified),
+            obs(3.0, Some(7.0), Excluded),
+        ];
+        let (profile, accounting) = FimProfile::from_observations(
+            "TA-001",
+            100.0,
+            Administration::iv_bolus(),
+            Some(0.5),
+            &rows,
+            PredosePolicy::Omit,
+        )
+        .unwrap();
+        // Sorted by time, predose never moved to t = 0, BLQ kept as a censored 0 at the LLOQ.
+        assert_eq!(profile.times, vec![0.5, 1.0, 4.0]);
+        assert_eq!(profile.concentrations, vec![9.0, 8.0, 0.0]);
+        assert_eq!(profile.lloq, Some(0.5));
+        assert_eq!(
+            accounting,
+            FimAccounting {
+                supplied: 7,
+                retained: 3,
+                excluded: 2,
+                missing: 1,
+                predose: 1,
+                blq: 1,
+            }
+        );
+        profile.validate().unwrap();
+    }
+
+    #[test]
+    fn from_observations_never_invents_values() {
+        use ObservationState::*;
+        let build = |rows: &[FimObservation], lloq, predose| {
+            FimProfile::from_observations(
+                "TA-002",
+                50.0,
+                Administration::oral(),
+                lloq,
+                rows,
+                predose,
+            )
+        };
+        // A BLQ row without an LLOQ is an error, not an LLOQ/2 guess.
+        let err = build(&[obs(1.0, None, Blq)], None, PredosePolicy::Omit)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("TA-002") && err.contains("LLOQ"), "{err}");
+        // A quantified row with a blank concentration is an error, not a zero.
+        assert!(build(&[obs(1.0, None, Quantified)], None, PredosePolicy::Omit).is_err());
+        // The strict predose policy refuses a retained predose row...
+        let err = build(
+            &[obs(-0.25, Some(0.2), Quantified)],
+            None,
+            PredosePolicy::Error,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("predose"), "{err}");
+        // ...but an excluded predose row is simply excluded under either policy.
+        let (profile, accounting) = build(
+            &[
+                obs(-0.25, Some(0.2), Excluded),
+                obs(1.0, Some(3.0), Quantified),
+            ],
+            None,
+            PredosePolicy::Error,
+        )
+        .unwrap();
+        assert_eq!(profile.times, vec![1.0]);
+        assert_eq!((accounting.excluded, accounting.predose), (1, 0));
+    }
+
+    #[test]
+    fn profile_lloq_replaces_the_configured_lloq_for_lognormal_only() {
+        let mut profile = FimProfile {
+            profile_id: "p".into(),
+            times: vec![1.0, 2.0, 3.0],
+            concentrations: vec![5.0, 3.0, 1.0],
+            dose: 10.0,
+            administration: Administration::iv_bolus(),
+            lloq: Some(0.8),
+        };
+        let configured = ResidualErrorStructure::LogNormal {
+            sigma_log: 0.3,
+            lloq: Some(0.1),
+        };
+        assert_eq!(
+            profile.residual_error(&configured),
+            ResidualErrorStructure::LogNormal {
+                sigma_log: 0.3,
+                lloq: Some(0.8)
+            }
+        );
+        profile.lloq = None;
+        assert_eq!(profile.residual_error(&configured), configured);
+        profile.lloq = Some(0.8);
+        let additive = ResidualErrorStructure::Additive { sigma_add: 0.2 };
+        assert_eq!(profile.residual_error(&additive), additive);
+    }
 
     #[test]
     fn exhaustive_candidate_counts_are_stable() {

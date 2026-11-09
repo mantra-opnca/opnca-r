@@ -272,7 +272,40 @@ pub struct StratifiedCohortMeanReport {
 }
 
 impl BatchInput {
-    /// The sub-batch made of `profiles` (global indices, in the order given), with every
+    /// Indices of profiles that have sampled cells, every one of them excluded. Such a profile
+    /// has no data to analyse and no dose or route that any cell reads.
+    pub fn fully_excluded_profiles(&self) -> Vec<usize> {
+        (0..self.excluded.nrows())
+            .filter(|&i| {
+                let mut sampled = 0usize;
+                let mut excluded = 0usize;
+                for t in 0..self.excluded.ncols() {
+                    if !self.structural[[i, t]] {
+                        sampled += 1;
+                        excluded += usize::from(self.excluded[[i, t]]);
+                    }
+                }
+                sampled > 0 && excluded == sampled
+            })
+            .collect()
+    }
+
+    /// The batch without its fully excluded profiles, and the skipped profiles' indices into
+    /// the original batch. A cohort-relative screen (outliers, morphometry) must not count a
+    /// profile that contributes no data in its cohort denominator, and must not fail on its
+    /// absent metric. With nothing to skip the batch is returned as is.
+    pub fn without_fully_excluded_profiles(&self) -> (BatchInput, Vec<usize>) {
+        let skipped = self.fully_excluded_profiles();
+        if skipped.is_empty() {
+            return (self.clone(), skipped);
+        }
+        let kept: Vec<usize> = (0..self.excluded.nrows())
+            .filter(|i| !skipped.contains(i))
+            .collect();
+        (self.select_profiles(&kept), skipped)
+    }
+
+    /// The sub-batch made of `profiles' (global indices, in the order given), with every
     /// per-profile tensor and metadata field restricted to those rows.
     ///
     /// Data plumbing only: it carries the observation-state masks along unchanged, so a

@@ -32,9 +32,10 @@ pub use fim_analysis::{
     format_cohort_parameter_blocks, format_nlmixr2_block, format_parameter_block,
     identify_base_model, identify_cohort_base_model, provide_robust_initial_estimates,
     BaseModelIdentificationReport, CandidateFitFailure, CohortBaseModelReport,
-    CohortCandidateSupport, CohortParameterSummary, CorpusFimEvaluationReport, FimDiagnostics,
-    FimProfile, IdentifiabilityStatus, MacroConstants, MechanismSelectionSummary, ModelFitResult,
-    ModelSearchConfig, NcaAnchors, PooledTransitScreening, RobustInitialEstimateReport,
+    CohortCandidateSupport, CohortParameterSummary, CorpusFimEvaluationReport, FimAccounting,
+    FimDiagnostics, FimObservation, FimProfile, IdentifiabilityStatus, MacroConstants,
+    MechanismSelectionSummary, ModelFitResult, ModelSearchConfig, NcaAnchors, ObservationState,
+    PooledTransitScreening, PredosePolicy, RobustInitialEstimateReport,
 };
 pub use natural_gradient::{
     compute_natural_gradient, evaluate_fisher_information_matrix, invert_symmetric_metric,

@@ -26,6 +26,7 @@ fn profile_from_model(id: &str, model: &PkManifoldModel, times: &[f64]) -> FimPr
                 Administration::infusion(model.infusion_duration.unwrap()).unwrap()
             }
         },
+        lloq: None,
     }
 }
 
@@ -50,6 +51,7 @@ fn default_log_likelihood_recovers_indomethacin_biphasic_tail() {
         ],
         dose: 25.0,
         administration: Administration::iv_bolus(),
+        lloq: None,
     };
     let config = ModelSearchConfig {
         candidate_pool: Some(vec![one_compartment, two_compartment]),
@@ -243,6 +245,7 @@ fn cohort_coverage_uses_every_subject_as_the_denominator() {
             times,
             dose: 100.0,
             administration: Administration::oral(),
+            lloq: None,
         });
     }
     let report = identify_cohort_base_model(
@@ -341,4 +344,82 @@ fn robust_initial_estimates_preserve_target_structure() {
     assert!(report
         .nonmem_theta_block
         .contains("screening initial values"));
+}
+
+#[test]
+fn excluded_predose_and_missing_rows_leave_the_fit_unchanged() {
+    // The same profile fitted (a) from only its quantified postdose points and (b) from an
+    // ADaM-style table that also carries an excluded row, a retained predose row and a
+    // missing assay. Eligibility is resolved before fitting, so the two must agree exactly.
+    let one_compartment = ModelStructure {
+        route: AdministrationRoute::IvBolus,
+        absorption: None,
+        disposition: DispositionStructure::OneCompartment,
+        elimination: EliminationStructure::Linear,
+        ehr: EhrStructure::None,
+    };
+    let times = [0.25, 0.5, 0.75, 1.0, 1.25, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0];
+    let concs = [
+        1.5, 0.94, 0.78, 0.48, 0.37, 0.19, 0.12, 0.11, 0.08, 0.07, 0.05,
+    ];
+    let quantified = |t: f64, c: f64| FimObservation {
+        time: t,
+        concentration: Some(c),
+        state: ObservationState::Quantified,
+    };
+    let clean: Vec<FimObservation> = times
+        .iter()
+        .zip(&concs)
+        .map(|(t, c)| quantified(*t, *c))
+        .collect();
+    let mut noisy = clean.clone();
+    noisy.push(FimObservation {
+        time: -0.25,
+        concentration: Some(0.4),
+        state: ObservationState::Quantified,
+    });
+    noisy.push(FimObservation {
+        time: 0.0,
+        concentration: Some(99.0),
+        state: ObservationState::Excluded,
+    });
+    noisy.push(FimObservation {
+        time: 7.0,
+        concentration: None,
+        state: ObservationState::Missing,
+    });
+
+    let build = |rows: &[FimObservation]| {
+        FimProfile::from_observations(
+            "TA-003",
+            25.0,
+            Administration::iv_bolus(),
+            None,
+            rows,
+            PredosePolicy::Omit,
+        )
+        .unwrap()
+    };
+    let (clean_profile, clean_counts) = build(&clean);
+    let (noisy_profile, noisy_counts) = build(&noisy);
+    assert_eq!(clean_profile, noisy_profile);
+    assert_eq!(
+        (
+            noisy_counts.excluded,
+            noisy_counts.predose,
+            noisy_counts.missing
+        ),
+        (1, 1, 1)
+    );
+    assert_eq!(clean_counts.retained, noisy_counts.retained);
+
+    let config = ModelSearchConfig {
+        candidate_pool: Some(vec![one_compartment]),
+        max_iterations: 20,
+        ..Default::default()
+    };
+    assert_eq!(
+        identify_base_model(&clean_profile, &config).unwrap(),
+        identify_base_model(&noisy_profile, &config).unwrap()
+    );
 }

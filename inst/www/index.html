@@ -703,7 +703,7 @@
         <label>Infusion duration <select name="infusion_duration" data-role="infusion_duration"><option value="">(none)</option></select></label>
         <label>LLOQ <select name="lloq" data-role="lloq"><option value="">(none)</option></select></label>
         <label>Excluded <select name="excluded_col" data-role="excluded"><option value="">(none)</option></select></label>
-        <p class="muted fieldset-note">opnca_fim() has no native excluded-observation concept; when set, excluded rows are dropped from the data before fitting.</p>
+        <p class="muted fieldset-note">Excluded rows are left out of the fit, may have a blank dose or route, and a subject whose rows are all excluded is skipped. A predose sample (negative time) is omitted from the fit and listed.</p>
       </fieldset>
         </details>
         <details class="an-group">

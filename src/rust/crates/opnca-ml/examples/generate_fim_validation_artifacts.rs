@@ -354,6 +354,7 @@ fn load_profiles(
                 AdministrationRoute::Oral => Administration::oral(),
                 AdministrationRoute::Infusion => unreachable!("no infusion validation dataset"),
             },
+            lloq: None,
         })
         .collect();
     profiles.sort_by(|left, right| left.profile_id.cmp(&right.profile_id));

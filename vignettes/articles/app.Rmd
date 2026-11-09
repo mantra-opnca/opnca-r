@@ -495,7 +495,11 @@ FIM fits only the observations that are not excluded. The plot draws the ones it
 left out as grey crosses, so a dropped point is always visible. Compared with the
 earlier figure, where the peak was fitted, the one-compartment model is no longer
 an overparameterized winner once the peak is excluded. If every observation of a
-subject is excluded, FIM reports this instead of trying to fit nothing.
+subject is excluded, FIM reports this instead of trying to fit nothing, and in
+cohort mode that subject is skipped and named in the summary, so it is not in any
+count or estimate. A predose sample (a negative time) cannot be fitted, because the
+model starts at the dose, so it is omitted from the fit, drawn as an open diamond
+and counted in the summary, together with the number of excluded and missing rows.
 
 ![The Initial estimates tab: copyable, highlighted starting values for NONMEM, Monolix, Pumas and nlmixr2.](img/fim-initial-estimates.png)
 

@@ -1365,6 +1365,10 @@ fn rust_bioequivalence(
         blq_terminal,
         missingness,
     )?;
+    let excluded_flags: Option<Vec<bool>> = match &excluded {
+        Nullable::NotNull(v) => Some(to_bool_vec(v, "excluded")?),
+        Nullable::Null => None,
+    };
     let batch = build_batch(
         &ids,
         &actual_time,
@@ -1379,6 +1383,21 @@ fn rust_bioequivalence(
         excluded,
         &units,
     )?;
+    // A profile (subject x period) whose every observation is excluded has no exposure, and an
+    // excluded row must not define a period's treatment or sequence. Such a profile is left out
+    // of the analysis and listed in `excluded_profiles`; nothing is reassigned or imputed, and a
+    // subject left without a required period is refused by the design check below.
+    let all_profile_ids: Vec<String> = batch
+        .metadata
+        .profile_ids
+        .iter()
+        .map(|p| p.0.clone())
+        .collect();
+    let (batch, fully_excluded) = batch.without_fully_excluded_profiles();
+    let excluded_profile_ids: Vec<String> = fully_excluded
+        .iter()
+        .map(|&i| all_profile_ids[i].clone())
+        .collect();
     let tensor_engine =
         opnca_tensor_engine::TensorEngine::new(opnca_backend_ndarray::NdarrayBackend);
     let reference_engine = opnca_reference_engine::ReferenceEngine::new(
@@ -1436,7 +1455,18 @@ fn rust_bioequivalence(
         .map(|_| Vec::with_capacity(batch.metadata.profile_ids.len()));
 
     for pid in &batch.metadata.profile_ids {
-        if let Some(r_idx) = raw_ids.iter().position(|id| id == &pid.0) {
+        // Subject, period, treatment and sequence come from the profile's first RETAINED row,
+        // so an excluded row (a withdrawn record, a mislabelled predose) never defines them.
+        let rows_of_profile = || {
+            raw_ids
+                .iter()
+                .enumerate()
+                .filter(|(_, id)| *id == &pid.0)
+                .map(|(i, _)| i)
+        };
+        let first_retained =
+            rows_of_profile().find(|&i| !excluded_flags.as_ref().is_some_and(|flags| flags[i]));
+        if let Some(r_idx) = first_retained.or_else(|| rows_of_profile().next()) {
             let subj = if let Some(subjs) = &raw_subjects {
                 subjs[r_idx].clone()
             } else {
@@ -1811,12 +1841,14 @@ fn rust_bioequivalence(
             "joint_summary",
             "bootstrap_summary",
             "sensitivity_report",
+            "excluded_profiles",
         ],
         [
             Robj::from(summaries_list),
             Robj::from(joint_list),
             Robj::from(bootstrap_list),
             Robj::from(sensitivity_list),
+            Robj::from(excluded_profile_ids),
         ],
     )
 }
@@ -1906,6 +1938,9 @@ fn rust_screen_outliers(
         excluded,
         &units,
     )?;
+    // A profile that is excluded entirely contributes no data and no cohort denominator: it is
+    // left out of every cohort-relative screen, and reported in the notes.
+    let (batch, fully_excluded) = batch.without_fully_excluded_profiles();
     let tensor_engine = TensorEngine::new(NdarrayBackend);
     let reference_engine = ReferenceEngine::new(ReferenceTerminalMode::RollingSufficientStatistics);
 
@@ -1914,6 +1949,12 @@ fn rust_screen_outliers(
     // (constant within a profile; a missing value is its own stratum).
     let group_columns = strings_vec(&group_columns);
     let mut group_notes: Vec<String> = Vec::new();
+    let skip_note = (!fully_excluded.is_empty()).then(|| {
+        format!(
+            "{} fully excluded profile(s) were left out of the screen (no data, no cohort denominator)",
+            fully_excluded.len()
+        )
+    });
     let strata: Option<opnca_types::StratumMap> = if group_columns.is_empty() {
         None
     } else {
@@ -2660,7 +2701,11 @@ fn rust_screen_outliers(
             Robj::from(bias_list),
             Robj::from(strata_list),
             Robj::from(strata_status_list),
-            Robj::from(group_notes),
+            Robj::from({
+                let mut notes = group_notes;
+                notes.extend(skip_note);
+                notes
+            }),
         ],
     )
 }
@@ -2709,6 +2754,19 @@ fn rust_morphometry(
         Nullable::Null => None,
     };
 
+    // The reconstruction scans every cell, so a blank concentration on an excluded, BLQ or
+    // missing row is stored as the same masked placeholder the CSV reader uses
+    // (`opnca_io::input::read_csv`). The cell is not an observation: the state masks keep it out
+    // of the analysis, and nothing is imputed.
+    let mut concentration_values = to_f64_vec(&concentration);
+    for (i, value) in concentration_values.iter_mut().enumerate() {
+        let masked = [&excluded_vec, &blq_vec, &missing_vec]
+            .iter()
+            .any(|mask| mask.as_ref().is_some_and(|m| m[i]));
+        if masked && value.is_nan() {
+            *value = 0.0;
+        }
+    }
     let raw = RawColumns {
         ids: to_string_vec(&ids),
         actual_time: to_f64_vec(&actual_time),
@@ -2716,7 +2774,7 @@ fn rust_morphometry(
             Nullable::NotNull(x) => Some(to_f64_vec(&x)),
             Nullable::Null => None,
         },
-        concentration: to_f64_vec(&concentration),
+        concentration: concentration_values,
         dose: to_f64_vec(&dose),
         route: to_string_vec(&route),
         infusion_duration: match infusion_duration {
@@ -2735,6 +2793,8 @@ fn rust_morphometry(
 
     let batch = input::batch_from_columns_with_units(&raw, &units)
         .map_err(|e| Error::from(e.to_string()))?;
+    // A fully excluded profile has no curve to reconstruct and is not in the cohort.
+    let (batch, _fully_excluded) = batch.without_fully_excluded_profiles();
     let n_profiles = batch.metadata.profile_ids.len();
     let draws = (mcmc_draws as usize).max(5);
 
@@ -4346,6 +4406,11 @@ fn rust_fim(
     route: Strings,
     infusion_duration: Nullable<Doubles>,
     lloq: Nullable<Doubles>,
+    excluded: Nullable<Logicals>,
+    blq: Nullable<Logicals>,
+    missing: Nullable<Logicals>,
+    predose: &str,
+    profile_id: Nullable<&str>,
     mode: &str,
     error_model: &str,
     sigma: f64,
@@ -4368,91 +4433,328 @@ fn rust_fim(
     let concs_vec = to_f64_vec(&concentration);
     let dose_vec = to_f64_vec(&dose);
     let route_vec = to_string_vec(&route);
-    let tinf_vec = match infusion_duration {
-        Nullable::NotNull(d) => Some(to_f64_vec(&d)),
-        Nullable::Null => None,
-    };
-    let lloq_opt = match lloq {
-        Nullable::NotNull(d) => d.iter().next().map(|v| v.0),
-        Nullable::Null => None,
-    };
-
-    if ids_vec.is_empty() {
+    let n_rows = ids_vec.len();
+    if n_rows == 0 {
         return Err(Error::from("input dataset is empty"));
     }
-
-    // Group observations into profiles
-    let mut grouped: std::collections::BTreeMap<
-        String,
-        (
-            Vec<f64>,
-            Vec<f64>,
-            f64,
-            opnca_ml::AdministrationRoute,
-            Option<f64>,
-        ),
-    > = std::collections::BTreeMap::new();
-    let mut subject_order: Vec<String> = Vec::new();
-
-    for i in 0..ids_vec.len() {
-        let id = ids_vec[i].clone();
-        let t = times_vec[i];
-        let c = concs_vec[i];
-        let d = dose_vec[i];
-        let r = parse_route_str_r(&route_vec[i]).unwrap_or(opnca_ml::AdministrationRoute::Oral);
-        let tinf = tinf_vec.as_ref().and_then(|v| v.get(i).copied());
-
-        if !grouped.contains_key(&id) {
-            subject_order.push(id.clone());
-            grouped.insert(id.clone(), (Vec::new(), Vec::new(), d, r, tinf));
+    let per_row = |name: &str, len: usize| -> extendr_api::Result<()> {
+        if len == n_rows {
+            Ok(())
+        } else {
+            Err(Error::from(format!(
+                "{name} has {len} values but the data has {n_rows} rows"
+            )))
         }
-        let entry = grouped.get_mut(&id).unwrap();
-        entry.0.push(t);
-        entry.1.push(c);
-        if d > 0.0 {
-            entry.2 = d;
+    };
+    per_row("actual_time", times_vec.len())?;
+    per_row("concentration", concs_vec.len())?;
+    per_row("dose", dose_vec.len())?;
+    per_row("route", route_vec.len())?;
+    let tinf_vec = match infusion_duration {
+        Nullable::NotNull(d) => {
+            per_row("infusion_duration", d.len())?;
+            Some(to_f64_vec(&d))
         }
-        if tinf.is_some() && tinf.unwrap() > 0.0 {
-            entry.4 = tinf;
+        Nullable::Null => None,
+    };
+    let lloq_vec = match lloq {
+        Nullable::NotNull(d) => {
+            per_row("lloq", d.len())?;
+            Some(to_f64_vec(&d))
         }
+        Nullable::Null => None,
+    };
+    let state_mask =
+        |x: Nullable<Logicals>, name: &str| -> extendr_api::Result<Option<Vec<bool>>> {
+            match x {
+                Nullable::NotNull(v) => {
+                    per_row(name, v.len())?;
+                    to_bool_vec(&v, name).map(Some)
+                }
+                Nullable::Null => Ok(None),
+            }
+        };
+    let excluded_vec = state_mask(excluded, "excluded")?;
+    let blq_vec = state_mask(blq, "blq")?;
+    let missing_vec = state_mask(missing, "missing")?;
+    let flag = |v: &Option<Vec<bool>>, i: usize| v.as_ref().is_some_and(|x| x[i]);
+    if let Some(row) = (0..n_rows).find(|&i| flag(&blq_vec, i) && flag(&missing_vec, i)) {
+        return Err(Error::from(format!(
+            "row {} is flagged both BLQ and missing; a BLQ assay result is not an absent sample",
+            row + 1
+        )));
     }
+    let predose_policy = match predose.to_lowercase().as_str() {
+        "omit" => opnca_ml::PredosePolicy::Omit,
+        "error" => opnca_ml::PredosePolicy::Error,
+        other => {
+            return Err(Error::from(format!(
+                "unrecognized predose policy {other:?} (expected \"omit\" or \"error\")"
+            )))
+        }
+    };
+    let lognormal = !matches!(
+        error_model.to_lowercase().as_str(),
+        "additive" | "proportional" | "combined"
+    );
 
-    let mut profiles = Vec::with_capacity(subject_order.len());
-    for id in subject_order {
-        let (times, concs, d, r, tinf) = grouped.remove(&id).unwrap();
-        if times.is_empty() {
+    // Group rows by profile (first-seen order), then resolve each profile from its RETAINED
+    // (non-excluded) rows only: dose, route and infusion duration must agree there, and an
+    // excluded row (a predose record, a withdrawn sample, an undosed subject) may leave them
+    // blank. Nothing is filled in from another profile.
+    let mut order: Vec<String> = Vec::new();
+    let mut rows_of: std::collections::HashMap<String, Vec<usize>> =
+        std::collections::HashMap::new();
+    for (i, id) in ids_vec.iter().enumerate() {
+        rows_of
+            .entry(id.clone())
+            .or_insert_with(|| {
+                order.push(id.clone());
+                Vec::new()
+            })
+            .push(i);
+    }
+    let first_in_data = order[0].clone();
+
+    #[derive(Default)]
+    struct Accounting {
+        profile: String,
+        supplied: i32,
+        retained: i32,
+        excluded: i32,
+        missing: i32,
+        predose: i32,
+        blq: i32,
+        status: String,
+        reason: String,
+    }
+    let mut accounting: Vec<Accounting> = Vec::new();
+    let mut profiles: Vec<opnca_ml::FimProfile> = Vec::new();
+
+    for id in &order {
+        let rows = &rows_of[id];
+        let mut acc = Accounting {
+            profile: id.clone(),
+            supplied: rows.len() as i32,
+            status: "fit".into(),
+            ..Accounting::default()
+        };
+        let retained: Vec<usize> = rows
+            .iter()
+            .copied()
+            .filter(|&r| !flag(&excluded_vec, r))
+            .collect();
+        if retained.is_empty() {
+            acc.excluded = rows.len() as i32;
+            acc.status = "skipped".into();
+            acc.reason = "ALL_EXCLUDED: every observation of this profile is excluded".into();
+            accounting.push(acc);
             continue;
         }
-        let mut pairs: Vec<(f64, f64)> = times.into_iter().zip(concs).collect();
-        pairs.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-        let sorted_times: Vec<f64> = pairs.iter().map(|p| p.0).collect();
-        let sorted_concs: Vec<f64> = pairs.iter().map(|p| p.1).collect();
 
-        let administration = match r {
+        // Dose, route and infusion duration are read from the retained rows. A blank cell on a
+        // later row states nothing (as everywhere else in the package, only the first retained
+        // row's value is the profile's), but two different stated values conflict, and a profile
+        // whose first retained row has no usable value is refused rather than filled in.
+        let dose_of = |r: usize| dose_vec[r];
+        let first = retained[0];
+        if !dose_of(first).is_finite() || dose_of(first) <= 0.0 {
+            return Err(Error::from(format!(
+                "profile {id:?} has a missing or non-positive dose on its first retained row \
+                 (data row {}); supply the dose or exclude the row",
+                first + 1
+            )));
+        }
+        if let Some(&other) = retained
+            .iter()
+            .find(|&&r| !dose_of(r).is_nan() && dose_of(r) != dose_of(first))
+        {
+            return Err(Error::from(format!(
+                "profile {id:?} has conflicting doses on its retained rows: {} (data row {}) and {} \
+                 (data row {}); the dose must be constant within a profile",
+                dose_of(first),
+                first + 1,
+                dose_of(other),
+                other + 1
+            )));
+        }
+        // Route: recognised on the first retained row, and never contradicted by another.
+        let route_of = |r: usize| parse_route_str_r(&route_vec[r]);
+        let route_first = route_of(first).ok_or_else(|| {
+            Error::from(format!(
+                "profile {id:?} has an unrecognised route {:?} on its first retained row (data row {})",
+                route_vec[first],
+                first + 1
+            ))
+        })?;
+        if let Some(&other) = retained
+            .iter()
+            .find(|&&r| !route_vec[r].trim().is_empty() && route_of(r) != Some(route_first))
+        {
+            return Err(Error::from(format!(
+                "profile {id:?} has conflicting routes on its retained rows: {:?} (data row {}) and \
+                 {:?} (data row {})",
+                route_vec[first],
+                first + 1,
+                route_vec[other],
+                other + 1
+            )));
+        }
+        // Infusion duration: required for an infusion, never guessed.
+        let administration = match route_first {
             opnca_ml::AdministrationRoute::IvBolus => opnca_ml::Administration::iv_bolus(),
             opnca_ml::AdministrationRoute::Oral => opnca_ml::Administration::oral(),
             opnca_ml::AdministrationRoute::Infusion => {
-                let dur = tinf.unwrap_or(1.0);
-                opnca_ml::Administration::infusion(dur).map_err(|e| Error::from(e.to_string()))?
+                let durations = tinf_vec.as_ref().ok_or_else(|| {
+                    Error::from(format!(
+                        "profile {id:?} is an infusion but no infusion_duration was supplied"
+                    ))
+                })?;
+                let d = durations[first];
+                if !d.is_finite() || d <= 0.0 {
+                    return Err(Error::from(format!(
+                        "profile {id:?} has a missing or non-positive infusion duration on its \
+                         first retained row (data row {})",
+                        first + 1
+                    )));
+                }
+                if let Some(&other) = retained
+                    .iter()
+                    .find(|&&r| !durations[r].is_nan() && durations[r] != d)
+                {
+                    return Err(Error::from(format!(
+                        "profile {id:?} has conflicting infusion durations on its retained rows: \
+                         {} (data row {}) and {} (data row {})",
+                        d,
+                        first + 1,
+                        durations[other],
+                        other + 1
+                    )));
+                }
+                opnca_ml::Administration::infusion(d).map_err(|e| Error::from(e.to_string()))?
             }
         };
-
-        let p = opnca_ml::FimProfile {
-            profile_id: id,
-            times: sorted_times,
-            concentrations: sorted_concs,
-            dose: d,
-            administration,
+        // LLOQ: one value per profile. Different profiles may differ; a profile whose own
+        // retained rows disagree is refused rather than fitted with one of the values.
+        let profile_lloq = match &lloq_vec {
+            None => None,
+            Some(values) => {
+                let mut distinct: Vec<f64> = Vec::new();
+                for &r in &retained {
+                    let v = values[r];
+                    if v.is_finite() && !distinct.contains(&v) {
+                        distinct.push(v);
+                    }
+                }
+                if distinct.len() > 1 {
+                    return Err(Error::from(format!(
+                        "profile {id:?} has more than one LLOQ on its retained rows ({}); the \
+                         likelihood supports one LLOQ per profile (different profiles may differ), \
+                         so this is an unsupported policy",
+                        distinct
+                            .iter()
+                            .map(|v| v.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )));
+                }
+                distinct.first().copied()
+            }
         };
-        p.validate().map_err(|e| Error::from(e.to_string()))?;
-        profiles.push(p);
+        if !lognormal && retained.iter().any(|&r| flag(&blq_vec, r)) {
+            return Err(Error::from(format!(
+                "profile {id:?} has BLQ observations, which only the lognormal error model \
+                 censors; use error_model = \"lognormal\", or flag them missing or excluded"
+            )));
+        }
+
+        let observations: Vec<opnca_ml::FimObservation> = rows
+            .iter()
+            .map(|&r| {
+                let state = if flag(&excluded_vec, r) {
+                    opnca_ml::ObservationState::Excluded
+                } else if flag(&missing_vec, r) {
+                    opnca_ml::ObservationState::Missing
+                } else if flag(&blq_vec, r) {
+                    opnca_ml::ObservationState::Blq
+                } else {
+                    opnca_ml::ObservationState::Quantified
+                };
+                opnca_ml::FimObservation {
+                    time: times_vec[r],
+                    concentration: (!concs_vec[r].is_nan()).then_some(concs_vec[r]),
+                    state,
+                }
+            })
+            .collect();
+        let (profile, counts) = opnca_ml::FimProfile::from_observations(
+            id,
+            dose_of(first),
+            administration,
+            profile_lloq,
+            &observations,
+            predose_policy,
+        )
+        .map_err(|e| Error::from(e.to_string()))?;
+        acc.retained = counts.retained as i32;
+        acc.excluded = counts.excluded as i32;
+        acc.missing = counts.missing as i32;
+        acc.predose = counts.predose as i32;
+        acc.blq = counts.blq as i32;
+        match profile.validate() {
+            Ok(()) => profiles.push(profile),
+            Err(e) => {
+                acc.status = "skipped".into();
+                acc.reason = format!("INELIGIBLE: {e}");
+            }
+        }
+        accounting.push(acc);
     }
+
+    // Which profile do the profile and initial-estimate modes fit? The one named by
+    // `profile_id`, or the first profile of the data. If it cannot be fitted the call says
+    // why; it never falls through to a different subject.
+    let cohort_mode = mode == "cohort";
+    let selected_index = if cohort_mode {
+        None
+    } else {
+        let wanted = match profile_id {
+            Nullable::NotNull(p) if !p.trim().is_empty() => p.to_string(),
+            _ => first_in_data,
+        };
+        if !rows_of.contains_key(&wanted) {
+            return Err(Error::from(format!(
+                "profile_id {wanted:?} is not in the data"
+            )));
+        }
+        match profiles.iter().position(|p| p.profile_id == wanted) {
+            Some(i) => Some(i),
+            None => {
+                let reason = accounting
+                    .iter()
+                    .find(|a| a.profile == wanted)
+                    .map(|a| a.reason.clone())
+                    .unwrap_or_default();
+                return Err(Error::from(format!(
+                    "profile {wanted:?} cannot be fitted ({reason}); no other profile was fitted \
+                     in its place"
+                )));
+            }
+        }
+    };
 
     if profiles.is_empty() {
-        return Err(Error::from("no valid profiles in dataset"));
+        let reasons: Vec<String> = accounting
+            .iter()
+            .map(|a| format!("{}: {}", a.profile, a.reason))
+            .collect();
+        return Err(Error::from(format!(
+            "no profile is eligible for fitting ({})",
+            reasons.join("; ")
+        )));
     }
-
-    let default_route = profiles[0].administration.route;
+    let fit_index = selected_index.unwrap_or(0);
+    let default_route = profiles[fit_index].administration.route;
 
     let error_structure = match error_model.to_lowercase().as_str() {
         "additive" => opnca_ml::ResidualErrorStructure::Additive { sigma_add },
@@ -4461,9 +4763,10 @@ fn rust_fim(
             sigma_add,
             sigma_prop,
         },
+        // The LLOQ is per profile (`FimProfile::lloq`), not a cohort-wide constant.
         _ => opnca_ml::ResidualErrorStructure::LogNormal {
             sigma_log: sigma,
-            lloq: lloq_opt,
+            lloq: None,
         },
     };
 
@@ -4492,7 +4795,7 @@ fn rust_fim(
         iiv_minimum_practical_variability_pct: iiv_min_variability,
     };
 
-    match mode {
+    let result: extendr_api::Result<List> = match mode {
         "cohort" => {
             let report = opnca_ml::identify_cohort_base_model(&profiles, &search_config)
                 .map_err(|e| Error::from(e.to_string()))?;
@@ -4764,7 +5067,7 @@ fn rust_fim(
             )
         }
         "profile" => {
-            let report = opnca_ml::identify_base_model(&profiles[0], &search_config)
+            let report = opnca_ml::identify_base_model(&profiles[fit_index], &search_config)
                 .map_err(|e| Error::from(e.to_string()))?;
 
             let ranks: Vec<i32> = (1..=report.ranked_candidates.len() as i32).collect();
@@ -4864,8 +5167,8 @@ fn rust_fim(
             // observed span, evaluated through the winning fit's own
             // PkManifoldModel - not a re-derivation, this is the same model
             // `win` already carries its estimated parameters on.
-            let observed_time = profiles[0].times.clone();
-            let observed_concentration = profiles[0].concentrations.clone();
+            let observed_time = profiles[fit_index].times.clone();
+            let observed_concentration = profiles[fit_index].concentrations.clone();
             let t_max = observed_time.iter().cloned().fold(0.0_f64, f64::max);
             let fitted_time: Vec<f64> = (0..=200).map(|i| t_max * (i as f64) / 200.0).collect();
             let fitted_concentration = win
@@ -4971,13 +5274,13 @@ fn rust_fim(
             let target_structure = if let Some(spec) = target_spec {
                 resolve_target_structure(spec, default_route)?
             } else {
-                let ident = opnca_ml::identify_base_model(&profiles[0], &search_config)
+                let ident = opnca_ml::identify_base_model(&profiles[fit_index], &search_config)
                     .map_err(|e| Error::from(e.to_string()))?;
                 ident.recommended_structure
             };
 
             let report = opnca_ml::provide_robust_initial_estimates(
-                &profiles[0],
+                &profiles[fit_index],
                 target_structure,
                 &search_config,
             )
@@ -5038,7 +5341,61 @@ fn rust_fim(
         other => Err(Error::from(format!(
             "unrecognized mode {other:?} (expected cohort, profile, or initial_estimates)"
         ))),
+    };
+
+    // Row accounting for every profile in the data, fitted or skipped, so a caller can see
+    // what was left out and why. The existing result fields are unchanged.
+    let result = result?;
+    let mut names: Vec<String> = Vec::new();
+    let mut values: Vec<Robj> = Vec::new();
+    for (name, value) in result.iter() {
+        names.push(name.to_string());
+        values.push(value);
     }
+    names.push("observation_accounting".into());
+    values.push(
+        List::from_names_and_values(
+            [
+                "profile_id",
+                "supplied",
+                "retained",
+                "excluded",
+                "missing",
+                "predose",
+                "blq",
+                "status",
+                "reason",
+            ],
+            [
+                Robj::from(
+                    accounting
+                        .iter()
+                        .map(|a| a.profile.clone())
+                        .collect::<Vec<_>>(),
+                ),
+                Robj::from(accounting.iter().map(|a| a.supplied).collect::<Vec<_>>()),
+                Robj::from(accounting.iter().map(|a| a.retained).collect::<Vec<_>>()),
+                Robj::from(accounting.iter().map(|a| a.excluded).collect::<Vec<_>>()),
+                Robj::from(accounting.iter().map(|a| a.missing).collect::<Vec<_>>()),
+                Robj::from(accounting.iter().map(|a| a.predose).collect::<Vec<_>>()),
+                Robj::from(accounting.iter().map(|a| a.blq).collect::<Vec<_>>()),
+                Robj::from(
+                    accounting
+                        .iter()
+                        .map(|a| a.status.clone())
+                        .collect::<Vec<_>>(),
+                ),
+                Robj::from(
+                    accounting
+                        .iter()
+                        .map(|a| a.reason.clone())
+                        .collect::<Vec<_>>(),
+                ),
+            ],
+        )?
+        .into_robj(),
+    );
+    List::from_names_and_values(names, values)
 }
 
 fn opnca_nonnull(x: Nullable<Doubles>, name: &str) -> extendr_api::Result<Doubles> {

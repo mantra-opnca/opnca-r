@@ -14,6 +14,11 @@ opnca_fim(
   route = "ROUTE",
   infusion_duration = NULL,
   lloq = NULL,
+  excluded = NULL,
+  blq = NULL,
+  missing = NULL,
+  predose = c("omit", "error"),
+  profile_id = NULL,
   mode = c("cohort", "profile", "initial_estimates"),
   error_model = c("lognormal", "additive", "proportional", "combined"),
   sigma = 0.1,
@@ -52,7 +57,38 @@ there, and anything else (or a missing column) is an error.}
 
 \item{infusion_duration}{Column name for fixed IV infusion duration in hours, or a single numeric scalar.}
 
-\item{lloq}{Column name for Lower Limit of Quantification (LLOQ), or a single numeric scalar.}
+\item{lloq}{Column name for the Lower Limit of Quantification (LLOQ), or a single numeric scalar.
+The LLOQ is applied per profile: profiles may have different LLOQs, but one profile's retained rows
+must carry a single value (otherwise the call stops and names the profile). Used by the \code{"lognormal"}
+error model, which treats a flagged BLQ row, a zero, and any concentration at or below the LLOQ as
+left-censored. Without an LLOQ, a BLQ-flagged row is an error: no LLOQ (or LLOQ/2) is assumed.}
+
+\item{excluded, blq, missing}{Optional names of logical state-mask columns of \code{data} (a name that is not a
+column is an error; \code{NA} in a mask is an error naming the row). They are resolved before anything is
+fitted, as in \code{\link[=opnca]{opnca()}}:
+\itemize{
+\item \code{excluded} rows are out of the analysis. They may have a blank dose, route or concentration
+without affecting their profile, they never define the profile's dose, route or infusion
+duration, and a profile whose rows are all excluded is skipped (it is not in any cohort
+denominator, count or estimate) and reported in \code{observation_accounting}.
+\item \code{missing} rows have no assay result and are dropped. A blank concentration is not turned into
+a zero.
+\item \code{blq} rows are real results below the quantification limit and stay in the fit as left-censored
+observations at the profile's LLOQ (lognormal model only).
+}
+Dose, route and infusion duration are read from each profile's retained (non-excluded) rows, must agree
+there, and are never taken from another profile. A retained row with a missing dose, or two retained
+rows with different doses or routes, stops the call and names the profile and the data rows.}
+
+\item{predose}{What to do with a retained observation at a negative time (a predose sample). The model
+starts at the dose, so a predose observation cannot be fitted: \code{"omit"} (default) leaves it out of the
+fit and counts it in \code{observation_accounting}; \code{"error"} stops. A predose value is never moved to time 0,
+treated as a postdose observation, or forced to zero. To keep it out of the count as well, flag it in
+\code{excluded}. \code{\link[=opnca]{opnca()}} is unaffected: its own predose handling is documented there.}
+
+\item{profile_id}{(\code{mode = "profile"} and \code{"initial_estimates"}) The profile to fit. By default the first
+profile in \code{data}. If the chosen profile cannot be fitted (for example all its observations are excluded)
+the call stops and says why; it never fits a different subject in its place.}
 
 \item{mode}{Analysis mode: \code{"cohort"} (default, whole-cohort structural synthesis and IIV screen), \code{"profile"} (individual candidate ranking), or \code{"initial_estimates"} (NCA-anchored initial estimates).}
 
@@ -106,6 +142,8 @@ An object of class \code{opnca_fim} containing:
 \item \code{fitted_curve} (\code{mode = "profile"} only): Data frame of a dense \code{time}/\code{concentration} curve from the winning fit's own model, for plotting a fitted-curve-vs-observed overlay.
 \item \code{fitted_curves} (\code{mode = "profile"} with \code{top_k > 0}): Long-format data frame (\code{structure}, \code{rank}, \code{time}, \code{concentration}) of fitted curves for the top \code{top_k} ranked candidates.
 \item \code{candidate_parameters} (\code{mode = "profile"} with \code{top_k > 0}): Long-format data frame (\code{structure}, \code{rank}, \code{parameter}, \code{estimate}, \code{standard_error}, \code{rse_pct}) for the same candidates.
+\item \code{observation_accounting}: One row per profile in \code{data}: \code{supplied}, \code{retained}, \code{excluded}, \code{missing}, \code{predose} (omitted) and \code{blq} row counts, a \code{status} (\code{"fit"} or \code{"skipped"}) and, for a skipped profile, a \code{reason} (\code{ALL_EXCLUDED} or \code{INELIGIBLE}, with the cause). \code{retained} is the number of observations the fit used.
+\item \code{skipped_profiles}: The \code{observation_accounting} rows with \code{status == "skipped"}.
 }
 }
 \description{

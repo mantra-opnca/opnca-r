@@ -378,6 +378,7 @@ fn calibrate_scenario(
             concentrations,
             dose: scenario.true_model.dose,
             administration: scenario.administration,
+            lloq: None,
         };
         let search = ModelSearchConfig {
             candidate_pool: Some(default_candidate_pool(scenario.administration.route)),

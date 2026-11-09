@@ -42,7 +42,8 @@ pub struct RawColumns {
     pub blq: Option<Vec<bool>>,
     pub missing: Option<Vec<bool>>,
     pub excluded: Option<Vec<bool>>,
-    /// Dosing interval (tau) per row; the first row of each profile is used.
+    /// Dosing interval (tau) per row; resolved from the profile's retained (non-excluded)
+    /// rows, which must agree.
     pub interval: Option<Vec<f64>>,
 }
 
@@ -151,6 +152,18 @@ pub fn read_csv(path: &Path, columns: &CsvColumns) -> Result<RawColumns, IoError
                     reason: e.to_string(),
                 })
         };
+        // A blank metadata cell on an excluded row is not an error: the row is out of the
+        // analysis, so it cannot define (or block) its profile's dose, duration, interval or
+        // LLOQ. The batch builder resolves those from the retained rows only. A blank cell on
+        // a retained row is still rejected.
+        let parse_f64_unless_excluded_blank =
+            |col: &str, idx: usize, excluded: bool| -> Result<f64, IoError> {
+                if excluded && record[idx].trim().is_empty() {
+                    Ok(f64::NAN)
+                } else {
+                    parse_f64(col, idx)
+                }
+            };
         let parse_bool = |col: &str, idx: usize| -> Result<bool, IoError> {
             let raw = record[idx].trim().to_ascii_lowercase();
             match raw.as_str() {
@@ -187,24 +200,33 @@ pub fn read_csv(path: &Path, columns: &CsvColumns) -> Result<RawColumns, IoError
             )?);
         }
         let raw_conc = record[conc_idx].trim();
-        if raw_conc.is_empty() && (row_missing || row_blq) {
+        if raw_conc.is_empty() && (row_missing || row_blq || row_excluded) {
             concentration.push(0.0);
         } else {
             concentration.push(parse_f64(&columns.concentration, conc_idx)?);
         }
-        dose.push(parse_f64(&columns.dose, dose_idx)?);
+        dose.push(parse_f64_unless_excluded_blank(
+            &columns.dose,
+            dose_idx,
+            row_excluded,
+        )?);
         route.push(record[route_idx].trim().to_string());
         if let (Some(idx), Some(values)) = (duration_idx, infusion_duration.as_mut()) {
-            values.push(parse_f64(
+            values.push(parse_f64_unless_excluded_blank(
                 columns
                     .infusion_duration
                     .as_deref()
                     .unwrap_or("INFUSION_DURATION"),
                 idx,
+                row_excluded,
             )?);
         }
         if let (Some(idx), Some(values)) = (lloq_idx, lloq.as_mut()) {
-            values.push(parse_f64(columns.lloq.as_deref().unwrap_or("LLOQ"), idx)?);
+            values.push(parse_f64_unless_excluded_blank(
+                columns.lloq.as_deref().unwrap_or("LLOQ"),
+                idx,
+                row_excluded,
+            )?);
         }
         if let Some(values) = blq.as_mut() {
             values.push(row_blq);
@@ -216,9 +238,10 @@ pub fn read_csv(path: &Path, columns: &CsvColumns) -> Result<RawColumns, IoError
             values.push(row_excluded);
         }
         if let (Some(idx), Some(values)) = (interval_idx, interval.as_mut()) {
-            values.push(parse_f64(
+            values.push(parse_f64_unless_excluded_blank(
                 columns.interval.as_deref().unwrap_or("TAU"),
                 idx,
+                row_excluded,
             )?);
         }
     }
@@ -264,12 +287,12 @@ pub fn parse_route(raw: &str) -> Option<Route> {
 pub fn route_error(profile_id: &str, row: usize, raw: &str) -> IoError {
     let reason = if raw.trim().is_empty() {
         format!(
-            "ROUTE is required and is read from each profile's first row; profile \
+            "ROUTE is required and is read from each profile's first retained (non-excluded) row; profile \
              {profile_id:?} has a blank route. Expected one of {ACCEPTED_ROUTES}"
         )
     } else {
         format!(
-            "unrecognised route for profile {profile_id:?} (read from its first row). \
+            "unrecognised route for profile {profile_id:?} (read from its first retained row). \
              Expected one of {ACCEPTED_ROUTES}"
         )
     };
@@ -302,6 +325,37 @@ pub fn batch_from_columns_with_units(
     cols: &RawColumns,
     units: &UnitSpecification,
 ) -> Result<BatchInput, IoError> {
+    batch_from_columns_resolved(cols, units).map(|(batch, _)| batch)
+}
+
+/// How a profile's dose, route, infusion duration and interval were resolved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileResolution {
+    /// Every row of the profile is excluded: it contributes no data and no metadata. Its
+    /// route and dose cells are placeholders that no usable cell can read, and its results
+    /// are reported as insufficient data rather than computed.
+    pub all_excluded: bool,
+    /// 0-based index into the raw columns of the row the metadata was read from (the first
+    /// retained row in actual-time order, or the first row of an all-excluded profile).
+    pub source_row: usize,
+}
+
+/// Like [`batch_from_columns_with_units`], and also reports how each profile's metadata was
+/// resolved.
+///
+/// Dose, route, infusion duration and dosing interval are read from the profile's first
+/// **retained** (non-excluded) row in actual-time order, never from an excluded one, so an
+/// excluded row (a predose record, a withdrawn sample) cannot block or contaminate a retained
+/// profile. As always, only that row is read: whether other rows of a profile state a different
+/// value is a data-quality question that `opnca-application` (the `inconsistent_metadata`
+/// check) and the R app QC report. A profile whose every row is excluded contributes no data
+/// and cannot block other profiles; it is reported through
+/// [`ProfileResolution::all_excluded`]. With no excluded rows the result is identical to
+/// reading the profile's first row.
+pub fn batch_from_columns_resolved(
+    cols: &RawColumns,
+    units: &UnitSpecification,
+) -> Result<(BatchInput, Vec<ProfileResolution>), IoError> {
     let units = units.validated()?;
     let n_rows = cols.ids.len();
     if n_rows == 0 {
@@ -397,20 +451,37 @@ pub fn batch_from_columns_with_units(
     let mut route = Vec::with_capacity(n_profiles);
     let mut profile_ids = Vec::with_capacity(n_profiles);
 
+    let mut resolutions = Vec::with_capacity(n_profiles);
     for (i, rows) in sorted_rows.iter().enumerate() {
         profile_ids.push(ProfileId(order[i].to_string()));
-        dose[[i, 0]] = cols.dose[rows[0]];
+        let is_excluded = |row: usize| cols.excluded.as_ref().is_some_and(|x| x[row]);
+        let retained: Vec<usize> = rows.iter().copied().filter(|&r| !is_excluded(r)).collect();
+        let all_excluded = retained.is_empty();
+        let source = retained.first().copied().unwrap_or(rows[0]);
+        dose[[i, 0]] = cols.dose[source];
         if let (Some(values), Some(tensor)) = (&cols.infusion_duration, infusion_duration.as_mut())
         {
-            tensor[[i, 0]] = values[rows[0]];
+            tensor[[i, 0]] = values[source];
         }
         if let (Some(values), Some(tensor)) = (&cols.interval, interval_bounds.as_mut()) {
-            tensor[[i, 0]] = values[rows[0]];
+            tensor[[i, 0]] = values[source];
         }
-        let raw_route = &cols.route[rows[0]];
-        route.push(
-            parse_route(raw_route).ok_or_else(|| route_error(order[i], rows[0] + 1, raw_route))?,
-        );
+        let route_of_profile = if all_excluded {
+            // No retained row defines the route. Use the first row that parses; otherwise a
+            // placeholder that nothing reads (no usable cell, and the profile is reported as
+            // insufficient data). There is deliberately no default for a retained profile.
+            rows.iter()
+                .find_map(|&r| parse_route(&cols.route[r]))
+                .unwrap_or(Route::Extravascular)
+        } else {
+            let raw_route = &cols.route[source];
+            parse_route(raw_route).ok_or_else(|| route_error(order[i], source + 1, raw_route))?
+        };
+        route.push(route_of_profile);
+        resolutions.push(ProfileResolution {
+            all_excluded,
+            source_row: source,
+        });
 
         for (t, &row) in rows.iter().enumerate() {
             actual_time[[i, t]] = cols.actual_time[row];
@@ -435,7 +506,7 @@ pub fn batch_from_columns_with_units(
         // scheduled samples and never enter provenance as such.
     }
 
-    Ok(BatchInput {
+    let batch = BatchInput {
         concentration,
         actual_time,
         nominal_time,
@@ -456,7 +527,8 @@ pub fn batch_from_columns_with_units(
             first_dose_profile_index: None,
             units,
         },
-    })
+    };
+    Ok((batch, resolutions))
 }
 
 /// Compute profile count and maximum sampling horizon `(n_profiles, max_t)` from raw columns.
@@ -1353,6 +1425,120 @@ mod tests {
             .metadata
             .interval_bounds
             .is_none());
+    }
+
+    /// ADaM-style table: S1 has an excluded predose row with blank route and dose; S2 is
+    /// fully excluded with no dose and no route; S3 is an ordinary profile.
+    fn adam_like() -> RawColumns {
+        RawColumns {
+            ids: vec![
+                "S1".into(),
+                "S1".into(),
+                "S1".into(),
+                "S2".into(),
+                "S2".into(),
+                "S3".into(),
+                "S3".into(),
+            ],
+            actual_time: vec![-0.25, 1.0, 2.0, 0.0, 1.0, 0.0, 1.0],
+            nominal_time: None,
+            concentration: vec![0.0, 10.0, 6.0, 0.0, 0.0, 9.0, 5.0],
+            dose: vec![f64::NAN, 100.0, 100.0, f64::NAN, f64::NAN, 50.0, 50.0],
+            route: vec![
+                "".into(),
+                "extravascular".into(),
+                "extravascular".into(),
+                "".into(),
+                "".into(),
+                "iv-bolus".into(),
+                "iv-bolus".into(),
+            ],
+            infusion_duration: None,
+            lloq: None,
+            blq: None,
+            missing: None,
+            excluded: Some(vec![true, false, false, true, true, false, false]),
+            interval: None,
+        }
+    }
+
+    #[test]
+    fn metadata_is_resolved_from_retained_rows_not_the_earliest_excluded_row() {
+        let (batch, resolution) =
+            batch_from_columns_resolved(&adam_like(), &UnitSpecification::default()).unwrap();
+        // S1: the excluded predose row (blank route, NaN dose) no longer defines the profile.
+        assert_eq!(batch.metadata.dose[[0, 0]], 100.0);
+        assert_eq!(batch.metadata.route[0], Route::Extravascular);
+        assert_eq!(resolution[0].source_row, 1);
+        assert!(!resolution[0].all_excluded);
+        // The excluded predose cell stays in the tensor, flagged, at its actual time.
+        assert_eq!(batch.actual_time[[0, 0]], -0.25);
+        assert!(batch.excluded[[0, 0]]);
+        // S2 is fully excluded: reported as such, and it does not block S3.
+        assert!(resolution[1].all_excluded);
+        assert!(!resolution[2].all_excluded);
+        assert_eq!(batch.metadata.dose[[2, 0]], 50.0);
+        assert_eq!(batch.metadata.route[2], Route::IntravenousBolus);
+    }
+
+    #[test]
+    fn only_the_first_retained_row_is_read_and_excluded_rows_never_are() {
+        // A later retained row that states a different dose does not change the profile's
+        // (that is reported by the application's metadata check, as before).
+        let mut cols = adam_like();
+        cols.dose[2] = 120.0;
+        let (batch, _) = batch_from_columns_resolved(&cols, &UnitSpecification::default()).unwrap();
+        assert_eq!(batch.metadata.dose[[0, 0]], 100.0);
+
+        // Whatever an EXCLUDED row says is irrelevant, even an unparseable route.
+        let mut cols = adam_like();
+        cols.dose[0] = 999.0;
+        cols.route[0] = "oral-junk".into();
+        let (batch, _) = batch_from_columns_resolved(&cols, &UnitSpecification::default()).unwrap();
+        assert_eq!(batch.metadata.dose[[0, 0]], 100.0);
+        assert_eq!(batch.metadata.route[0], Route::Extravascular);
+    }
+
+    #[test]
+    fn blank_later_cells_state_nothing() {
+        // Only the first retained row carries the route and dose: the long-standing ADaM-style
+        // layout. Later blanks are not read and do not conflict.
+        let mut cols = adam_like();
+        cols.dose[2] = f64::NAN;
+        cols.route[2] = "".into();
+        let (batch, _) = batch_from_columns_resolved(&cols, &UnitSpecification::default()).unwrap();
+        assert_eq!(batch.metadata.dose[[0, 0]], 100.0);
+        assert_eq!(batch.metadata.route[0], Route::Extravascular);
+    }
+
+    #[test]
+    fn a_retained_profile_with_a_blank_route_still_fails() {
+        let mut cols = adam_like();
+        cols.route[1] = "".into();
+        cols.route[2] = "".into();
+        let err = batch_from_columns(&cols).unwrap_err().to_string();
+        assert!(err.contains("ROUTE") && err.contains("retained"), "{err}");
+    }
+
+    #[test]
+    fn no_exclusions_still_reads_the_first_row() {
+        let mut cols = adam_like();
+        cols.excluded = None;
+        cols.dose = vec![100.0, 100.0, 100.0, 7.0, 7.0, 50.0, 50.0];
+        cols.route = vec![
+            "extravascular".into(),
+            "extravascular".into(),
+            "extravascular".into(),
+            "iv-bolus".into(),
+            "iv-bolus".into(),
+            "iv-bolus".into(),
+            "iv-bolus".into(),
+        ];
+        let (batch, resolution) =
+            batch_from_columns_resolved(&cols, &UnitSpecification::default()).unwrap();
+        assert!(resolution.iter().all(|r| !r.all_excluded));
+        assert_eq!(batch.metadata.dose[[0, 0]], 100.0);
+        assert_eq!(batch.metadata.dose[[1, 0]], 7.0);
     }
 
     #[test]

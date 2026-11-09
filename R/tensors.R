@@ -116,7 +116,7 @@ opnca_tensors <- function(data,
   if (length(absent) > 0L) {
     stop("column(s) not found in data: ", paste0("'", absent, "'", collapse = ", "), call. = FALSE)
   }
-  .opnca_check_route(data, route, id, time)
+  .opnca_check_route(data, route, id, time, excluded)
   optional <- .opnca_optional_columns(
     data,
     lloq = lloq, nominal_time = nominal_time, blq = blq, missing = missing, excluded = excluded

@@ -890,6 +890,21 @@
   }
 
   by_id <- split(seq_along(ids), ids)
+  # A row flagged excluded is out of the analysis: it cannot make a profile usable, supply its
+  # dose or route, or be a duplicate of a retained sample. The checks below read retained rows
+  # only; a profile with no retained row is reported once, as excluded, and nothing else about
+  # it is (it has no data to judge).
+  retained <- if (is.null(excluded)) rep(TRUE, length(ids)) else !(as.logical(data[[excluded]]) %in% TRUE)
+  by_id_all <- by_id
+  by_id <- lapply(by_id, function(i) i[retained[i]])
+  all_excluded <- names(by_id)[lengths(by_id) == 0L]
+  by_id <- by_id[lengths(by_id) > 0L]
+  if (length(all_excluded) > 0L) {
+    add("info", "profile_all_excluded", paste0(
+      length(all_excluded), " profile(s) have every row flagged as excluded, so they are left out of the analysis and of every cohort count: ",
+      .opnca_app_qc_ids(all_excluded), "."
+    ), all_excluded)
+  }
   usable <- vapply(by_id, function(i) sum(is.finite(t_num[i]) & is.finite(c_num[i]) & c_num[i] > 0), integer(1))
   none <- names(by_id)[usable == 0L]
   few <- setdiff(names(by_id)[usable < 3L], none)
@@ -906,7 +921,7 @@
     ), few)
   }
 
-  dup <- duplicated(data.frame(id = ids, time = t_num, stringsAsFactors = FALSE)) & is.finite(t_num)
+  dup <- retained & duplicated(data.frame(id = ids, time = t_num, keep = retained, stringsAsFactors = FALSE)) & is.finite(t_num)
   if (any(dup)) {
     add("warning", "duplicate_times", paste0(
       sum(dup), " row(s) repeat a time already present in the same profile: ", .opnca_app_qc_ids(ids[dup]), "."
@@ -922,10 +937,11 @@
 
   if (!is.null(dose)) {
     d_num <- suppressWarnings(as.numeric(data[[dose]]))
-    if (any(is.na(d_num) | d_num <= 0)) {
+    bad_dose <- retained & (is.na(d_num) | d_num <= 0)
+    if (any(bad_dose)) {
       add("warning", "dose_invalid", paste0(
-        sum(is.na(d_num) | d_num <= 0), " row(s) have a missing or non-positive dose; dose-based parameters (clearance, volume) will be unavailable for those profiles."
-      ), ids[is.na(d_num) | d_num <= 0])
+        sum(bad_dose), " row(s) have a missing or non-positive dose; dose-based parameters (clearance, volume) will be unavailable for those profiles."
+      ), ids[bad_dose])
     }
     varying <- names(by_id)[vapply(by_id, function(i) length(unique(d_num[i][is.finite(d_num[i])])) > 1L, logical(1))]
     if (length(varying) > 0L) {
@@ -936,7 +952,7 @@
     }
   }
   # The route is required (it decides which parameters can be estimated) and is
-  # read from each profile's earliest row, so these are errors: opnca() would
+  # read from each profile's earliest retained row, so these are errors: opnca() would
   # refuse the data.
   accepted <- .opnca_route_accepted_text()
   if (is.null(route) || !(route %in% names(data))) {
@@ -946,7 +962,8 @@
     ))
   } else {
     r <- as.character(data[[route]])
-    ord <- order(t_num, seq_along(ids))
+    candidates <- which(retained)
+    ord <- candidates[order(t_num[candidates], candidates)]
     first <- logical(length(ids))
     first[ord[!duplicated(ids[ord])]] <- TRUE
     blank <- first & (is.na(r) | !nzchar(trimws(r)))
@@ -959,7 +976,7 @@
     if (length(by_route) > 0L) {
       add("warning", "route_varies", paste0(
         length(by_route), " profile(s) have more than one route value: ", .opnca_app_qc_ids(by_route), ". ",
-        "opnca reads each profile's route from its earliest row. The Route grouping view is unavailable."
+        "opnca reads each profile's route from its earliest retained row. The Route grouping view is unavailable."
       ), by_route, view = "route")
     }
     known <- .opnca_route_normalise(unlist(.opnca_route_values(), use.names = FALSE))
@@ -985,14 +1002,14 @@
     if (inherits(check, "error") && !grepl("not constant within profile", conditionMessage(check), fixed = TRUE)) {
       add("error", "group_invalid", paste0("Grouping column '", g, "' cannot be used: ", conditionMessage(check)))
     } else if (inherits(check, "error")) {
-      varying <- names(by_id)[vapply(by_id, function(i) length(unique(key[i])) > 1L, logical(1))]
+      varying <- names(by_id_all)[vapply(by_id_all, function(i) length(unique(key[i])) > 1L, logical(1))]
       add("error", "group_inconsistent", paste0(
         "Grouping column '", g, "' changes within ", max(length(varying), 1L), " profile(s)",
         if (length(varying)) paste0(": ", .opnca_app_qc_ids(varying)) else "",
         ". A grouping value must be constant within a profile; map a subject ID that separates the profiles or correct the data."
       ), varying)
     } else {
-      absent <- names(by_id)[vapply(by_id, function(i) all(is.na(v[i])), logical(1))]
+      absent <- names(by_id_all)[vapply(by_id_all, function(i) all(is.na(v[i])), logical(1))]
       if (length(absent) > 0L) {
         add("warning", "group_missing", paste0(
           length(absent), " profile(s) have no '", g, "' value; they are shown as their own (missing) group: ",
@@ -1088,7 +1105,10 @@
     summary = list(
       n_terminal_capable = n_capable,
       n_rows = nrow(data),
-      n_subjects = length(by_id),
+      # Profiles in the loaded data, as before; `n_profiles_excluded` of them have no retained
+      # row. The observation counts below are over retained rows of the other profiles.
+      n_subjects = length(by_id_all),
+      n_profiles_excluded = length(all_excluded),
       obs_min = if (length(counts)) min(counts) else NA_integer_,
       obs_median = if (length(counts)) .opnca_app_median(counts) else NA_real_,
       obs_max = if (length(counts)) max(counts) else NA_integer_,
@@ -1772,42 +1792,33 @@
     )))
   }
 
-  # opnca_fim() itself has no excluded-observation concept (unlike opnca()/
-  # opnca_morphometry()'s native `excluded`/`excluded_col` mask) - dropping
-  # excluded rows here, before they ever reach opnca_fim(), is this app's
-  # own equivalent: it lets outliers applied from the Outliers tab (see
-  # .opnca_route_dataset_exclude) actually change what FIM fits, without
-  # needing a new opnca_fim()/rust_fim() parameter.
+  # The excluded mask goes to opnca_fim() natively (`excluded =`), like opnca() and
+  # opnca_morphometry(): excluded rows are resolved there, before any fit, and the call
+  # reports what was left out. The request key stays `excluded_col`.
   excluded_col <- args$excluded_col
   args$excluded_col <- NULL
-  excluded_rows <- NULL
-  if (!is.null(excluded_col) && nzchar(excluded_col)) {
-    excluded_values <- as.logical(data[[excluded_col]])
-    keep_rows <- is.na(excluded_values) | !excluded_values
-    excluded_rows <- data[!keep_rows, , drop = FALSE]
-    data <- data[keep_rows, , drop = FALSE]
-  }
+  if (is.null(excluded_col) || !nzchar(excluded_col)) excluded_col <- NULL
+  args$excluded <- excluded_col
+  excluded_values <- if (is.null(excluded_col)) rep(FALSE, nrow(data)) else as.logical(data[[excluded_col]]) %in% TRUE
 
-  # `mode = "profile"` always analyzes whichever subject is first in row
-  # order (opnca_fim()/rust_fim() have no per-call "which profile" argument)
-  # - the app instead lets the caller narrow `data` down to one subject's
-  # rows first, via an id value the frontend's profile selector supplies.
+  # `mode = "profile"` (and "initial_estimates") fit one profile: the one the frontend's
+  # profile selector names, else the first in the data. opnca_fim() takes it as
+  # `profile_id`, and says why when that profile cannot be fitted instead of fitting a
+  # different subject.
   profile_id <- (body %||% list())$profile_id
-  if (identical(args$mode, "profile") && !is.null(profile_id) && nzchar(profile_id)) {
-    subset_rows <- data[[args$id]] == profile_id
-    if (!any(subset_rows, na.rm = TRUE)) {
-      if (!is.null(excluded_rows) && any(excluded_rows[[args$id]] == profile_id, na.rm = TRUE)) {
-        return(fail(400L, .opnca_error_envelope(
-          "ALL_EXCLUDED",
-          paste0("Every observation of ", profile_id, " is excluded, so there is nothing to fit. Restore some points in Outliers.")
-        )))
-      }
+  has_profile <- !is.null(profile_id) && nzchar(profile_id)
+  if (!identical(args$mode, "cohort") && has_profile) {
+    in_profile <- data[[args$id]] == profile_id
+    if (!any(in_profile, na.rm = TRUE)) {
       return(fail(400L, .opnca_error_envelope("UNKNOWN_PROFILE", paste0("Profile not found: ", profile_id))))
     }
-    data <- data[subset_rows, , drop = FALSE]
-    if (!is.null(excluded_rows)) {
-      excluded_rows <- excluded_rows[excluded_rows[[args$id]] == profile_id, , drop = FALSE]
+    if (all(excluded_values[in_profile %in% TRUE])) {
+      return(fail(400L, .opnca_error_envelope(
+        "ALL_EXCLUDED",
+        paste0("Every observation of ", profile_id, " is excluded, so there is nothing to fit. Restore some points in Outliers.")
+      )))
     }
+    args$profile_id <- profile_id
   }
 
   # `top_k` (fitted curves and parameters of the best k candidates) only exists
@@ -1821,11 +1832,23 @@
   mode <- args$mode
   post <- function(result) {
     result <- unclass(result)
-    if (identical(mode, "profile") && !is.null(excluded_rows)) {
-      # Shown on the chart as crosses so a dropped point is never silent.
-      result$excluded_observations <- lapply(seq_len(nrow(excluded_rows)), function(i) {
-        list(time = excluded_rows[[args$time]][i], concentration = excluded_rows[[args$concentration]][i])
-      })
+    if (identical(mode, "profile")) {
+      # Drawn on the chart apart from the fitted points, so a point that was left out is
+      # never silent: excluded points as crosses, retained predose points (the model
+      # starts at the dose, so they are omitted from the fit, not discarded from the data).
+      of_profile <- if (is.null(result$profile_id)) rep(TRUE, nrow(data)) else data[[args$id]] == result$profile_id
+      of_profile <- of_profile %in% TRUE
+      points <- function(rows) {
+        lapply(which(rows), function(i) {
+          list(time = data[[args$time]][i], concentration = data[[args$concentration]][i])
+        })
+      }
+      if (!is.null(excluded_col)) {
+        result$excluded_observations <- points(of_profile & excluded_values)
+      }
+      result$omitted_predose_observations <- points(
+        of_profile & !excluded_values & suppressWarnings(as.double(data[[args$time]])) < 0
+      )
     }
     result
   }
