@@ -1,4 +1,4 @@
-# opnca (development version)
+# opnca 0.3.3
 
 ## Excluded, predose, BLQ and missing rows in FIM and the other row-level analyses (#60)
 
