@@ -13,6 +13,13 @@
 * App: the FIM view passes the Excluded column to `opnca_fim()` itself instead of dropping the rows first, and the generated R code is `opnca_fim(..., excluded = "<column>")` with `profile_id` for a single subject. The profile chart draws excluded points as crosses and omitted predose points as open diamonds, and the result lists what was left out and which subjects were skipped, with the reason. The data checks read retained rows only for the route, dose, usable concentrations and duplicate times, and report a profile with every row excluded once, as information. The checks response gains `n_profiles_excluded` in its summary.
 * Which functions take which table is documented in the data format article: dose proportionality, the metabolite tools, C-QTc and sampling design need a metric, QTc or prior-scenario table, not concentration-time rows, and the saturable unbound mode of `opnca_metabolite()` takes time and concentration rows without a row-state mapping.
 
+## Linux binaries (#61)
+
+* Each release now publishes prebuilt Linux binaries for R 4.6, `opnca_<version>_R4.6_linux-x86_64.tar.gz` and `opnca_<version>_R4.6_linux-arm64.tar.gz`, built on Ubuntu 24.04, so a user on a cloud VM can install opnca with no Rust toolchain, no C compiler and no root. Each has a `BUILD-INFO.txt` and an entry in `manifest.json` with `platform: "linux"`, `arch`, `r_minor` and `glibc_min`, and is covered by `SHA256SUMS`.
+* `glibc_min` is the highest `GLIBC_` symbol version in the binary's `opnca.so`. The release fails if it is above 2.39, and if `opnca.so` needs any shared library other than glibc, libstdc++, libgcc and R itself. `.github/scripts/linux-so-check.sh` does both checks, at build time and again on the installed library.
+* A verify job installs each Linux binary as a non-root user with Cargo and `rustc` removed from `PATH`, and runs the same smoke test as on macOS and Windows. A Linux binary that does not build or verify blocks the whole release, as on the other platforms.
+* `make-manifest.R` recognises a binary by its release name, because a Linux binary is a `.tar.gz` like the source packages and was previously classified as a source package.
+
 ## Leave the caption off the formatted tables (#59)
 
 * The formatted table of each saved table, `results/tables/<id>.rds`, no longer has a flextable caption. A caption put a paragraph between a reportifyr `{rpfy}:<file>.rds` placeholder and the table, so the placeholder was never filled and the render stopped. A report supplies its own caption through its caption shortcode. The title and any caption text stay in `artifacts.json` (`title`, `caption`); the body, header labels, merged group labels and footnotes of the table, the CSV files and replay are unchanged.

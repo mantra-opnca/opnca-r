@@ -31,7 +31,8 @@ and an [article for every module](https://mantra-opnca.github.io/opnca-r/article
 ## Installation
 
 Each [release](https://github.com/mantra-opnca/opnca-r/releases) carries prebuilt binaries for macOS
-(Apple silicon and Intel) and Windows, which need no Rust toolchain:
+(Apple silicon and Intel), Windows and Linux (x86-64 and arm64, glibc 2.39 or newer), which need no Rust
+toolchain:
 
 ```r
 install.packages("R6")

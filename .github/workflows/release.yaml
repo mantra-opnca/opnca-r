@@ -212,8 +212,18 @@ jobs:
           - {name: macos-x86_64,    os: macos-15-intel,            platform: macos,   arch: x86_64, ext: tgz, target: x86_64-apple-darwin,     cc: cc}
           # R for Windows links with Rtools' MinGW, so the crate builds for the GNU target
           - {name: windows-x86_64,  os: blacksmith-4vcpu-windows-2025, platform: windows, arch: x86_64, ext: zip, target: x86_64-pc-windows-gnu, cc: gcc}
+          # Linux binaries are built on Ubuntu 24.04 (glibc 2.39), the oldest glibc
+          # the release supports: a binary loads on that glibc and anything newer.
+          # `R CMD INSTALL --build` writes a .tar.gz here, so manifest.json
+          # classifies by the asset name (make-manifest.R), not the extension.
+          # (opnca-r#61)
+          - {name: linux-x86_64,    os: blacksmith-4vcpu-ubuntu-2404,     platform: linux, arch: x86_64, ext: tar.gz, target: x86_64-unknown-linux-gnu,  cc: cc}
+          - {name: linux-arm64,     os: blacksmith-4vcpu-ubuntu-2404-arm, platform: linux, arch: arm64,  ext: tar.gz, target: aarch64-unknown-linux-gnu, cc: cc}
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      # The oldest glibc a Linux binary may need (Ubuntu 24.04). The build fails
+      # above it. Keep in step with the runner image and the install article.
+      OPNCA_GLIBC_BASELINE: "2.39"
     steps:
       - uses: actions/checkout@v6
         with:
@@ -302,6 +312,26 @@ jobs:
             fi
           fi
 
+          # Linux: the shared object in the asset itself must not need a newer
+          # glibc than the baseline, and may depend only on glibc, libstdc++,
+          # libgcc_s and R itself, so it loads on a machine with no extra
+          # system libraries. glibc_min is recorded in BUILD-INFO.txt and
+          # manifest.json, as macos_min is for macOS. (opnca-r#61)
+          GLIBC_MIN=""
+          if [ "${{ matrix.platform }}" = "linux" ]; then
+            mkdir -p logs/so-check
+            tar -xzf "out/${ASSET}" -C logs/so-check opnca/libs/opnca.so
+            GLIBC_MIN="$(.github/scripts/linux-so-check.sh glibc-min logs/so-check/opnca/libs/opnca.so)"
+            echo "libs/opnca.so needs glibc ${GLIBC_MIN}; the baseline is glibc ${OPNCA_GLIBC_BASELINE}"
+            if ! .github/scripts/linux-so-check.sh --le "$GLIBC_MIN" "$OPNCA_GLIBC_BASELINE"; then
+              echo "libs/opnca.so needs glibc ${GLIBC_MIN}, newer than the baseline glibc ${OPNCA_GLIBC_BASELINE}" >&2
+              echo "so it would not load on every supported machine" >&2
+              exit 1
+            fi
+            echo "shared libraries libs/opnca.so needs:"
+            .github/scripts/linux-so-check.sh check-needed logs/so-check/opnca/libs/opnca.so
+          fi
+
           tar -xzOf "$SRC_REL" opnca/src/rust/Cargo.lock > logs/Cargo.lock
           LOCKSHA="$(Rscript .github/scripts/r-info.R sha256 logs/Cargo.lock)"
           {
@@ -318,6 +348,10 @@ jobs:
             if [ -n "${MACOS_MIN}" ]; then
               echo "macos_min: ${MACOS_MIN}"
               echo "macos_r_min: ${OPNCA_MACOS_R_MIN}"
+            fi
+            if [ -n "${GLIBC_MIN}" ]; then
+              echo "glibc_min: ${GLIBC_MIN}"
+              echo "glibc_baseline: ${OPNCA_GLIBC_BASELINE}"
             fi
             echo "linker: $(${{ matrix.cc }} --version 2>&1 | head -n1)"
             echo "cargo_lock_sha256: ${LOCKSHA}"
@@ -348,6 +382,8 @@ jobs:
     needs: [prepare, binaries]
     name: verify binary (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
+    env:
+      OPNCA_GLIBC_BASELINE: "2.39"
     strategy:
       fail-fast: false
       matrix:
@@ -355,6 +391,8 @@ jobs:
           - {name: macos-arm64,    os: blacksmith-6vcpu-macos-15}
           - {name: macos-x86_64,   os: macos-15-intel}
           - {name: windows-x86_64, os: blacksmith-4vcpu-windows-2025}
+          - {name: linux-x86_64,   os: blacksmith-4vcpu-ubuntu-2404}
+          - {name: linux-arm64,    os: blacksmith-4vcpu-ubuntu-2404-arm}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -387,7 +425,7 @@ jobs:
           set -euo pipefail
           native() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
           RSCRIPT="$(command -v Rscript)"
-          ASSET="$(find asset -maxdepth 1 \( -name 'opnca_*.tgz' -o -name 'opnca_*.zip' \) | head -n1)"
+          ASSET="$(find asset -maxdepth 1 \( -name 'opnca_*.tgz' -o -name 'opnca_*.zip' -o -name 'opnca_*.tar.gz' \) | head -n1)"
           test -n "$ASSET"
 
           # install.packages() on a Windows zip takes the package name from the
@@ -395,7 +433,10 @@ jobs:
           # and expects "opnca"), and renv's cellar looks for opnca_<ver>.tgz or
           # opnca_<ver>.zip. So, as a consumer must, install a copy renamed to
           # opnca_<ver>.<ext>; the asset itself keeps its unique release name.
-          EXT="${ASSET##*.}"
+          case "$ASSET" in
+            *.tar.gz) EXT="tar.gz" ;;   # a Linux binary
+            *) EXT="${ASSET##*.}" ;;
+          esac
           VER="$(basename "$ASSET" | sed -E 's/^opnca_([0-9][0-9.]*)_R.*/\1/')"
           mkdir -p "$RUNNER_TEMP/install"
           CANON="$RUNNER_TEMP/install/opnca_${VER}.${EXT}"
@@ -439,6 +480,30 @@ jobs:
             grep -qx "macos_min: ${SOMIN}" "$INFO" || {
               echo "BUILD-INFO.txt does not state macos_min: ${SOMIN}" >&2; cat "$INFO" >&2; exit 1; }
           fi
+
+      # A Linux user installs into their own library with no root, no compiler
+      # and no system packages. The smoke test above ran as this job's user, so
+      # state that user is not root, and re-check the installed object: its
+      # glibc floor (which BUILD-INFO.txt publishes as glibc_min) and the shared
+      # libraries it needs. (opnca-r#61)
+      - name: Check the installed Linux library as a non-root user
+        if: startsWith(matrix.name, 'linux')
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0 || { echo "this job runs as root; a no-root install is not being tested" >&2; exit 1; }
+          echo "running as $(id -un) (uid $(id -u))"
+          SO="$RUNNER_TEMP/smoke-lib/opnca/libs/opnca.so"
+          test -f "$SO"
+          SOMIN="$(.github/scripts/linux-so-check.sh glibc-min "$SO")"
+          echo "installed opnca.so needs glibc ${SOMIN}; the baseline is glibc ${OPNCA_GLIBC_BASELINE}"
+          .github/scripts/linux-so-check.sh --le "$SOMIN" "$OPNCA_GLIBC_BASELINE" || {
+            echo "opnca.so needs a newer glibc than the baseline" >&2; exit 1; }
+          .github/scripts/linux-so-check.sh check-needed "$SO"
+          INFO="$(find asset -maxdepth 1 -name '*_BUILD-INFO.txt' | head -n1)"
+          test -n "$INFO"
+          grep -qx "glibc_min: ${SOMIN}" "$INFO" || {
+            echo "BUILD-INFO.txt does not state glibc_min: ${SOMIN}" >&2; cat "$INFO" >&2; exit 1; }
 
   verify-vendored-offline:
     needs: prepare

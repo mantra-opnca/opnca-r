@@ -6,7 +6,7 @@
 #
 # Covers every file in the directory except SHA256SUMS and manifest.json:
 #   opnca_<ver>.tar.gz, opnca_<ver>-vendored.tar.gz   source packages
-#   opnca_<ver>_R<minor>_<os>-<arch>.{tgz,zip}         binary packages
+#   opnca_<ver>_R<minor>_<os>-<arch>.{tgz,zip,tar.gz}  binary packages (.tar.gz on Linux)
 #   *_BUILD-INFO.txt, THIRD-PARTY-CRATES.tsv           diagnostics
 #
 # Binaries are described by their BUILD-INFO.txt (key: value lines written by
@@ -23,7 +23,8 @@
 #   source_commit       the git commit every binary was built from
 #   cargo_lock_sha256   SHA-256 of src/rust/Cargo.lock
 #   assets[]            asset, kind, platform, arch, r_minor, [r_version, rustc,
-#                       cargo, target for binaries; macos_min for macOS ones],
+#                       cargo, target for binaries; macos_min for macOS ones,
+#                       glibc_min for Linux ones],
 #                       bytes, sha256, cargo_lock_sha256
 #
 # macos_min is the lowest macOS version the binary's shared object declares
@@ -31,6 +32,13 @@
 # checking it against R's own libR.dylib. It is required for every macOS binary
 # and absent for the others, so a consumer can tell before installing whether a
 # binary loads on their macOS (opnca-r#45).
+#
+# glibc_min is the Linux counterpart: the highest GLIBC_ symbol version the
+# binary's shared object references, taken from the BUILD-INFO.txt the workflow
+# wrote after checking it against the release's glibc baseline. It is required
+# for every Linux binary and absent for the others (opnca-r#61). A Linux binary
+# is a .tar.gz, like the source packages, so a binary is recognised by its
+# release name (_R<minor>_<os>-<arch>), not by the extension.
 
 args <- commandArgs(trailingOnly = TRUE)
 if (length(args) < 1L) stop("usage: make-manifest.R <assets-dir> [<Cargo.lock>]", call. = FALSE)
@@ -57,7 +65,11 @@ read_info <- function(path) {
   stats::setNames(sub("^[a-z0-9_]+: ", "", lines), sub(": .*$", "", lines))
 }
 
+# A binary is named opnca_<ver>_R<minor>_<os>-<arch>.<ext>. That is checked first
+# because a Linux binary is a .tar.gz, the same extension as the source packages.
+binary_name <- "^opnca_[0-9][0-9.]*_R[0-9]+[.][0-9]+_[a-z]+-[a-z0-9_]+\\.(tgz|zip|tar\\.gz)$"
 kind_of <- function(f) {
+  if (grepl(binary_name, f)) return("binary")
   if (grepl("-vendored\\.tar\\.gz$", f)) return("source-vendored")
   if (grepl("\\.tar\\.gz$", f)) return("source")
   if (grepl("\\.(tgz|zip)$", f)) return("binary")
@@ -94,6 +106,23 @@ for (f in assets) {
             f, basename(info_file))
       }
       e$macos_min <- unname(info[["macos_min"]])
+    }
+    if (identical(unname(info[["platform"]]), "linux")) {
+      min_ok <- "glibc_min" %in% names(info) && grepl("^[0-9]+([.][0-9]+){1,2}$", info[["glibc_min"]])
+      if (!min_ok) {
+        die("%s is a Linux binary but %s has no valid glibc_min (the highest glibc symbol version of its libs/opnca.so)",
+            f, basename(info_file))
+      }
+      baseline <- if ("glibc_baseline" %in% names(info)) unname(info[["glibc_baseline"]]) else ""
+      if (!grepl("^[0-9]+([.][0-9]+){1,2}$", baseline)) {
+        die("%s does not record the release glibc baseline (glibc_baseline), so glibc_min cannot be checked",
+            basename(info_file))
+      }
+      if (numeric_version(unname(info[["glibc_min"]])) > numeric_version(baseline)) {
+        die("%s needs glibc %s, which is newer than the release baseline (%s)",
+            f, info[["glibc_min"]], baseline)
+      }
+      e$glibc_min <- unname(info[["glibc_min"]])
     }
     commits <- c(commits, unname(info[["source_commit"]]))
     # every binary must come from the dependency set the release was cut with
@@ -141,7 +170,7 @@ esc <- function(x) {
 json_value <- function(v) if (is.numeric(v)) format(v, scientific = FALSE) else esc(as.character(v))
 entry_json <- function(e) {
   keys <- c("asset", "kind", "platform", "arch", "r_minor", "r_version", "rustc", "cargo", "target",
-            "macos_min", "bytes", "sha256", "cargo_lock_sha256")
+            "macos_min", "glibc_min", "bytes", "sha256", "cargo_lock_sha256")
   keys <- keys[keys %in% names(e)]
   paste0("    {", paste(sprintf("%s: %s", esc(keys), vapply(e[keys], json_value, "")), collapse = ", "), "}")
 }

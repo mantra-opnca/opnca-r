@@ -18,21 +18,31 @@ package needs both.
 | macOS on Apple silicon | `opnca_<version>_R<minor>_macos-arm64.tgz` | R and the R packages opnca imports |
 | macOS on Intel | `opnca_<version>_R<minor>_macos-x86_64.tgz` | the same |
 | Windows (64-bit) | `opnca_<version>_R<minor>_windows-x86_64.zip` | the same |
-| Linux, or an R version with no binary | `opnca_<version>-vendored.tar.gz` | a Rust toolchain and C/C++ tools, no network |
+| Linux on x86-64, with glibc 2.39 or newer | `opnca_<version>_R<minor>_linux-x86_64.tar.gz` | R and the R packages opnca imports, no compiler and no root |
+| Linux on arm64, with glibc 2.39 or newer | `opnca_<version>_R<minor>_linux-arm64.tar.gz` | the same |
+| An R version with no binary, or a Linux with an older glibc | `opnca_<version>-vendored.tar.gz` | a Rust toolchain and C/C++ tools, no network |
 | A machine that can reach crates.io | `opnca_<version>.tar.gz` | a Rust toolchain and C/C++ tools |
 
 The binaries are built for the current R release minor (for example `R4.6`) and are not interchangeable
 across minors, because R compiled code links against the R it was built with. Check which one you have
 with `R.version$minor`. Only that minor is published at present; an older R needs the vendored source
-package. Linux has no binary, since Linux distributions differ too much for one build to be dependable.
+package.
+
+The Linux binaries are built on Ubuntu 24.04, so they need glibc 2.39 or newer (check with `ldd --version`).
+They link only to glibc, libstdc++, libgcc and R itself, so they load on a machine without a compiler or
+extra system libraries. They were built against R as Posit distributes it for Ubuntu 24.04, and a different
+build of R of the same minor version, such as a distribution's own package, is not covered. On any other Linux
+the vendored source package is the route. `glibc_min` in `manifest.json` and in each `BUILD-INFO.txt` records
+the oldest glibc a binary needs, and the release fails if it is above 2.39.
 
 The macOS binaries are built for the oldest macOS version that the matching CRAN build of R runs on (13.0
 for R 4.6), not for the version of the machine that built them, so they load on every macOS that supports
 that R. `macos_min` in `manifest.json` and in each `BUILD-INFO.txt` records the version, and the release
 fails if a binary needs a newer one than R does.
 
-Every binary is named `opnca_<version>_R<minor>_<os>-<arch>.<ext>` (`tgz` on macOS, `zip` on Windows), the
-same scheme on every platform. Release asset names must be unique, and this one stays unique when a release
+Every binary is named `opnca_<version>_R<minor>_<os>-<arch>.<ext>` (`tgz` on macOS, `zip` on Windows,
+`tar.gz` on Linux), the same scheme on every platform. A Linux binary ends in `.tar.gz` like the source
+packages, so the extension does not say which one a file is. Release asset names must be unique, and this one stays unique when a release
 carries another R minor or another architecture. Do not select a file by its name in a script: read
 `manifest.json` instead, described below.
 
@@ -45,7 +55,8 @@ break a reader), `package`, `version`, `source_commit` (the git commit every bin
 `cargo_lock_sha256`, and `assets`, a list with one entry per file. A binary's entry has `kind` (`"binary"`),
 `platform`, `arch`, `r_minor` and the full `r_version` it was built with, `rustc`, `cargo`, `target`, `bytes`,
 `sha256` and `cargo_lock_sha256`. A macOS binary's entry also has `macos_min`, the oldest macOS version it
-loads on, so you can tell before installing whether it suits your machine. To pick the Windows binary for the
+loads on, and a Linux binary's entry has `glibc_min`, the oldest glibc, so you can tell before installing
+whether it suits your machine. To pick the Windows binary for the
 running R:
 
 ```{r}
@@ -69,6 +80,16 @@ install.packages("opnca_<version>_R<minor>_macos-arm64.tgz", repos = NULL)   # t
 library(opnca)
 ```
 
+On Linux, install the downloaded file in the same way, into your own library if you have no write access to
+the system one. No root and no compiler are needed:
+
+```{r}
+install.packages("R6")
+install.packages("opnca_<version>_R<minor>_linux-x86_64.tar.gz", repos = NULL,
+                 lib = Sys.getenv("R_LIBS_USER"))
+library(opnca)
+```
+
 On Windows, give the file the name `opnca_<version>.zip` first. `install.packages()` takes the package name
 from a Windows zip's file name (it drops `.zip` and a trailing `_<digits>`, then expects `opnca`), so a name
 that carries the platform and R minor is not recognised:
@@ -81,8 +102,11 @@ install.packages("opnca_<version>.zip", repos = NULL)
 To check a download against the manifest, run this in the folder that holds the files:
 
 ```{r}
-# macOS or Linux
+# macOS
 shasum -a 256 -c SHA256SUMS --ignore-missing
+
+# Linux
+sha256sum -c SHA256SUMS --ignore-missing
 
 # any platform, from R
 tools::sha256sum("opnca_<version>_R<minor>_macos-arm64.tgz")
@@ -94,7 +118,8 @@ The second command prints a hash to compare with the line for that file in `SHA2
 
 renv can take opnca from a local "cellar" instead of a repository, which is how a project that pins
 `opnca` in `renv.lock` restores it on a machine with no Rust toolchain. The cellar needs the file under the
-name `opnca_<version>.tgz` (macOS) or `opnca_<version>.zip` (Windows), in a folder named for the package.
+name `opnca_<version>.tgz` (macOS), `opnca_<version>.zip` (Windows) or `opnca_<version>.tar.gz` (Linux), in a
+folder named for the package.
 That is the same rename as the Windows install above; the published name is not found:
 
 ```{r}
@@ -118,7 +143,8 @@ What was tested, and what was not:
   while `install.packages()` of the zip works. So the Windows file name is verified and a complete Windows
   restore is not; check it on your own setup.
 
-The R minor of a binary must match the R running the restore.
+The Linux cellar name follows the same rule but has not been tested with renv. The R minor of a binary must
+match the R running the restore.
 
 ## Install the vendored source package
 
@@ -175,10 +201,13 @@ of them pass:
 1. build both source packages;
 2. build each binary from the vendored package, which also exercises the offline path (on macOS with
    `MACOSX_DEPLOYMENT_TARGET` set to the version `libR.dylib` needs, and a check that the built `opnca.so`
-   does not need more);
+   does not need more; on Linux, a check with `.github/scripts/linux-so-check.sh` that the built `opnca.so`
+   needs no glibc above the 2.39 baseline and links only to glibc, libstdc++, libgcc and R);
 3. install each binary, renamed to `opnca_<version>.<ext>` as a user must, with Cargo, `rustc` (and on Windows
    the MinGW compiler) removed from `PATH`, then run `library(opnca)` and an `opnca()` call on
-   `theoph_sample.csv` (on macOS, also that the installed `opnca.so` needs no newer macOS than R does);
+   `theoph_sample.csv` (on macOS, also that the installed `opnca.so` needs no newer macOS than R does; on
+   Linux, that the job is not root and that the installed `opnca.so` passes the same glibc and library checks,
+   with `glibc_min` matching `BUILD-INFO.txt`);
 4. install the vendored package on Linux with the network cut and an empty Cargo home, with and without
    `NOT_CRAN=true`, and confirm that a deliberately removed crate fails without a download attempt;
 5. build the vendored package on exactly the minimum Rust version (1.87.0, the `rustc` in
