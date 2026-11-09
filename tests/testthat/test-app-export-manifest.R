@@ -333,6 +333,34 @@ test_that("each table has a flextable that round-trips to its CSV, or the manife
   expect_true(any(grepl("\\(h\\)$", header)))
 })
 
+test_that("a saved flextable has no caption, so a report can place it; the title stays in the manifest (#59)", {
+  skip_on_cran()
+  skip_if_not_installed("flextable")
+  s <- manifest_session()
+  save_run(s, calculate(s), time_basis = "actual", names = "mean-linear")
+  m <- read_manifest(s)
+  a <- by_path(m)
+  csvs <- Filter(function(x) identical(x$format, "csv") && identical(x$kind, "table"), m$artifacts)
+  expect_gte(length(csvs), 3L)
+  for (t in csvs) {
+    ft <- readRDS(file.path(s$run, a[[paste0("results/tables/", t$id, ".rds")]]$path))
+    expect_null(ft$caption$value, info = t$id)
+    # the title (and any caption text) is still in artifacts.json
+    expect_true(is.character(t$title) && nzchar(t$title), info = t$id)
+    # footers and header labels are as before
+    if (!is.null(t$footnote)) {
+      footer <- vapply(seq_len(nrow(ft$footer$content$data)), function(i) {
+        paste(ft$footer$content$data[i, 1L][[1L]]$txt, collapse = "")
+      }, "")
+      expect_true(any(footer == paste(t$footnote, collapse = "")), info = t$id)
+    }
+    labels <- vapply(t$columns, function(c) if (is.null(c$unit)) c$label else paste0(c$label, " (", c$unit, ")"), "")
+    cells <- ft$header$content$data
+    header <- vapply(seq_len(ncol(cells)), function(j) paste(cells[1L, j][[1L]]$txt, collapse = ""), "")
+    expect_identical(unname(header), unname(labels), info = t$id)
+  }
+})
+
 test_that("without flextable only CSVs are written and the manifest says so (#54)", {
   skip_on_cran()
   testthat::local_mocked_bindings(.opnca_app_flextable_available = function() FALSE)

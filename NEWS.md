@@ -1,3 +1,9 @@
+# opnca (development version)
+
+## Leave the caption off the formatted tables (#59)
+
+* The formatted table of each saved table, `results/tables/<id>.rds`, no longer has a flextable caption. A caption put a paragraph between a reportifyr `{rpfy}:<file>.rds` placeholder and the table, so the placeholder was never filled and the render stopped. A report supplies its own caption through its caption shortcode. The title and any caption text stay in `artifacts.json` (`title`, `caption`); the body, header labels, merged group labels and footnotes of the table, the CSV files and replay are unchanged.
+
 # opnca 0.3.1
 
 ## Conditional fieldsets take the width of the form

@@ -400,7 +400,8 @@ figures, which exist only there. One save writes:
   so. When the flextable package is installed, every table is also written as a
   formatted flextable, `results/tables/<id>.rds`, built from the same values as the
   CSV: only the digits shown, the header labels with their units, merged group
-  labels, a caption and footnotes differ;
+  labels and footnotes differ, and it has no caption, so that a report can place it
+  with its own caption (the title and caption stay in `artifacts.json`);
 - `artifacts.json` (schema version 2), which lists every file with its media type,
   size and SHA-256 and describes it, so that a tool can use a file without knowing
   the analysis that made it. Each entry has a stable `id`, a `title`, its `kind`

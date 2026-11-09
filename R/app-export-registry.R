@@ -414,7 +414,10 @@
 
 # A formatted flextable of a registered table. Formatting only: the body values are the
 # data.frame that was written as the CSV (digits are display, not rounding); header
-# labels carry units, group columns are merged, and the caption and footnote are text.
+# labels carry units, group columns are merged, and the footnote is text. The table
+# carries no caption: a report supplies its own through its caption shortcode, and a
+# caption paragraph between a reportifyr `{rpfy}:<file>.rds` placeholder and the table
+# keeps the placeholder from being filled. The title and caption stay in `artifacts.json`.
 .opnca_app_export_flextable <- function(desc) {
   ft <- flextable::flextable(desc$data)
   cols <- .opnca_app_export_columns(desc)
@@ -426,7 +429,6 @@
   numeric <- names(desc$data)[vapply(desc$data, is.double, logical(1))]
   if (length(numeric)) ft <- flextable::colformat_double(ft, j = numeric, digits = 4)
   if (length(desc$merge_columns)) ft <- flextable::merge_v(ft, j = desc$merge_columns)
-  if (!is.null(desc$caption) || !is.null(desc$title)) ft <- flextable::set_caption(ft, caption = desc$caption %||% desc$title)
   if (!is.null(desc$footnote)) ft <- flextable::add_footer_lines(ft, values = desc$footnote)
   flextable::autofit(ft)
 }
