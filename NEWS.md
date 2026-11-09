@@ -1,4 +1,4 @@
-# opnca (development version)
+# opnca 0.3.2
 
 ## Leave the caption off the formatted tables (#59)
 
