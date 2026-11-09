@@ -1,4 +1,4 @@
-# opnca 0.3.2
+# opnca (development version)
 
 ## Excluded, predose, BLQ and missing rows in FIM and the other row-level analyses (#60)
 
@@ -19,6 +19,8 @@
 * `glibc_min` is the highest `GLIBC_` symbol version in the binary's `opnca.so`. The release fails if it is above 2.39, and if `opnca.so` needs any shared library other than glibc, libstdc++, libgcc and R itself. `.github/scripts/linux-so-check.sh` does both checks, at build time and again on the installed library.
 * A verify job installs each Linux binary as a non-root user with Cargo and `rustc` removed from `PATH`, and runs the same smoke test as on macOS and Windows. A Linux binary that does not build or verify blocks the whole release, as on the other platforms.
 * `make-manifest.R` recognises a binary by its release name, because a Linux binary is a `.tar.gz` like the source packages and was previously classified as a source package.
+
+# opnca 0.3.2
 
 ## Leave the caption off the formatted tables (#59)
 
