@@ -1,5 +1,9 @@
 # opnca (development version)
 
+## Windows build with Rust 1.100 (no issue)
+
+* The Windows build links `synchronization` as well. Rust 1.100's standard library uses `WakeByAddressSingle` on Windows, so building from source with it failed at link time with an undefined reference. Builds with an older Rust are unchanged.
+
 ## Guidance hook for an embedding launcher (#63)
 
 * App: a launcher that frames the app on its own origin can point a tutorial at two controls and ask whether the run on screen is saved. The Export rail button carries `data-target="opnca.nav.export"` and *Save to run folder* carries `data-target="opnca.export.save"`. A new `embed.js` answers a `postMessage` of the form `{type: "guidance", v: 1, op, id, seq}`. `highlight` outlines the control and replies `shown`, or replies `absent` when the control isn't on screen. `clear` removes the outline. `condition` with `opnca.run.saved` replies `true` once the results on screen have been saved to the run folder, and `false` again once an analysis with other settings is on screen. An unknown id gets `unknown`.
