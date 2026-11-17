@@ -146,6 +146,19 @@ input {
   outline-offset: 2px;
 }
 
+/* The outline an embedding host asks for (embed.js, opnca-r#63). Visual only;
+   no animation, and the system Highlight colour under forced colours. */
+.opnca-guidance-target {
+  outline: 3px solid var(--accent) !important;
+  outline-offset: 3px;
+}
+
+@media (forced-colors: active) {
+  .opnca-guidance-target {
+    outline-color: Highlight !important;
+  }
+}
+
 .skip-link {
   position: absolute;
   left: -999px;

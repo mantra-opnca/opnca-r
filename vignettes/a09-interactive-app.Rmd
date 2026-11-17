@@ -462,6 +462,35 @@ a successful save the Export view keeps the Save button disabled for that run,
 and says so. A folder with files but no `COMPLETE` marker is refused the same
 way, with `INCOMPLETE_SAVE`: remove those files or save into an empty folder.
 
+### Tutorial highlights for an embedding launcher
+
+A launcher that shows the app in a frame on its own origin can point a tutorial
+at a few controls without reading or changing the page. The app draws the
+outline itself. The launcher posts a message to the frame:
+
+```js
+frame.contentWindow.postMessage(
+  { type: "guidance", v: 1, op: "highlight", id: "opnca.export.save", seq: 1 },
+  location.origin
+);
+```
+
+The app replies to the launcher's window with
+`{type: "guidance-reply", v: 1, op, id, seq, state}`:
+
+| `op` | `id` | `state` |
+|---|---|---|
+| `highlight` | `opnca.nav.export` (the Export rail button), `opnca.export.save` (*Save to run folder*) | `"shown"`, or `"absent"` when the control isn't on screen (another view is open, or nothing has run) |
+| `clear` | none | no reply; the outline is removed |
+| `condition` | `opnca.run.saved` | `true` when the results on screen have been saved to the run folder |
+
+An id the app doesn't have gets `"unknown"`.
+
+The app reads only messages from its parent window on its own origin, in exactly
+this shape. A highlight never moves focus, changes the view or clicks, and
+asking again for the control already outlined does nothing, so a launcher may
+poll. `GET api/v1/health` lists the ids under `guidance`.
+
 ## Tabs
 
 **Data**: load a demo or upload a CSV, check it against the recognised

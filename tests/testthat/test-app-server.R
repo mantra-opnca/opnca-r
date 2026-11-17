@@ -53,6 +53,18 @@ test_that("health is reachable", {
   expect_true(httr2::resp_body_json(resp)$ok)
 })
 
+test_that("health lists the guidance ids as JSON arrays (opnca-r#63)", {
+  session <- local_app()
+  resp <- req(session, "api/v1/health") |> httr2::req_perform()
+  body <- httr2::resp_body_string(resp)
+  parsed <- jsonlite::fromJSON(body, simplifyVector = FALSE)
+  expect_identical(parsed$data$status, "ok")
+  expect_identical(parsed$data$guidance$version, 1L)
+  expect_identical(unlist(parsed$data$guidance$targets), c("opnca.nav.export", "opnca.export.save"))
+  # One condition must still be an array, not a bare string.
+  expect_match(body, '"conditions":\\["opnca.run.saved"\\]', fixed = FALSE)
+})
+
 test_that("a spoofed Host header is rejected", {
   session <- local_app()
   resp <- req(session, "api/v1/health") |>

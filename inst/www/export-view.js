@@ -43,6 +43,13 @@
   var state = { results: null, wide: null, metrics: [], units: {}, profiles: [], extra: {} };
   // The config_id this session saved when it may not replace a saved run (opnca-r#41).
   var savedConfigId = null;
+  // The config_id of the last run this session saved, whatever the overwrite setting. Read
+  // by the embedding host's "opnca.run.saved" condition (embed.js, opnca-r#63).
+  var lastSavedConfigId = null;
+  window.opncaRunSaved = function () {
+    var r = window.opncaResults;
+    return !!(r && r.configId && r.configId === lastSavedConfigId);
+  };
 
   function overwriteAllowed() {
     return !(window.opncaConfig && window.opncaConfig.allow_overwrite === false);
@@ -374,6 +381,7 @@
       // Never read a hidden checkbox as consent to replace a saved run.
       body.overwrite = overwriteAllowed() && document.getElementById("ex-save-overwrite").checked;
       var saved = await api.postJson("/api/v1/export/save", body);
+      lastSavedConfigId = results.configId;
       status.textContent = "Saved " + saved.files.length + " files and artifacts.json to the run folder." +
         (saved.notes && saved.notes.length ? " " + saved.notes.join(" ") : "");
       if (!overwriteAllowed()) {
