@@ -1220,9 +1220,21 @@
   invisible(NULL)
 }
 
+# The ids the page's guidance hook answers to (inst/www/embed.js, opnca-r#63),
+# listed on health so an embedding launcher can check the version it runs.
+# Must match TARGETS and CONDITIONS in embed.js and the data-target markup in
+# index.html; test-app-guidance.R checks all three.
+.opnca_app_guidance <- function() {
+  list(
+    version = 1L,
+    targets = I(c("opnca.nav.export", "opnca.export.save")),
+    conditions = I("opnca.run.saved")
+  )
+}
+
 .opnca_route_health <- function(request, port) {
   .opnca_route_validate_host(request, port)
-  .opnca_ok_envelope(list(status = "ok"))
+  .opnca_ok_envelope(list(status = "ok", guidance = .opnca_app_guidance()))
 }
 
 .opnca_route_meta <- function(request, port, dataset_env) {

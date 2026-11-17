@@ -22,7 +22,7 @@
         <button type="button" class="tab-button" data-tab="profiles" aria-selected="false"><span class="step" aria-hidden="true">2</span>Profiles</button>
         <button type="button" class="tab-button" data-tab="codegen" aria-selected="false"><span class="step" aria-hidden="true">3</span>Analyze</button>
         <button type="button" class="tab-button" data-tab="results" aria-selected="false"><span class="step" aria-hidden="true">4</span>Results</button>
-        <button type="button" class="tab-button" data-tab="export" aria-selected="false"><span class="step" aria-hidden="true">5</span>Export</button>
+        <button type="button" class="tab-button" data-tab="export" data-target="opnca.nav.export" aria-selected="false"><span class="step" aria-hidden="true">5</span>Export</button>
         <p class="rail-heading">Diagnostics</p>
         <button type="button" class="tab-button" data-tab="outliers" aria-selected="false"><span class="step" aria-hidden="true">&middot;</span>Outliers</button>
         <button type="button" class="tab-button" data-tab="morphometry" aria-selected="false"><span class="step" aria-hidden="true">&middot;</span>Morphometry</button>
@@ -567,7 +567,7 @@
             </div>
           </fieldset>
           <label class="inline-check" id="ex-save-overwrite-label"><input type="checkbox" id="ex-save-overwrite" /> Replace a run already saved in this folder</label>
-          <button type="button" id="ex-save">Save to run folder</button>
+          <button type="button" id="ex-save" data-target="opnca.export.save">Save to run folder</button>
           <p class="muted small" id="ex-save-status" aria-live="polite"></p>
         </div>
         <div id="ex-code"></div>
@@ -1273,5 +1273,6 @@
   <script src="dose-proportionality.js"></script>
   <script src="bioequivalence.js"></script>
   <script src="help.js"></script>
+  <script src="embed.js"></script>
 </body>
 </html>
