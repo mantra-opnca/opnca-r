@@ -1,4 +1,4 @@
-# opnca (development version)
+# opnca 0.3.4
 
 ## Windows build with Rust 1.100 (no issue)
 
