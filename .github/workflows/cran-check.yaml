@@ -83,7 +83,10 @@ jobs:
           - {os: blacksmith-4vcpu-ubuntu-2404, r: 'devel', remote: 'true', level: 'strict'}
           - {os: blacksmith-4vcpu-ubuntu-2404, r: 'release', remote: 'false', level: 'strict'}
           - {os: blacksmith-6vcpu-macos-15, r: 'release', remote: 'false', level: 'strict'}
-          - {os: blacksmith-4vcpu-windows-2025, r: 'release', remote: 'false', level: 'strict', rust_target: 'x86_64-pc-windows-gnu'}
+          # TinyTeX on the Windows runner fails to typeset the PDF manual that
+          # the Linux and macOS legs build cleanly from the same Rd files, so
+          # this leg checks everything but the PDF (win-builder builds it).
+          - {os: blacksmith-4vcpu-windows-2025, r: 'release', remote: 'false', level: 'strict', manual: 'false', rust_target: 'x86_64-pc-windows-gnu'}
           # The oldest R that `Depends: R (>= 4.2)` allows. Its --as-cran rules
           # are older than CRAN's, so only an ERROR fails this leg.
           - {os: blacksmith-4vcpu-ubuntu-2404, r: '4.2', remote: 'false', level: 'error'}
@@ -97,6 +100,7 @@ jobs:
       _R_CHECK_TEST_TIMING_CPU_TO_ELAPSED_THRESHOLD_: "2.5"
       _R_CHECK_VIGNETTE_TIMING_CPU_TO_ELAPSED_THRESHOLD_: "2.5"
       CRAN_GATE_LEVEL: ${{ matrix.config.level }}
+      CRAN_GATE_MANUAL: ${{ matrix.config.manual || 'true' }}
 
     steps:
       - uses: actions/checkout@v6
@@ -118,16 +122,11 @@ jobs:
           needs: check
 
       - uses: r-lib/actions/setup-tinytex@v2
+        if: matrix.config.manual != 'false'
 
       # Rd2pdf uses the inconsolata font; TinyTeX does not carry it.
       - name: Install LaTeX packages for the manual
-        if: runner.os != 'Windows'
-        run: tlmgr install inconsolata
-
-      # tlmgr is a .bat script on Windows, which bash does not run by name.
-      - name: Install LaTeX packages for the manual (Windows)
-        if: runner.os == 'Windows'
-        shell: cmd
+        if: matrix.config.manual != 'false'
         run: tlmgr install inconsolata
 
       # checkbashisms reads configure and cleanup; HTML Tidy (5 or later)

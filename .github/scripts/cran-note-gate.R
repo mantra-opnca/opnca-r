@@ -70,9 +70,16 @@ stopifnot(file.copy(tarball, canonical))
 message("Checking ", basename(tarball), " as ", basename(canonical))
 tarball <- canonical
 
+# CRAN does not set NOT_CRAN. r-lib/actions/setup-r exports NOT_CRAN=true to
+# every later step, which would turn off skip_on_cran() in the tests and the
+# `-j 2` CRAN build flags in tools/config.R, so clear it here, whatever the
+# caller set.
+if (nzchar(Sys.getenv("NOT_CRAN"))) message("Clearing NOT_CRAN=", Sys.getenv("NOT_CRAN"), " (CRAN does not set it)")
+Sys.unsetenv("NOT_CRAN")
+
 check_args <- c("--as-cran", "--run-donttest", "--timings", if (!manual) "--no-manual")
 message("R CMD check ", paste(check_args, collapse = " "), " ", basename(tarball))
-message("NOT_CRAN=", Sys.getenv("NOT_CRAN"), "  _R_CHECK_CRAN_INCOMING_REMOTE_=",
+message("NOT_CRAN=", Sys.getenv("NOT_CRAN", "<unset>"), "  _R_CHECK_CRAN_INCOMING_REMOTE_=",
         Sys.getenv("_R_CHECK_CRAN_INCOMING_REMOTE_"))
 
 elapsed <- system.time(
