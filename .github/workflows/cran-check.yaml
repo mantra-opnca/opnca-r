@@ -160,6 +160,8 @@ jobs:
           cd check/*.Rcheck/00_pkg_src
           R CMD Rd2pdf --no-preview --no-clean --force --output="$RUNNER_TEMP/manual.pdf" opnca || true
           for log in .Rd2pdf*/Rd2.log; do echo "== $log"; grep -n -B2 -A12 '^!' "$log" | head -120; done
+          for ilg in .Rd2pdf*/*.ilg; do echo "== $ilg"; cat "$ilg"; done
+          mkdir -p "$GITHUB_WORKSPACE/check/manual" && cp -R .Rd2pdf*/. "$GITHUB_WORKSPACE/check/manual/"
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -170,4 +172,5 @@ jobs:
             check/*.Rcheck/00install.out
             check/*.Rcheck/tests/*.Rout*
             check/*.Rcheck/*-Ex.timings
+            check/manual
           if-no-files-found: ignore
