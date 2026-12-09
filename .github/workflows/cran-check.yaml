@@ -159,8 +159,11 @@ jobs:
           grep -q 'PDF version of manual.*\(WARNING\|ERROR\)' check/*.Rcheck/00check.log || exit 0
           cd check/*.Rcheck/00_pkg_src
           R CMD Rd2pdf --no-preview --no-clean --force --output="$RUNNER_TEMP/manual.pdf" opnca || true
-          for log in .Rd2pdf*/Rd2.log; do echo "== $log"; grep -n -B2 -A12 '^!' "$log" | head -120; done
-          for ilg in .Rd2pdf*/*.ilg; do echo "== $ilg"; cat "$ilg"; done
+          for dir in .Rd2pdf*; do
+            echo "== $dir"; ls -la "$dir"
+            echo "== LaTeX errors"; grep -n -B2 -A12 '^!' "$dir/Rd2.log" || echo "(none)"
+            echo "== makeindex"; (cd "$dir" && makeindex Rd2.idx; echo "makeindex exit $?"; cat Rd2.ilg) || true
+          done
           mkdir -p "$GITHUB_WORKSPACE/check/manual" && cp -R .Rd2pdf*/. "$GITHUB_WORKSPACE/check/manual/"
 
       - uses: actions/upload-artifact@v4
