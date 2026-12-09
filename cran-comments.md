@@ -47,7 +47,7 @@ are shipped next to it.
 
 * New submission.
 
-The source tarball is about 8.7 MB because it contains the vendored Rust
+The source tarball is about 8.3 MB because it contains the vendored Rust
 crates, which the Rust policy asks to be included instead of downloaded.
 
 ## Test environments
