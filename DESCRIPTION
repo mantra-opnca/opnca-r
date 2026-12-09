@@ -1,6 +1,6 @@
 Package: opnca
 Title: Tensor-Native Pharmacokinetic Noncompartmental Analysis
-Version: 0.3.4
+Version: 0.3.5
 Authors@R: c(
     person("John", "Prybylski", , "jprybylski@gmail.com", role = c("aut", "cre", "cph")),
     person("Authors of the dependency Rust crates", role = "cph",
