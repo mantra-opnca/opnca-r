@@ -634,7 +634,7 @@ jobs:
       - uses: r-lib/actions/setup-tinytex@v2
 
       - name: Install LaTeX packages for the manual
-        run: tlmgr install inconsolata
+        run: tlmgr install inconsolata makeindex
 
       # checkbashisms reads configure and cleanup (it comes with devscripts);
       # HTML Tidy validates the HTML manual; qpdf checks PDF sizes.

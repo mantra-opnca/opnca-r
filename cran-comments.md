@@ -58,7 +58,7 @@ are shipped next to it.
 * GitHub Actions (cran-check.yaml), on the vendored tarball, with
   `--as-cran --run-donttest`, NOT_CRAN unset, and the PDF manual: Ubuntu 24.04
   (R-devel with the remote incoming checks, and R release), macOS 15 (R
-  release), Windows Server 2025 (R release, without the PDF manual), and
+  release), Windows Server 2025 (R release), and
   Ubuntu 24.04 with R 4.2.
 * win-builder: R-devel and R-release.
 * mac-builder: R release.

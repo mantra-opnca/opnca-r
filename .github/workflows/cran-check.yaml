@@ -83,10 +83,7 @@ jobs:
           - {os: blacksmith-4vcpu-ubuntu-2404, r: 'devel', remote: 'true', level: 'strict'}
           - {os: blacksmith-4vcpu-ubuntu-2404, r: 'release', remote: 'false', level: 'strict'}
           - {os: blacksmith-6vcpu-macos-15, r: 'release', remote: 'false', level: 'strict'}
-          # TinyTeX on the Windows runner fails to typeset the PDF manual that
-          # the Linux and macOS legs build cleanly from the same Rd files, so
-          # this leg checks everything but the PDF (win-builder builds it).
-          - {os: blacksmith-4vcpu-windows-2025, r: 'release', remote: 'false', level: 'strict', manual: 'false', rust_target: 'x86_64-pc-windows-gnu'}
+          - {os: blacksmith-4vcpu-windows-2025, r: 'release', remote: 'false', level: 'strict', rust_target: 'x86_64-pc-windows-gnu'}
           # The oldest R that `Depends: R (>= 4.2)` allows. Its --as-cran rules
           # are older than CRAN's, so only an ERROR fails this leg.
           - {os: blacksmith-4vcpu-ubuntu-2404, r: '4.2', remote: 'false', level: 'error'}
@@ -100,7 +97,6 @@ jobs:
       _R_CHECK_TEST_TIMING_CPU_TO_ELAPSED_THRESHOLD_: "2.5"
       _R_CHECK_VIGNETTE_TIMING_CPU_TO_ELAPSED_THRESHOLD_: "2.5"
       CRAN_GATE_LEVEL: ${{ matrix.config.level }}
-      CRAN_GATE_MANUAL: ${{ matrix.config.manual || 'true' }}
 
     steps:
       - uses: actions/checkout@v6
@@ -122,12 +118,19 @@ jobs:
           needs: check
 
       - uses: r-lib/actions/setup-tinytex@v2
-        if: matrix.config.manual != 'false'
 
       # Rd2pdf uses the inconsolata font; TinyTeX does not carry it.
+      # TinyTeX has no makeindex by default. R 4.6 then builds the manual
+      # without an index, but R-devel's texi2dvi fails ("makeindex failed").
       - name: Install LaTeX packages for the manual
-        if: matrix.config.manual != 'false'
-        run: tlmgr install inconsolata
+        if: runner.os != 'Windows'
+        run: tlmgr install inconsolata makeindex
+
+      # tlmgr is a .bat script on Windows, which bash does not run by name.
+      - name: Install LaTeX packages for the manual (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: tlmgr install inconsolata makeindex
 
       # checkbashisms reads configure and cleanup; HTML Tidy (5 or later)
       # validates the HTML manual on r-devel; qpdf checks PDF sizes.
@@ -153,7 +156,7 @@ jobs:
       # R CMD check reports a failed PDF manual without the LaTeX error. Rebuild
       # the manual from the checked package and print the LaTeX log.
       - name: Show LaTeX errors from the PDF manual
-        if: failure() && matrix.config.manual != 'false'
+        if: failure()
         shell: bash
         run: |
           grep -q 'PDF version of manual.*\(WARNING\|ERROR\)' check/*.Rcheck/00check.log || exit 0
