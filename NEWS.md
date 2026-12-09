@@ -1,4 +1,4 @@
-# opnca (development version)
+# opnca 0.3.5
 
 ## Preparation for CRAN (#12)
 
