@@ -31,7 +31,7 @@ permissions: read-all
 jobs:
   build:
     name: Build the vendored source tarball
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     outputs:
       tarball: ${{ steps.build.outputs.tarball }}
     steps:
@@ -80,16 +80,16 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - {os: blacksmith-4vcpu-ubuntu-2404, r: 'devel', remote: 'true', level: 'strict'}
-          - {os: blacksmith-4vcpu-ubuntu-2404, r: 'release', remote: 'false', level: 'strict'}
-          - {os: blacksmith-6vcpu-macos-15, r: 'release', remote: 'false', level: 'strict'}
+          - {os: ubuntu-24.04, r: 'devel', remote: 'true', level: 'strict'}
+          - {os: ubuntu-24.04, r: 'release', remote: 'false', level: 'strict'}
+          - {os: macos-15, r: 'release', remote: 'false', level: 'strict'}
           # The PDF manual is built from the Rd files the same way on every
           # platform; the other legs and win-builder build it. On this runner
           # tlmgr hangs installing the LaTeX packages it needs.
-          - {os: blacksmith-4vcpu-windows-2025, r: 'release', remote: 'false', level: 'strict', manual: 'false', rust_target: 'x86_64-pc-windows-gnu'}
+          - {os: windows-2025, r: 'release', remote: 'false', level: 'strict', manual: 'false', rust_target: 'x86_64-pc-windows-gnu'}
           # The oldest R that `Depends: R (>= 4.2)` allows. Its --as-cran rules
           # are older than CRAN's, so only an ERROR fails this leg.
-          - {os: blacksmith-4vcpu-ubuntu-2404, r: '4.2', remote: 'false', level: 'error'}
+          - {os: ubuntu-24.04, r: '4.2', remote: 'false', level: 'error'}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}

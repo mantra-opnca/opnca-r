@@ -19,15 +19,15 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - {os: blacksmith-6vcpu-macos-15,   r: 'release'}
-          - {os: blacksmith-4vcpu-ubuntu-2404,  r: 'release'}
+          - {os: macos-15,   r: 'release'}
+          - {os: ubuntu-24.04,  r: 'release'}
           # R for Windows links compiled code with Rtools' MinGW toolchain,
           # not MSVC, so the extendr crate must build for the GNU-ABI target
           # (rextendr's own generated src/Makevars.win.in computes exactly
           # this target: TARGET = ...-pc-windows-gnu). r-lib/actions/setup-r
           # installs Rtools and puts its gcc on PATH automatically on
           # windows-latest, which is what makes that target linkable here.
-          - {os: blacksmith-4vcpu-windows-2025, r: 'release', rust_target: 'x86_64-pc-windows-gnu'}
+          - {os: windows-2025, r: 'release', rust_target: 'x86_64-pc-windows-gnu'}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
