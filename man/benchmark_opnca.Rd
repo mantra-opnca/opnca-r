@@ -33,6 +33,12 @@ never a speed baseline, because a timing comparison with an R package would mix
 the language runtime with the algorithm; passing \code{TRUE} is an error, not a
 silently ignored flag.}
 }
+\value{
+A data frame with one row per condition and batch size and the columns
+\code{condition} (\code{"tensor"}, \code{"reference:refit"} or \code{"reference:rolling"}), \code{profiles},
+\code{samples} and \code{mean_ms} (mean wall-clock time per timed iteration, in
+milliseconds).
+}
 \description{
 A lightweight, explicit-control wall-clock harness - the same approach as
 \verb{opnca-cli benchmark} (\code{crates/opnca-cli/src/commands/benchmark.rs}), not a

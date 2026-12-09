@@ -203,6 +203,7 @@ test_that("a preset may name the study-design columns, validated like the other 
 # ---- defaults evaluate without the package attached --------------------------------------------
 
 test_that("the analysis defaults evaluate in a process that has not attached the package", {
+  skip_on_cran() # starts a child Rscript process (opnca-r#12)
   # opnca::opnca_serve() runs without library(opnca); a default that is a call (the bioequivalence
   # `units = opnca_units()`) must not need it (the route answered 500).
   code <- paste(

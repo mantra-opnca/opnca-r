@@ -226,7 +226,11 @@
     return(.opnca_error_envelope("UNKNOWN_JOB", paste0("No such job: ", id)))
   }
   if (identical(job$state, "running")) {
+    # kill_tree() finds the worker's processes by an environment marker that
+    # exists only once the worker has exec'd, so a cancel right after the start
+    # can find nothing. kill() ends the worker itself by its pid in any case.
     try(job$process$kill_tree(), silent = TRUE)
+    try(job$process$kill(), silent = TRUE)
     job$state <- "cancelled"
     job$finished <- Sys.time()
     .opnca_job_remove_files(job)

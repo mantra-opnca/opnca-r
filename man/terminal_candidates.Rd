@@ -12,6 +12,11 @@ terminal_candidates(x)
 \arguments{
 \item{x}{An \code{opnca_fit}.}
 }
+\value{
+A data frame with one row per evaluated candidate and the columns
+\code{profile_id}, \code{start_time} (time of the first point of the suffix), \code{n}
+(number of points), \code{lambda_z}, \code{r2} and \code{adjusted_r2}.
+}
 \description{
 One batch-level Rust call returning every evaluated terminal-suffix candidate for
 every profile (not just the one selected), sourced from the reference engine's

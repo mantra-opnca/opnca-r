@@ -309,13 +309,12 @@ as.data.frame.opnca_analysis_tensors <- function(x, ...) {
 #' @return For one snapshot, a list with `arrays` (named NumPy arrays), `profile_id`,
 #'   `time_index` (0-based), `stage`, and `schema_version`; for `stage = "both"`, a list
 #'   of two such lists named `input` and `prepared`.
-#' @examples
-#' \dontrun{
+#' @examplesIf interactive() && requireNamespace("reticulate", quietly = TRUE)
+#' # Needs a Python with NumPy, which reticulate may offer to install.
 #' cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
 #' x <- opnca_tensors(cohort, stage = "prepared")
 #' np <- as_numpy(x)
 #' np$arrays$concentration$shape
-#' }
 #' @seealso [opnca_tensors()]
 #' @export
 as_numpy <- function(x, order = c("C", "F"), dtype = "float64") {

@@ -18,3 +18,9 @@ Invisibly \code{TRUE}.
 \description{
 Stop a running opnca_app() session
 }
+\examples{
+\dontshow{if (interactive()) withAutoprint(\{ # examplesIf}
+session <- opnca_app(browse = FALSE)
+stop_opnca_app(session)
+\dontshow{\}) # examplesIf}
+}

@@ -1,3 +1,17 @@
+# opnca (development version)
+
+## Preparation for CRAN (#12)
+
+* A new CRAN-parity check (`cran-check.yaml`) builds the vendored source package, the one that goes to CRAN, and runs `R CMD check --as-cran --run-donttest` on it with the PDF manual built. It runs on r-devel (with the remote incoming checks on), on R release for Linux, macOS and Windows, and on R 4.2, the oldest R that DESCRIPTION allows. It also flags examples, tests and vignettes that use more than two cores. Any ERROR or WARNING, or a NOTE not listed in `.github/cran-expected-notes.txt`, fails it. The release workflow's check of the vendored tarball uses the same gate.
+* Installing the vendored source package no longer runs the `document` binary, which rewrote `R/extendr-wrappers.R` in the package source during installation. The committed wrappers are used as they are, and only one Rust artifact is compiled. Installs from a development checkout still regenerate the wrappers.
+* `cleanup` and `cleanup.win` remove what the Rust build leaves in `src/`, `configure.win` is executable, and `tools/build_cran_package.sh` is gone: `tools/build_release_packages.sh` is the one way to build the source packages.
+* DESCRIPTION names the copyright holders of the bundled code: the authors of the vendored Rust crates, listed with versions, licenses and repositories in `inst/AUTHORS` (written by `tools/vendor-authors.R`, and checked against `Cargo.lock` on every release build), and Plotly, Inc. and the Inter Project Authors for the app's plotly.js bundle and font, described in `inst/COPYRIGHTS`. The plotly.js license notice that the bundle refers to is now shipped next to it.
+* The title spells out noncompartmental analysis, the description says more about what the package computes, and `Language: en-GB` matches the documentation's spelling.
+* Every exported function documents its return value, `OpncaAppSession` documents what each method returns, and `?opnca-package` gives an overview. The examples of `opnca_app()`, `opnca_serve()`, `stop_opnca_app()`, `as_numpy()` and `OpncaAppSession` run only in interactive sessions, since they start a server, block, or need Python.
+* Tests that start a server or a child R process, or that use Python through reticulate, are skipped on CRAN. They still run in development and CI checks.
+* App: cancelling an analysis job right after starting it now always stops its worker process. The cancel looked the worker up by an environment marker that exists only once the process has started R, so a cancel in the first moments found nothing, and the worker kept running in the background (21 of 40 immediate cancels in a local run). The worker is now also stopped by its process id. The CRAN-parity check found this as a failing test.
+* The unused `ndarray` 0.15 dependency of the binding crate is removed, so the vendored archive is smaller.
+
 # opnca 0.3.4
 
 ## Windows build with Rust 1.100 (no issue)

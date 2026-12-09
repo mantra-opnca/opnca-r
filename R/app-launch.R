@@ -495,8 +495,8 @@
 #'   namespace separates it further.
 #' @return Invisibly `0L`, once the server has stopped.
 #' @seealso [opnca_app()] for interactive use; `vignette("a09-interactive-app")`.
-#' @examples
-#' \dontrun{
+#' @examplesIf interactive()
+#' # Blocks until the server is stopped (Ctrl+C or SIGTERM).
 #' path <- system.file("extdata", "cohort_sample.csv", package = "opnca")
 #' opnca_serve(
 #'   data_path = path,
@@ -505,7 +505,6 @@
 #'   mapping = list(id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC"),
 #'   lock_dataset = TRUE
 #' )
-#' }
 #' @export
 opnca_serve <- function(data_path,
                         label = NULL,

@@ -34,6 +34,11 @@ only to genuinely missing cells.}
 
 \item{max_iterations}{Maximum projected-BFGS iterations for occasion fits.}
 }
+\value{
+An \code{opnca_imputation_model} object: a list of the settings above,
+coerced to their storage types, for the \code{imputation_model} argument of
+\code{\link[=opnca]{opnca()}}.
+}
 \description{
 Constructs the explicit Phase 9 occasion-lognormal model. Draws are indexed by
 seed/profile/occasion/replicate, and \code{sensitivity_shifts} are retained log-scale

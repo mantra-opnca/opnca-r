@@ -6,6 +6,14 @@
 \description{
 Wraps the background \code{processx} server process.
 }
+\examples{
+\dontshow{if (interactive()) withAutoprint(\{ # examplesIf}
+session <- opnca_app(browse = FALSE)
+session$is_alive()
+session$url()
+session$stop()
+\dontshow{\}) # examplesIf}
+}
 \section{Methods}{
 \subsection{Public methods}{
   \itemize{
@@ -39,6 +47,9 @@ Wraps the background \code{processx} server process.
     }
     \if{html}{\out{</div>}}
   }
+  \subsection{Returns}{
+    A new \code{OpncaAppSession} object.
+  }
 }
 
 \if{html}{\out{<hr>}}
@@ -50,6 +61,9 @@ Wraps the background \code{processx} server process.
     \if{html}{\out{<div class="r">}}
     \preformatted{opnca_app_session$is_alive()}
     \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    \code{TRUE} or \code{FALSE}.
   }
 }
 
@@ -64,6 +78,9 @@ given to \code{\link[=opnca_app]{opnca_app()}}.
     \preformatted{opnca_app_session$url()}
     \if{html}{\out{</div>}}
   }
+  \subsection{Returns}{
+    A character string.
+  }
 }
 
 \if{html}{\out{<hr>}}
@@ -77,6 +94,9 @@ system browser everywhere else.
     \if{html}{\out{<div class="r">}}
     \preformatted{opnca_app_session$browse()}
     \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    The session, invisibly.
   }
 }
 
@@ -97,6 +117,9 @@ system browser everywhere else.
     }
     \if{html}{\out{</div>}}
   }
+  \subsection{Returns}{
+    A character vector of up to \code{n} log lines.
+  }
 }
 
 \if{html}{\out{<hr>}}
@@ -108,6 +131,9 @@ system browser everywhere else.
     \if{html}{\out{<div class="r">}}
     \preformatted{opnca_app_session$stop()}
     \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    The session, invisibly.
   }
 }
 
@@ -127,6 +153,9 @@ system browser everywhere else.
       \item{\code{...}}{Unused; present for S3/R6 print-method compatibility.}
     }
     \if{html}{\out{</div>}}
+  }
+  \subsection{Returns}{
+    The session, invisibly.
   }
 }
 

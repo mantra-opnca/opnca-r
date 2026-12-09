@@ -12,6 +12,13 @@ diagnostics(x)
 \arguments{
 \item{x}{An \code{opnca_fit}.}
 }
+\value{
+A data frame with one row per result of the fit: the identifying
+columns (\code{profile_id}, \code{metric}, \code{estimand}, \code{value}, \code{status}, \code{flags}) and
+whichever terminal-selection, likelihood-fit and imputation diagnostic columns
+the fit produced, such as \code{selected_start_index}, \code{log_likelihood} or
+\code{between_imputation_variance}.
+}
 \description{
 Re-issues one batch-level Rust call using the same input the fit was built from,
 returning the terminal-phase selection diagnostics (points/slope/adjusted-R^2/

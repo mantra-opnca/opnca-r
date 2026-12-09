@@ -82,7 +82,7 @@ that exposes the app under a fixed path you choose (see
 }
 
 \examples{
-\dontrun{
+\dontshow{if (interactive()) withAutoprint(\{ # examplesIf}
 # With no `data`, the app opens with the bundled theoph_sample.csv demo -
 # the same dataset used throughout vignette("a01-getting-started"), so
 # there is always something to click through right away:
@@ -97,5 +97,5 @@ stop_opnca_app(session)
 cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
 session <- opnca_app(data = cohort)
 stop_opnca_app(session)
-}
+\dontshow{\}) # examplesIf}
 }

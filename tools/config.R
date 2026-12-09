@@ -52,6 +52,12 @@ if (vendor_exists) {
   ""
 }
 
+# Regenerate R/extendr-wrappers.R with the `document` binary only when building
+# from a development checkout. A vendored source package (the one CRAN gets)
+# ships the committed wrappers, so its installation never writes to R/ and
+# compiles one Rust artifact instead of two (opnca-r#12).
+.document <- if (vendor_exists) "no" else "yes"
+
 # when DEBUG env var is present we use `--debug` build
 .profile <- ifelse(is_debug, "", "--release")
 .clean_targets <- ifelse(is_debug, "", "$(TARGET_DIR)")
@@ -121,7 +127,8 @@ new_txt <- gsub("@CRAN_FLAGS@", .cran_flags, mv_txt) |>
   gsub("@CLEAN_TARGET@", .clean_targets, x = _) |>
   gsub("@LIBDIR@", .libdir, x = _) |>
   gsub("@TARGET@", .target, x = _) |>
-  gsub("@PANIC_EXPORTS@", .panic_exports, x = _)
+  gsub("@PANIC_EXPORTS@", .panic_exports, x = _) |>
+  gsub("@DOCUMENT@", .document, x = _)
 
 message("Writing `", mv_ofp, "`.")
 con <- file(mv_ofp, open = "wb")

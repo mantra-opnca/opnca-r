@@ -2,7 +2,7 @@
 
 <!-- badges: start -->
 [![R-CMD-check](https://github.com/mantra-opnca/opnca-r/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/mantra-opnca/opnca-r/actions/workflows/R-CMD-check.yaml)
-[![Codecov test coverage](https://codecov.io/gh/mantra-opnca/opnca-r/branch/main/graph/badge.svg)](https://codecov.io/gh/mantra-opnca/opnca-r)
+[![Codecov test coverage](https://codecov.io/gh/mantra-opnca/opnca-r/branch/main/graph/badge.svg)](https://app.codecov.io/gh/mantra-opnca/opnca-r)
 <!-- badges: end -->
 
 opnca is an R package for non-compartmental analysis (NCA) of

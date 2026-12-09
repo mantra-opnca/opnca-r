@@ -1,1 +1,4 @@
-rm -f src/Makevars
+#!/bin/sh
+# Remove what configure and the Rust build leave in src/ (opnca-r#12).
+rm -f src/Makevars src/*.o src/*.so src/*.dll
+rm -rf src/.cargo src/vendor src/rust/target

@@ -33,6 +33,10 @@ candidates (default 1e-4).}
 
 \item{compatibility}{\code{"pknca"} (default) or \code{"sign-first"}.}
 }
+\value{
+An \code{opnca_terminal_rules} object: a list of the settings above, coerced
+to their storage types, for the \code{terminal} argument of \code{\link[=opnca]{opnca()}}.
+}
 \description{
 A small constructor matching the vocabulary already established by \code{opnca-cli}'s
 \verb{--terminal-*} flags (\code{crates/opnca-cli/src/cli.rs}), so the R and CLI interfaces
