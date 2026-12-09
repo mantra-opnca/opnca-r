@@ -43,18 +43,15 @@ are shipped next to it.
 
 ## R CMD check results
 
-0 errors | 0 warnings | N notes   <!-- fill in from the final runs -->
+0 errors | 0 warnings | 1 note
 
 * New submission.
-* The source tarball is about N MB, over the 5 MB guidance and under 10 MB,
-  because it contains the vendored Rust crates that the Rust policy asks to be
-  included instead of downloaded.
-* The installed size is about N MB, mostly the compiled Rust library (`libs`)
-  and the application's front end (`www`).
+
+The source tarball is about 8.7 MB because it contains the vendored Rust
+crates, which the Rust policy asks to be included instead of downloaded.
 
 ## Test environments
 
-<!-- fill in from the final runs -->
 * GitHub Actions (cran-check.yaml), on the vendored tarball, with
   `--as-cran --run-donttest`, NOT_CRAN unset, and the PDF manual: Ubuntu 24.04
   (R-devel with the remote incoming checks, and R release), macOS 15 (R
