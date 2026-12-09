@@ -121,7 +121,13 @@ jobs:
 
       # Rd2pdf uses the inconsolata font; TinyTeX does not carry it.
       - name: Install LaTeX packages for the manual
-        shell: bash
+        if: runner.os != 'Windows'
+        run: tlmgr install inconsolata
+
+      # tlmgr is a .bat script on Windows, which bash does not run by name.
+      - name: Install LaTeX packages for the manual (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
         run: tlmgr install inconsolata
 
       # checkbashisms reads configure and cleanup; HTML Tidy (5 or later)
