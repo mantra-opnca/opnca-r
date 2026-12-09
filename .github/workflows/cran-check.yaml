@@ -150,6 +150,17 @@ jobs:
         shell: bash
         run: Rscript .github/scripts/cran-note-gate.R "src-pkgs/${{ needs.build.outputs.tarball }}" check
 
+      # R CMD check reports a failed PDF manual without the LaTeX error. Rebuild
+      # the manual from the checked package and print the LaTeX log.
+      - name: Show LaTeX errors from the PDF manual
+        if: failure() && matrix.config.manual != 'false'
+        shell: bash
+        run: |
+          grep -q 'PDF version of manual.*\(WARNING\|ERROR\)' check/*.Rcheck/00check.log || exit 0
+          cd check/*.Rcheck/00_pkg_src
+          R CMD Rd2pdf --no-preview --no-clean --force --output="$RUNNER_TEMP/manual.pdf" opnca || true
+          for log in .Rd2pdf*/Rd2.log; do echo "== $log"; grep -n -B2 -A12 '^!' "$log" | head -120; done
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
