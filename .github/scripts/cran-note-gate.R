@@ -56,6 +56,20 @@ unexplained_lines <- function(note) {
 }
 
 # ---------------------------------------------------------------------- check
+# Check the tarball under the name CRAN requires, PACKAGE_VERSION.tar.gz. The
+# vendored build is called opnca_<version>-vendored.tar.gz, which older R CMD
+# check (R 4.2) cannot map to its package directory; the renamed copy is also
+# exactly the file to upload.
+unpack <- tempfile("cran-gate-desc-")
+desc_member <- grep("^[^/]+/DESCRIPTION$", utils::untar(tarball, list = TRUE), value = TRUE)[1]
+utils::untar(tarball, files = desc_member, exdir = unpack)
+desc <- read.dcf(file.path(unpack, desc_member))
+canonical <- file.path(tempfile("cran-gate-"), sprintf("%s_%s.tar.gz", desc[1, "Package"], desc[1, "Version"]))
+dir.create(dirname(canonical))
+stopifnot(file.copy(tarball, canonical))
+message("Checking ", basename(tarball), " as ", basename(canonical))
+tarball <- canonical
+
 check_args <- c("--as-cran", "--run-donttest", "--timings", if (!manual) "--no-manual")
 message("R CMD check ", paste(check_args, collapse = " "), " ", basename(tarball))
 message("NOT_CRAN=", Sys.getenv("NOT_CRAN"), "  _R_CHECK_CRAN_INCOMING_REMOTE_=",
