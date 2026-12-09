@@ -66,7 +66,7 @@ concurrency:
 
 jobs:
   prepare:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -81,7 +81,7 @@ jobs:
       build: ${{ steps.plan.outputs.build }}
       publish: ${{ steps.plan.outputs.publish }}
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
@@ -207,18 +207,18 @@ jobs:
       # previous minor here when a consumer needs it.
       matrix:
         include:
-          - {name: macos-arm64,     os: blacksmith-6vcpu-macos-15, platform: macos,   arch: arm64,  ext: tgz, target: aarch64-apple-darwin,    cc: cc}
-          # blacksmith's macOS runners are arm64; Intel needs a GitHub-hosted runner
+          - {name: macos-arm64,     os: macos-15, platform: macos,   arch: arm64,  ext: tgz, target: aarch64-apple-darwin,    cc: cc}
+          # macos-15 is arm64; Intel builds on macos-15-intel
           - {name: macos-x86_64,    os: macos-15-intel,            platform: macos,   arch: x86_64, ext: tgz, target: x86_64-apple-darwin,     cc: cc}
           # R for Windows links with Rtools' MinGW, so the crate builds for the GNU target
-          - {name: windows-x86_64,  os: blacksmith-4vcpu-windows-2025, platform: windows, arch: x86_64, ext: zip, target: x86_64-pc-windows-gnu, cc: gcc}
+          - {name: windows-x86_64,  os: windows-2025, platform: windows, arch: x86_64, ext: zip, target: x86_64-pc-windows-gnu, cc: gcc}
           # Linux binaries are built on Ubuntu 24.04 (glibc 2.39), the oldest glibc
           # the release supports: a binary loads on that glibc and anything newer.
           # `R CMD INSTALL --build` writes a .tar.gz here, so manifest.json
           # classifies by the asset name (make-manifest.R), not the extension.
           # (opnca-r#61)
-          - {name: linux-x86_64,    os: blacksmith-4vcpu-ubuntu-2404,     platform: linux, arch: x86_64, ext: tar.gz, target: x86_64-unknown-linux-gnu,  cc: cc}
-          - {name: linux-arm64,     os: blacksmith-4vcpu-ubuntu-2404-arm, platform: linux, arch: arm64,  ext: tar.gz, target: aarch64-unknown-linux-gnu, cc: cc}
+          - {name: linux-x86_64,    os: ubuntu-24.04,     platform: linux, arch: x86_64, ext: tar.gz, target: x86_64-unknown-linux-gnu,  cc: cc}
+          - {name: linux-arm64,     os: ubuntu-24.04-arm, platform: linux, arch: arm64,  ext: tar.gz, target: aarch64-unknown-linux-gnu, cc: cc}
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       # The oldest glibc a Linux binary may need (Ubuntu 24.04). The build fails
@@ -388,11 +388,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: macos-arm64,    os: blacksmith-6vcpu-macos-15}
+          - {name: macos-arm64,    os: macos-15}
           - {name: macos-x86_64,   os: macos-15-intel}
-          - {name: windows-x86_64, os: blacksmith-4vcpu-windows-2025}
-          - {name: linux-x86_64,   os: blacksmith-4vcpu-ubuntu-2404}
-          - {name: linux-arm64,    os: blacksmith-4vcpu-ubuntu-2404-arm}
+          - {name: windows-x86_64, os: windows-2025}
+          - {name: linux-x86_64,   os: ubuntu-24.04}
+          - {name: linux-arm64,    os: ubuntu-24.04-arm}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -509,7 +509,7 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.build == 'true'
     name: verify vendored install (offline)
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
         with:
@@ -549,7 +549,7 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.build == 'true'
     name: build on the minimum Rust (1.87.0)
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
         with:
@@ -604,7 +604,7 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.build == 'true'
     name: R CMD check of the vendored tarball
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes
@@ -667,7 +667,7 @@ jobs:
   publish:
     needs: [prepare, binaries, verify-binaries, verify-vendored-offline, verify-msrv, check-vendored]
     if: needs.prepare.outputs.publish == 'true'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
