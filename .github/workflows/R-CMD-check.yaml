@@ -70,13 +70,22 @@ jobs:
         with:
           upload-snapshots: true
           build_args: 'c("--no-manual","--compact-vignettes=gs+qpdf")'
-          # This package always produces two WARNINGs under --as-cran that are
-          # structural, not regressions: "Rust compilation ... Downloads Rust
-          # crates" (an extendr/Cargo package fetching its dependencies is
-          # expected, not vendored-offline here - see tools/build_cran_package.sh
-          # for the offline path) and "LICENSE is not mentioned in DESCRIPTION"
-          # (a plain Apache-2.0 LICENSE file alongside `License: Apache License
-          # (== 2.0)` needs no "+file LICENSE" reference). Failing CI on these
-          # every single run would make the badge meaningless, so only a real
-          # ERROR fails the job.
+          # This is the fast development check of the working tree, not the CRAN
+          # check. Without src/rust/vendor.tar.xz, Cargo downloads crates during
+          # the install, which --as-cran reports as a WARNING, so only an ERROR
+          # fails this job. The CRAN-parity check, which builds and checks the
+          # vendored tarball and fails on any WARNING or unexpected NOTE, is
+          # cran-check.yaml.
           error-on: '"error"'
+
+      # A vendored (CRAN) install no longer regenerates R/extendr-wrappers.R,
+      # so the committed file is what users get. A development install still
+      # regenerates it; fail if that changes anything (opnca-r#12).
+      - name: Committed extendr wrappers are current
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/lib"
+          NOT_CRAN=true R CMD INSTALL --no-docs --library="$RUNNER_TEMP/lib" .
+          git diff --exit-code -- R/extendr-wrappers.R \
+            || { echo "::error::R/extendr-wrappers.R is stale: run rextendr::document() and commit it"; exit 1; }

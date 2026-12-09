@@ -153,9 +153,11 @@ performs cohort-level structural synthesis and Cochran's Q / I^2 Inter-Individua
 screening with initial estimate export (NONMEM, Monolix, Pumas, nlmixr2).
 }
 \examples{
-\donttest{
 cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
-fim_fit <- opnca_fim(cohort, mode = "cohort", max_iterations = 25L)
+# Rank the candidate structures for one profile (the first, by default).
+fim_fit <- opnca_fim(cohort, mode = "profile", max_iterations = 25L)
 fim_fit
-}
+# The whole-cohort synthesis with the variability screen fits every candidate
+# for every profile, so it takes several seconds for this six-profile example:
+# opnca_fim(cohort, mode = "cohort")
 }

@@ -38,6 +38,12 @@ concentration, time and dose labels printed beside results (default \code{ng/mL}
 role in one consistent unit. See \code{\link[=opnca_units]{opnca_units()}} for the rules and for what the
 labels do not do.}
 }
+\value{
+A data frame with one row per profile and metric and the columns
+\code{profile_id}, \code{metric}, \code{tensor} and \code{reference} (the two engines' values) and
+\code{agree} (logical: \code{TRUE} when both values are missing, or when they differ
+by at most 1e-6 times the largest of their magnitudes and 1).
+}
 \description{
 One batch-level Rust call per engine - not an R-side loop over subjects or metrics.
 }

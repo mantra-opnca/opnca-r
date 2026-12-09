@@ -631,31 +631,31 @@ jobs:
           name: source-packages
           path: src-pkgs
 
-      # --as-cran looks at configure and cleanup with `checkbashisms` and warns
-      # that "a complete check needs the 'checkbashisms' script" when it is
-      # missing, so install it (it comes with devscripts).
-      - name: Install checkbashisms
+      - uses: r-lib/actions/setup-tinytex@v2
+
+      - name: Install LaTeX packages for the manual
+        run: tlmgr install inconsolata
+
+      # checkbashisms reads configure and cleanup (it comes with devscripts);
+      # HTML Tidy validates the HTML manual; qpdf checks PDF sizes.
+      - name: Install check tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends devscripts
+          sudo apt-get install -y --no-install-recommends devscripts tidy qpdf ghostscript
 
-      # Warnings fail the job. The vendored archive makes the install offline,
-      # so the "Cargo downloads crates" WARNING of the working-tree check (see
-      # R-CMD-check.yaml) does not apply here; a local run of this exact check
-      # reported no warning once checkbashisms was available. The remote URL
-      # checks of CRAN's incoming feasibility are switched off: they depend on
-      # other sites being up and only ever produce NOTEs.
-      - name: R CMD check
-        shell: Rscript {0}
+      # The same gate as cran-check.yaml (opnca-r#12): any ERROR or WARNING, or a
+      # NOTE not in .github/cran-expected-notes.txt, fails the release. The
+      # remote incoming checks stay off here, since they depend on other sites
+      # being up; cran-check.yaml runs them on r-devel for every pull request.
+      - name: R CMD check --as-cran
         env:
+          _R_CHECK_CRAN_INCOMING_: "true"
           _R_CHECK_CRAN_INCOMING_REMOTE_: "false"
-        run: |
-          rcmdcheck::rcmdcheck(
-            file.path("src-pkgs", "${{ needs.prepare.outputs.vendored_tarball }}"),
-            args = c("--no-manual", "--as-cran"),
-            error_on = "warning",
-            check_dir = "check"
-          )
+          _R_CHECK_FORCE_SUGGESTS_: "false"
+          _R_CHECK_EXAMPLE_TIMING_CPU_TO_ELAPSED_THRESHOLD_: "2.5"
+          _R_CHECK_TEST_TIMING_CPU_TO_ELAPSED_THRESHOLD_: "2.5"
+          _R_CHECK_VIGNETTE_TIMING_CPU_TO_ELAPSED_THRESHOLD_: "2.5"
+        run: Rscript .github/scripts/cran-note-gate.R "src-pkgs/${{ needs.prepare.outputs.vendored_tarball }}" check
 
       - uses: actions/upload-artifact@v4
         if: always()

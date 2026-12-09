@@ -19,3 +19,7 @@
 ^dist$
 ^src/vendor$
 ^tools/build_release_packages\.sh$
+^src/.*\.(o|so|dll)$
+^cran-comments\.md$
+^CRAN-SUBMISSION$
+^tools/vendor-authors\.R$

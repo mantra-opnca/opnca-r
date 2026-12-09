@@ -30,6 +30,10 @@ to the model-assisted variants (default \code{TRUE}).}
 
 \item{max_iterations}{Maximum projected-BFGS iterations.}
 }
+\value{
+An \code{opnca_blq_model} object: a list of the settings above, coerced to
+their storage types, for the \code{blq_model} argument of \code{\link[=opnca]{opnca()}}.
+}
 \description{
 Explicitly opts into Phase 8's model-assisted terminal estimand. Conventional is
 the default; censored output retains observed-only rows unless requested otherwise.

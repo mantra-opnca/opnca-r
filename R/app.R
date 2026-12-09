@@ -34,6 +34,11 @@
 #'
 #' Wraps the background `processx` server process.
 #'
+#' @examplesIf interactive()
+#' session <- opnca_app(browse = FALSE)
+#' session$is_alive()
+#' session$url()
+#' session$stop()
 #' @importFrom R6 R6Class
 #' @importFrom utils browseURL tail
 #' @export
@@ -45,6 +50,7 @@ OpncaAppSession <- R6::R6Class(
     #' @param process A live `processx::process`.
     #' @param host,port Where the server is bound.
     #' @param base_path The path the app is served under (default `"/"`).
+    #' @return A new `OpncaAppSession` object.
     initialize = function(process, host, port, base_path = "/") {
       private$process_ <- process
       private$host_ <- host
@@ -53,12 +59,14 @@ OpncaAppSession <- R6::R6Class(
     },
 
     #' @description Is the server process still running?
+    #' @return `TRUE` or `FALSE`.
     is_alive = function() {
       private$process_$is_alive()
     },
 
     #' @description The session URL, including the base path when one was
     #'   given to [opnca_app()].
+    #' @return A character string.
     url = function() {
       paste0("http://", private$host_, ":", private$port_, private$base_path_)
     },
@@ -66,6 +74,7 @@ OpncaAppSession <- R6::R6Class(
     #' @description Open the session, preferring the RStudio/Positron Viewer
     #'   pane (via `getOption("viewer")`) and falling back to the default
     #'   system browser everywhere else.
+    #' @return The session, invisibly.
     browse = function() {
       if (!self$is_alive()) {
         stop("opnca_app: session is no longer running.", call. = FALSE)
@@ -82,6 +91,7 @@ OpncaAppSession <- R6::R6Class(
 
     #' @description The most recent stdout/stderr lines from the server process.
     #' @param n Number of trailing lines to return.
+    #' @return A character vector of up to `n` log lines.
     logs = function(n = 100L) {
       out <- tryCatch(private$process_$read_all_output(), error = function(e) "")
       err <- tryCatch(private$process_$read_all_error(), error = function(e) "")
@@ -90,6 +100,7 @@ OpncaAppSession <- R6::R6Class(
     },
 
     #' @description Stop the server process.
+    #' @return The session, invisibly.
     stop = function() {
       if (self$is_alive()) {
         private$process_$kill_tree()
@@ -99,6 +110,7 @@ OpncaAppSession <- R6::R6Class(
 
     #' @description Print the session.
     #' @param ... Unused; present for S3/R6 print-method compatibility.
+    #' @return The session, invisibly.
     print = function(...) {
       cat("<opnca_app_session>\n")
       cat("  url:  ", self$url(), "\n", sep = "")
@@ -171,8 +183,7 @@ OpncaAppSession <- R6::R6Class(
 #'   `"host:port"` entries. `NULL` (default) uses `OPNCA_APP_ALLOWED_HOSTS`,
 #'   then the Workbench/code-server detection described below.
 #' @return An [OpncaAppSession] object.
-#' @examples
-#' \dontrun{
+#' @examplesIf interactive()
 #' # With no `data`, the app opens with the bundled theoph_sample.csv demo -
 #' # the same dataset used throughout vignette("a01-getting-started"), so
 #' # there is always something to click through right away:
@@ -187,7 +198,6 @@ OpncaAppSession <- R6::R6Class(
 #' cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
 #' session <- opnca_app(data = cohort)
 #' stop_opnca_app(session)
-#' }
 #' @export
 opnca_app <- function(data = NULL, host = "127.0.0.1", port = 0L, browse = interactive(),
                       base_path = NULL, allowed_hosts = NULL) {
@@ -243,6 +253,9 @@ opnca_app <- function(data = NULL, host = "127.0.0.1", port = 0L, browse = inter
 #'   has been lost (e.g. after restarting R). Stopping by port verifies the
 #'   process actually looks like an opnca_app server before killing it.
 #' @return Invisibly `TRUE`.
+#' @examplesIf interactive()
+#' session <- opnca_app(browse = FALSE)
+#' stop_opnca_app(session)
 #' @export
 stop_opnca_app <- function(session_or_port) {
   if (inherits(session_or_port, "opnca_app_session")) {

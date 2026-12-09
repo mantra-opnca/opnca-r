@@ -66,6 +66,7 @@ test_that("job routes reject a bad Host header and unknown ids", {
 })
 
 test_that("a job runs through a worker, finishes, and applies post()", {
+  skip_on_cran() # starts a child Rscript process (opnca-r#12)
   testthat::local_mocked_bindings(
     .opnca_launch_job_process = function(pkg_root, env_vars, stderr_path) {
       code <- paste0(
@@ -92,6 +93,7 @@ test_that("a job runs through a worker, finishes, and applies post()", {
 })
 
 test_that("a worker that dies without a result is reported as failed, with its stderr", {
+  skip_on_cran() # starts a child Rscript process (opnca-r#12)
   testthat::local_mocked_bindings(
     .opnca_launch_job_process = fake_launcher("message('boom happened'); quit(status = 3)"),
     .opnca_app_package_root = function() "."
@@ -107,6 +109,7 @@ test_that("a worker that dies without a result is reported as failed, with its s
 })
 
 test_that("a worker-reported error is surfaced as failed", {
+  skip_on_cran() # starts a child Rscript process (opnca-r#12)
   testthat::local_mocked_bindings(
     .opnca_launch_job_process = fake_launcher(
       "saveRDS(list(ok = FALSE, message = 'bad fit'), Sys.getenv('OPNCA_JOB_OUT'))"
@@ -121,6 +124,7 @@ test_that("a worker-reported error is surfaced as failed", {
 })
 
 test_that("only one job runs at a time, and cancel kills the worker", {
+  skip_on_cran() # starts a child Rscript process (opnca-r#12)
   testthat::local_mocked_bindings(
     .opnca_launch_job_process = fake_launcher("Sys.sleep(60)"),
     .opnca_app_package_root = function() "."

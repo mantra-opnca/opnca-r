@@ -88,6 +88,15 @@ stage_tree "${VENDOR_STAGE}"
     | jq -r '.packages[] | select(.source != null) | [.name, .version, (.license // "UNSPECIFIED"), .source] | @tsv' \
     | sort > "${OUT_DIR}/THIRD-PARTY-CRATES.tsv" \
     || echo "warning: could not write THIRD-PARTY-CRATES.tsv" >&2
+  # inst/AUTHORS (the vendored crates' authors and licenses, which DESCRIPTION
+  # refers to) must describe exactly the crates being shipped (opnca-r#12).
+  (cd "${VENDOR_STAGE}" && Rscript tools/vendor-authors.R "${WORK}/AUTHORS" "${VENDOR_STAGE}/src/rust/vendor") \
+    > "${WORK}/vendor-authors.log" 2>&1 \
+    || { cat "${WORK}/vendor-authors.log" >&2; die "tools/vendor-authors.R failed"; }
+  if ! cmp -s "${WORK}/AUTHORS" "${PKG_ROOT}/inst/AUTHORS"; then
+    diff "${PKG_ROOT}/inst/AUTHORS" "${WORK}/AUTHORS" >&2 || true
+    die "inst/AUTHORS is out of date with Cargo.lock: run Rscript tools/vendor-authors.R and commit it"
+  fi
   # shellcheck disable=SC2046
   tar $(tar_reproducible_flags) -cf - vendor | xz -T1 > vendor.tar.xz
   rm -rf vendor
@@ -130,7 +139,7 @@ check_archive() {
   fi
 
   # the Rust crates that are shipped as path dependencies and the pin file
-  for f in src/rust/UPSTREAM src/rust/Cargo.lock src/rust/crates/opnca-types/Cargo.toml; do
+  for f in src/rust/UPSTREAM src/rust/Cargo.lock src/rust/crates/opnca-types/Cargo.toml inst/AUTHORS inst/COPYRIGHTS; do
     echo "${listing}" | grep -qx "${PKG}/${f}" || die "${archive}: ${f} is missing"
   done
 }

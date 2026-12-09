@@ -1,0 +1,23 @@
+# NOTE lines that R CMD check --as-cran may report for opnca and that
+# .github/scripts/cran-note-gate.R accepts. Every other NOTE line fails the gate,
+# as do all WARNINGs and ERRORs.
+#
+# Format: one rule per line, `check title regex | body line regex`. A NOTE passes
+# only when its check title matches a rule and every non-empty line of its body
+# matches one of that title's line regexes (perl syntax, matched against the
+# trimmed line). Each rule group says why the NOTE is expected; the same reasons
+# go to CRAN in cran-comments.md. Keep the two in step.
+
+# CRAN incoming feasibility: a first submission is reported as such, and the
+# vendored Rust crates (src/rust/vendor.tar.xz, as CRAN's Rust policy asks) put
+# the tarball over the 5 MB guidance while staying under the 10 MB limit.
+CRAN incoming feasibility | ^Maintainer: ['‘].+['’]$
+CRAN incoming feasibility | ^New submission$
+CRAN incoming feasibility | ^Size of tarball: \d+ bytes$
+
+# Installed size: the compiled Rust static library (libs) and the app's
+# front end with its bundled plotly.js (www) are each over 1 MB.
+installed package size | ^installed size is [0-9.]+Mb$
+installed package size | ^sub-directories of 1Mb or more:$
+installed package size | ^libs +[0-9.]+Mb$
+installed package size | ^www +[0-9.]+Mb$

@@ -9,6 +9,12 @@ skip_if_not_installed("httr2")
 for (pkg in .opnca_app_required_packages()) {
   skip_if_not_installed(pkg)
 }
+# Every test here starts a real server in a child R process and talks to it
+# over a localhost socket. CRAN's check machines are shared and limit
+# processes, so these run in development and CI checks only (opnca-r#12);
+# the route handlers themselves are tested in-process in
+# test-app-server-routes.R.
+skip_on_cran()
 
 # opnca_app()'s port selection has a documented, accepted small TOCTOU race
 # (see .opnca_app_find_free_port()'s own comment in R/app-serve.R): the port

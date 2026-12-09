@@ -265,7 +265,8 @@ do not widen it.
 }
 
 \examples{
-\dontrun{
+\dontshow{if (interactive()) withAutoprint(\{ # examplesIf}
+# Blocks until the server is stopped (Ctrl+C or SIGTERM).
 path <- system.file("extdata", "cohort_sample.csv", package = "opnca")
 opnca_serve(
   data_path = path,
@@ -274,7 +275,7 @@ opnca_serve(
   mapping = list(id = "USUBJID", time = "ACTUAL_TIME", concentration = "CONC"),
   lock_dataset = TRUE
 )
-}
+\dontshow{\}) # examplesIf}
 }
 \seealso{
 \code{\link[=opnca_app]{opnca_app()}} for interactive use; \code{vignette("a09-interactive-app")}.

@@ -38,12 +38,13 @@ Neither Python, PyTorch nor TensorFlow is a dependency of this package;
 \pkg{reticulate} (and a Python with NumPy) is needed only for this helper.
 }
 \examples{
-\dontrun{
+\dontshow{if (interactive() && requireNamespace("reticulate", quietly = TRUE)) withAutoprint(\{ # examplesIf}
+# Needs a Python with NumPy, which reticulate may offer to install.
 cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
 x <- opnca_tensors(cohort, stage = "prepared")
 np <- as_numpy(x)
 np$arrays$concentration$shape
-}
+\dontshow{\}) # examplesIf}
 }
 \seealso{
 \code{\link[=opnca_tensors]{opnca_tensors()}}

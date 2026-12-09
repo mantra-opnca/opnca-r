@@ -11,6 +11,8 @@ testthat::skip_if_not_installed("processx")
 # from being flaky without touching that documented, accepted product
 # behavior itself.
 start_test_server <- function(tries = 5L) {
+  # binds a real localhost socket; not on CRAN's shared machines (opnca-r#12)
+  testthat::skip_on_cran()
   for (i in seq_len(tries)) {
     port <- .opnca_app_find_free_port()
     srv <- tryCatch(

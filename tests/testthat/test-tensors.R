@@ -215,6 +215,8 @@ test_that("output writes the core's .npz + manifest, and write_opnca_tensors() r
 })
 
 test_that("NumPy sees the same [profile, time] cells with the same dtypes and order", {
+  # reticulate may find, or offer to download, a Python: not on CRAN (opnca-r#12)
+  skip_on_cran()
   skip_if_not_installed("reticulate")
   skip_if_not(reticulate::py_module_available("numpy"), "numpy is not available")
   x <- tens(stage = "prepared")
@@ -245,6 +247,8 @@ test_that("NumPy sees the same [profile, time] cells with the same dtypes and or
 })
 
 test_that("the exported .npz loads in NumPy with matching names, dtypes and values", {
+  # reticulate may find, or offer to download, a Python: not on CRAN (opnca-r#12)
+  skip_on_cran()
   skip_if_not_installed("reticulate")
   skip_if_not(reticulate::py_module_available("numpy"), "numpy is not available")
   f <- tempfile(fileext = ".npz")

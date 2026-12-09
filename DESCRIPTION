@@ -1,16 +1,31 @@
 Package: opnca
-Title: Tensor-Native Pharmacokinetic NCA
+Title: Tensor-Native Pharmacokinetic Noncompartmental Analysis
 Version: 0.3.4
-Authors@R:
-    person("John", "Prybylski", , "jprybylski@gmail.com", role = c("aut", "cre", "cph"))
-Description: Pharmacokinetic noncompartmental analysis (NCA) implemented in
-    Rust as tensor operators and whole-batch scans, with a profile-wise
-    reference implementation. Provides exact analytical calculations,
-    bioequivalence testing, outlier screening, and multiple imputation. For research use only: not validated for clinical,
-    diagnostic or regulatory use; users are responsible for verifying results
-    for their own application.
+Authors@R: c(
+    person("John", "Prybylski", , "jprybylski@gmail.com", role = c("aut", "cre", "cph")),
+    person("Authors of the dependency Rust crates", role = "cph",
+           comment = "vendored Rust crates, see inst/AUTHORS"),
+    person("Plotly, Inc.", role = "cph",
+           comment = "bundled plotly.js library, see inst/COPYRIGHTS"),
+    person("The Inter Project Authors", role = "cph",
+           comment = "bundled Inter font, see inst/COPYRIGHTS")
+    )
+Description: Pharmacokinetic noncompartmental analysis (NCA) written in
+    'Rust' as whole-batch tensor operators (scans, masked selections,
+    reductions and gathers over every concentration-time profile at once),
+    with an independently written profile-by-profile reference
+    implementation for comparison. Computes exposure, extrema, terminal-phase
+    and steady-state metrics; handles observations below the limit of
+    quantification (BLQ) and missing observations, with censored-likelihood
+    terminal fits and multiple imputation reported as distinct estimates;
+    and provides bioequivalence testing, outlier screening and an
+    interactive browser application. For research use only: not validated
+    for clinical, diagnostic or regulatory use; users are responsible for
+    verifying results for their own application.
 License: Apache License (== 2.0)
+Copyright: See file inst/COPYRIGHTS.
 Encoding: UTF-8
+Language: en-GB
 Roxygen: list(markdown = TRUE)
 Config/rextendr/version: 0.5.0
 SystemRequirements: Cargo (Rust's package manager), rustc >= 1.87.0, xz

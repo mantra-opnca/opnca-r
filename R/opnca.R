@@ -17,6 +17,8 @@
 #' @param min_half_life_span Optional minimum number of terminal half-lives spanned.
 #' @param max_auc_extrapolated_pct Optional maximum percent AUC extrapolated.
 #' @param compatibility `"pknca"` (default) or `"sign-first"`.
+#' @return An `opnca_terminal_rules` object: a list of the settings above, coerced
+#'   to their storage types, for the `terminal` argument of [opnca()].
 #' @examples
 #' terminal_rules()
 #' terminal_rules(min_points = 4, min_adjusted_r2 = 0.95, exclude_tmax = TRUE)
@@ -57,6 +59,8 @@ terminal_rules <- function(min_points = 3L,
 #' @param min_observed Minimum quantifiable observations required by OLS prescreening.
 #' @param criterion Likelihood selection criterion: `"aic"`, `"aicc"`, or `"bic"`.
 #' @param max_iterations Maximum projected-BFGS iterations.
+#' @return An `opnca_blq_model` object: a list of the settings above, coerced to
+#'   their storage types, for the `blq_model` argument of [opnca()].
 #' @examples
 #' blq_model()
 #' blq_model("censored_lognormal", shortlist_size = 4, criterion = "aic")
@@ -101,6 +105,9 @@ blq_model <- function(method = c("conventional", "censored_lognormal"),
 #' @param sensitivity_shifts Numeric vector of log-concentration MNAR shifts applied
 #'   only to genuinely missing cells.
 #' @param max_iterations Maximum projected-BFGS iterations for occasion fits.
+#' @return An `opnca_imputation_model` object: a list of the settings above,
+#'   coerced to their storage types, for the `imputation_model` argument of
+#'   [opnca()].
 #' @examples
 #' imputation_model()
 #' imputation_model("occasion_lognormal", replicates = 20, seed = 20260904)
@@ -647,6 +654,11 @@ print.opnca_fit <- function(x, ...) {
 #' tensor-engine quantities, not a separately re-executed per-subject algorithm.
 #'
 #' @param x An `opnca_fit`.
+#' @return A data frame with one row per result of the fit: the identifying
+#'   columns (`profile_id`, `metric`, `estimand`, `value`, `status`, `flags`) and
+#'   whichever terminal-selection, likelihood-fit and imputation diagnostic columns
+#'   the fit produced, such as `selected_start_index`, `log_likelihood` or
+#'   `between_imputation_variance`.
 #' @examples
 #' theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
 #' fit <- opnca(theoph, metrics = "lambda_z")
@@ -686,6 +698,9 @@ diagnostics.opnca_fit <- function(x) {
 #' `engine = "reference"` was requested.
 #'
 #' @param x An `opnca_fit`.
+#' @return A data frame with one row per evaluated candidate and the columns
+#'   `profile_id`, `start_time` (time of the first point of the suffix), `n`
+#'   (number of points), `lambda_z`, `r2` and `adjusted_r2`.
 #' @examples
 #' theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
 #' fit <- opnca(theoph, metrics = "lambda_z")
@@ -731,6 +746,10 @@ terminal_candidates.opnca_fit <- function(x) {
 #'   `mg`). Labels only: nothing is converted or rescaled, so supply every value of a
 #'   role in one consistent unit. See [opnca_units()] for the rules and for what the
 #'   labels do not do.
+#' @return A data frame with one row per profile and metric and the columns
+#'   `profile_id`, `metric`, `tensor` and `reference` (the two engines' values) and
+#'   `agree` (logical: `TRUE` when both values are missing, or when they differ
+#'   by at most 1e-6 times the largest of their magnitudes and 1).
 #' @examples
 #' theoph <- read.csv(system.file("extdata", "theoph_sample.csv", package = "opnca"))
 #' comparison <- validate_engines(theoph)
@@ -782,6 +801,10 @@ validate_engines <- function(data,
 #'   never a speed baseline, because a timing comparison with an R package would mix
 #'   the language runtime with the algorithm; passing `TRUE` is an error, not a
 #'   silently ignored flag.
+#' @return A data frame with one row per condition and batch size and the columns
+#'   `condition` (`"tensor"`, `"reference:refit"` or `"reference:rolling"`), `profiles`,
+#'   `samples` and `mean_ms` (mean wall-clock time per timed iteration, in
+#'   milliseconds).
 #' @examples
 #' \donttest{
 #' benchmark_opnca(profiles = c(16L, 32L), samples = 12L, iterations = 3L)
@@ -1967,11 +1990,13 @@ print.opnca_metabolite <- function(x, ...) {
 #'     \item \code{skipped_profiles}: The `observation_accounting` rows with `status == "skipped"`.
 #'   }
 #' @examples
-#' \donttest{
 #' cohort <- read.csv(system.file("extdata", "cohort_sample.csv", package = "opnca"))
-#' fim_fit <- opnca_fim(cohort, mode = "cohort", max_iterations = 25L)
+#' # Rank the candidate structures for one profile (the first, by default).
+#' fim_fit <- opnca_fim(cohort, mode = "profile", max_iterations = 25L)
 #' fim_fit
-#' }
+#' # The whole-cohort synthesis with the variability screen fits every candidate
+#' # for every profile, so it takes several seconds for this six-profile example:
+#' # opnca_fim(cohort, mode = "cohort")
 #' @export
 opnca_fim <- function(
     data,
