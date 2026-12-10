@@ -77,7 +77,7 @@ The frontend is a small hand-written HTML/CSS/JS page (Plotly.js and the Inter
 font are bundled, so it works without internet access) served directly by a
 `plumber2` API, with no Node/bun/Vite build step and no compiled bundle to
 maintain. A screenshot tour of the views is given in
-[A tour of the interactive app](app.html).
+[A tour of the interactive app](https://mantra-opnca.github.io/opnca-r/articles/app.html).
 
 ## Behind a reverse proxy
 

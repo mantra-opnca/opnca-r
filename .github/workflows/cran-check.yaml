@@ -95,6 +95,10 @@ jobs:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       _R_CHECK_CRAN_INCOMING_: "true"
       _R_CHECK_CRAN_INCOMING_REMOTE_: ${{ matrix.config.remote }}
+      # CRAN's DESCRIPTION spell check (aspell, en_US + en_GB, the package's
+      # .aspell dictionary). Off by default in R CMD check; on in the leg that
+      # mirrors CRAN's incoming checks.
+      _R_CHECK_CRAN_INCOMING_USE_ASPELL_: ${{ matrix.config.remote }}
       _R_CHECK_FORCE_SUGGESTS_: "false"
       _R_CHECK_EXAMPLE_TIMING_CPU_TO_ELAPSED_THRESHOLD_: "2.5"
       _R_CHECK_TEST_TIMING_CPU_TO_ELAPSED_THRESHOLD_: "2.5"
@@ -118,7 +122,9 @@ jobs:
 
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          extra-packages: any::rcmdcheck
+          # xml2: R checks the URLs in the built HTML and PDF documentation
+          # (inst/doc) only when it is installed, as it is on CRAN.
+          extra-packages: any::rcmdcheck, any::xml2
           needs: check
 
       - uses: r-lib/actions/setup-tinytex@v2
@@ -132,12 +138,13 @@ jobs:
         run: tlmgr install inconsolata makeindex
 
       # checkbashisms reads configure and cleanup; HTML Tidy (5 or later)
-      # validates the HTML manual on r-devel; qpdf checks PDF sizes.
+      # validates the HTML manual on r-devel; qpdf checks PDF sizes; aspell
+      # runs the DESCRIPTION spell check in the remote (CRAN incoming) leg.
       - name: Install check tools (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends devscripts tidy qpdf ghostscript
+          sudo apt-get install -y --no-install-recommends devscripts tidy qpdf ghostscript aspell aspell-en
 
       - name: Install check tools (macOS)
         if: runner.os == 'macOS'

@@ -1,3 +1,11 @@
+# opnca (development version)
+
+## Installing on Windows and the CRAN checks (#12)
+
+* Installing the source package on Windows no longer hangs in `configure`. The configure script checked the vendored crate archive with `tar -tJf`, and on Windows R runs System32's `tar.exe`, which may pipe the archive through an external `xz` that hangs. Configure now reads only the archive's header and runs no `tar` or `xz`; the archive is still unpacked by `Makevars.win`. CRAN's incoming check found this.
+* The app vignette links to the screenshot tour on the package website, not to a page that the installed package does not have.
+* The package has the word list that R's aspell checks read (`.aspell/`, written from `inst/WORDLIST` by `tools/aspell-dict.R`), so CRAN's spell check of DESCRIPTION accepts its pharmacokinetic terms. The CRAN-parity check now runs that spell check, and the URL checks of the built documentation, on R-devel.
+
 # opnca 0.3.5
 
 ## Preparation for CRAN (#12)

@@ -31,15 +31,19 @@ if (!is_not_cran) {
 # crates.io. Without the archive (a development or GitHub install) Cargo is
 # left free to download.
 if (vendor_exists) {
-  # a corrupt or truncated archive would otherwise surface much later as a
-  # confusing Cargo error, or be skipped by Makevars
-  listing <- suppressWarnings(
-    system2("tar", c("-tJf", "src/rust/vendor.tar.xz"), stdout = FALSE, stderr = FALSE)
-  )
-  if (!identical(listing, 0L)) {
+  # Catch an archive that is plainly not xz (empty, a placeholder, an HTML
+  # error page) here rather than as a confusing Cargo error. Only the header
+  # is read: configure must not run `tar` or `xz`. On Windows, R finds
+  # System32's tar.exe, and a build of it without xz support pipes the
+  # archive through an external `xz -d -qq` that hangs (CRAN pretest of
+  # 0.3.5). A damaged archive still fails the install, at Makevars'
+  # `tar xf`, and the build stays --locked --offline either way.
+  xz_magic <- as.raw(c(0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00))
+  header <- readBin("src/rust/vendor.tar.xz", what = "raw", n = length(xz_magic))
+  if (!identical(header, xz_magic)) {
     stop(
-      "`src/rust/vendor.tar.xz` exists but cannot be read (is `xz` installed, ",
-      "and is the archive complete?). Refusing to fall back to the network.",
+      "`src/rust/vendor.tar.xz` exists but is not an xz archive (is the ",
+      "file complete?). Refusing to fall back to the network.",
       call. = FALSE
     )
   }

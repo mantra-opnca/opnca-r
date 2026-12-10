@@ -1,3 +1,20 @@
+## Resubmission
+
+This is a resubmission of a new package. The incoming pretest of 0.3.5 failed:
+
+* On Windows the installation hung in `configure`. The configure script
+  checked the vendored crate archive by running `tar -tJf` through `system2()`.
+  On Windows that runs System32's `tar.exe`, and a build of it without xz
+  support pipes the archive through an external `xz -d -qq`, which hung. In
+  0.3.6 configure no longer runs `tar` or `xz`: it only reads the archive's xz
+  header. The archive is unpacked by `Makevars.win` with Rtools' `tar`, as in
+  other 'extendr' packages.
+* On Debian the NOTE listed possibly misspelled words in DESCRIPTION. They are
+  pharmacokinetic terms and the abbreviations NCA and BLQ, both spelled out in
+  the Description. The package now has an `.aspell` dictionary with them.
+* The NOTE also reported an invalid file URI (`app.html`) in the app vignette.
+  That link now points to the package website.
+
 ## Submission
 
 This is a new submission of opnca, a package for pharmacokinetic noncompartmental
@@ -57,6 +74,8 @@ crates, which the Rust policy asks to be included instead of downloaded.
   (R-devel with the remote incoming checks, and R release), macOS 15 (R
   release), Windows Server 2025 (R release, without the PDF manual), and
   Ubuntu 24.04 with R 4.2.
+* GitHub Actions also runs CRAN's DESCRIPTION spell check (aspell) and the
+  URL checks of the built documentation (with 'xml2') on the R-devel leg.
 * win-builder: R-devel and R-release.
 * mac-builder: R release.
 * R-hub: linux, macos, macos-arm64, windows, clang-asan, valgrind.
