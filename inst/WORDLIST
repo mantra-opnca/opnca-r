@@ -51,6 +51,7 @@ Noncompartmental
 NumPy
 PFIM
 PKNCA
+Pharmacokinetic
 Plotly
 PopED
 Predose
@@ -84,6 +85,7 @@ artifact
 artifacts
 behavior
 binary's
+bioequivalence
 catalog
 check's
 cqt
@@ -95,6 +97,7 @@ dtype
 estimand
 estimands
 extendr
+extrema
 fieldset
 fieldsets
 fim
