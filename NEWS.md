@@ -1,4 +1,4 @@
-# opnca (development version)
+# opnca 0.3.6
 
 ## Installing on Windows and the CRAN checks (#12)
 
